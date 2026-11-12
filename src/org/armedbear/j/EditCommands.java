@@ -361,7 +361,12 @@ public final class EditCommands {
                 // bypasses the brace transformations too.
                 final boolean electricBrace =
                         mode.electricBraces() && !editor.isPairingSuppressed() && (c == '{' || c == '}');
-                final boolean wasBlank = electricBrace && editor.getMark() == null && editor.getDotLine().isBlank();
+                // In a text block a blank line keeps its indent, which is part of
+                // the string, rather than being emptied for the brace.
+                final boolean wasBlank = electricBrace
+                        && editor.getMark() == null
+                        && editor.getDotLine().isBlank()
+                        && editor.getDotLine().flags() != STATE_TEXT_BLOCK;
                 final CompoundEdit compoundEdit = electricBrace ? editor.beginCompoundEdit() : null;
                 try {
                     if (wasBlank) {
