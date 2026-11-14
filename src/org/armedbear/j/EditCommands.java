@@ -354,19 +354,19 @@ public final class EditCommands {
                     || editor.getMark() != null
                     || !editor.getBuffer().getBooleanProperty(Property.ELECTRIC_PAIRS)
                     || !mode.electricOverride(editor, c)) {
-                // Electric braces: a brace in a mode that formats them
-                // gets blank-line preparation before the pair decision
-                // and reindentation after, so the live keystroke and the
-                // vim/j replay run the same sequence. Literal insertion
-                // bypasses the brace transformations too.
-                final boolean electricBrace =
-                        mode.electricBraces() && !editor.isPairingSuppressed() && (c == '{' || c == '}');
-                // In a text block a blank line keeps its indent, which is part of
-                // the string, rather than being emptied for the brace.
-                final boolean wasBlank = electricBrace
-                        && editor.getMark() == null
-                        && editor.getDotLine().isBlank()
-                        && editor.getDotLine().flags() != STATE_TEXT_BLOCK;
+                // The electric-brace coordinator: a brace typed in a mode
+                // that formats braces electrically gets its blank-line
+                // preparation before the pair decision and its
+                // reindentation after, so the live keystroke and the vim/j
+                // replay of the same key run the same sequence. Only code
+                // receives these transformations: clearing a blank line
+                // inside a string would discard literal whitespace before
+                // the pair decision could leave the character unchanged.
+                final boolean electricBrace = mode.electricBraces()
+                        && !editor.isPairingSuppressed()
+                        && (c == '{' || c == '}')
+                        && mode.lexicalContext(editor.getBuffer(), editor.getDot()) == LexicalContext.NEUTRAL;
+                final boolean wasBlank = electricBrace && editor.getMark() == null && editor.getDotLine().isBlank();
                 final CompoundEdit compoundEdit = electricBrace ? editor.beginCompoundEdit() : null;
                 try {
                     if (wasBlank) {
