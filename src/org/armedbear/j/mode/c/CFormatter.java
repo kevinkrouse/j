@@ -79,6 +79,14 @@ public final class CFormatter extends JavaFormatter {
             super.parseLine(line);
     }
 
+    // A disabled #if 0 block is opaque whole: the line-based state is
+    // this formatter's encoding, declared here rather than read off the
+    // numeric flag by core's pairing queries.
+    @Override
+    public boolean isPairingOpaqueLine(Line line) {
+        return line.flags() == STATE_DISABLED;
+    }
+
     // Through the matching #endif, which is disabled too; an #else or #elif
     // is not.
     @Override

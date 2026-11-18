@@ -76,7 +76,7 @@ public final class RemoteBuffer extends Buffer {
     public int load() {
         setLoaded(true);
         mode = Editor.getModeList().getMode(PLAIN_TEXT_MODE);
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
 
         final File file = getFile();
         if (file instanceof FtpFile ftpFile) {

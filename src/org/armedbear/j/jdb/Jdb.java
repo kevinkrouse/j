@@ -147,7 +147,7 @@ public final class Jdb extends Buffer implements JdbConstants {
         super();
         supportsUndo = false;
         mode = JdbMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         setSession(session);
     }
@@ -927,6 +927,7 @@ public final class Jdb extends Buffer implements JdbConstants {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         killVM();
         if (controlDialog != null) {
             controlDialog.dispose();

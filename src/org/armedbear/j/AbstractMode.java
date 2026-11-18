@@ -175,6 +175,11 @@ public abstract class AbstractMode implements Mode {
                 view.populateModeMenu(editor, menu);
             else
                 editor.getMode().populateModeMenu(editor, menu);
+            if (view == null && editor.getMode().supportsCompletions()) {
+                if (menu.getMenuComponentCount() > 0)
+                    menu.addSeparator();
+                menu.add(editor, "Complete at Point", 'A', "completeAtPoint", !editor.getBuffer().isReadOnly());
+            }
             if (menu.getMenuComponentCount() == 0)
                 menu.add(new JMenuItem("This menu isn't here yet!")).setEnabled(false);
         } else if (text == "Lisp")
@@ -795,9 +800,7 @@ public abstract class AbstractMode implements Mode {
      */
     protected static LexicalContext lexicalContextAt(Buffer buffer, Position pos) {
         buffer.refreshParse();
-        return buffer.getFormatter()
-                .lexicalContextAt(pos.getLine(), pos.getOffset())
-                .orElse(LexicalContext.NEUTRAL);
+        return buffer.getFormatter().lexicalContextAt(pos.getLine(), pos.getOffset()).orElse(LexicalContext.NEUTRAL);
     }
 
     @Override

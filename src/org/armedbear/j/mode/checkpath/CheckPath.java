@@ -188,7 +188,7 @@ public final class CheckPath {
         cp.run();
         editor.setDefaultCursor();
         Buffer buf = OutputBuffer.getOutputBuffer(cp.getOutput());
-        buf.setFormatter(new CheckPathFormatter(buf));
+        buf.setFormatterFactory(() -> new CheckPathFormatter(buf));
         StringBuilder sb = new StringBuilder();
         if (showAll)
             sb.append("listIncludes ");

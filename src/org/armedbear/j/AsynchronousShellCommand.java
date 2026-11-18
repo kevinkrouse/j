@@ -146,7 +146,7 @@ public final class AsynchronousShellCommand implements Runnable {
             supportsUndo = false;
             type = TYPE_OUTPUT;
             mode = PlainTextMode.getMode();
-            formatter = new PlainTextFormatter(this);
+            setFormatterFactory(() -> new PlainTextFormatter(this));
             lineSeparator = System.getProperty("line.separator");
             readOnly = true;
             setTransient(true);
@@ -184,6 +184,7 @@ public final class AsynchronousShellCommand implements Runnable {
 
         @Override
         public void dispose() {
+            setFormatter(null);
             if (shellCommand != null)
                 shellCommand.interrupt();
         }

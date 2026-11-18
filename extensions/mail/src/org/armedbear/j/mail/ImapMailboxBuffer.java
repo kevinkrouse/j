@@ -82,7 +82,7 @@ public final class ImapMailboxBuffer extends MailboxBuffer {
         supportsUndo = false;
         type = TYPE_MAILBOX;
         mode = MailboxMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         setInitialized(true);
         Log.debug("ImapMailboxBuffer constructor ".concat(url.getCanonicalName()));
@@ -1660,6 +1660,7 @@ public final class ImapMailboxBuffer extends MailboxBuffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         Log.debug(
             "ImapMailboxBuffer.dispose " + folderName + " on " +
                 session.getHost()

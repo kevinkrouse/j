@@ -21,6 +21,7 @@ import java.util.Objects;
 import org.armedbear.j.Block;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CommandTable;
+import org.armedbear.j.CompletionCommands;
 import org.armedbear.j.Constants;
 import org.armedbear.j.EditCommands;
 import org.armedbear.j.Editor;
@@ -812,6 +813,14 @@ public final class VimInputHandler implements InputHandler {
         }
         if (state.getMode().isInsert()) {
             state.noteInsertStart(editor);
+            if (key.startsWith("<completion:")) {
+                state.noteInsertKey(key);
+                int run = Integer.parseInt(key.substring("<completion:".length(), key.length() - 1));
+                completionRuns.get(run).apply(editor);
+                state.forgetAutoIndent();
+                state.insertDeletedBack(editor);
+                return;
+            }
             // A literal run: replay the snapshot text with suppression
             // held and recording off; the register is never consulted.
             if (key.startsWith("<literal:")) {
@@ -844,7 +853,22 @@ public final class VimInputHandler implements InputHandler {
      * {@link #pruneLiteralRuns}).
      */
     private final Map<Integer, String> literalRuns = new HashMap<>();
+    private final Map<Integer, CompletionCommands.PrefixReplacement> completionRuns = new HashMap<>();
     private int nextLiteralRun;
+
+    @Override
+    public void recordCompletion(CompletionCommands.PrefixReplacement replacement) {
+        if (replaying || !state.getMode().isInsert())
+            return;
+        pruneLiteralRuns();
+        int run = nextLiteralRun++;
+        completionRuns.put(run, replacement);
+        String token = "<completion:" + run + ">";
+        if (recordingEdit)
+            recording.append(token);
+        state.noteInsertKey(token);
+        state.forgetAutoIndent();
+    }
 
     /**
      * Types text in insert mode as though its keys were typed, so that a
@@ -903,16 +927,18 @@ public final class VimInputHandler implements InputHandler {
      * being replayed still refer to their runs.
      */
     private void pruneLiteralRuns() {
+        completionRuns.keySet().removeIf(run -> !replayReferences("<completion:" + run + ">"));
+        literalRuns.keySet().removeIf(run -> !replayReferences("<literal:" + run + ">"));
+    }
+
+    private boolean replayReferences(String token) {
         final String insertKeys = state.getInsertKeys();
         final String recorded = recording.toString();
-        literalRuns.keySet().removeIf(run -> {
-            final String token = "<literal:" + run + ">";
-            return !recorded.contains(token)
-                    && !insertKeys.contains(token)
-                    && (lastChange == null || !lastChange.contains(token))
-                    && (heldInsert == null || !heldInsert.contains(token))
-                    && (changeBeforeCommand == null || !changeBeforeCommand.contains(token));
-        });
+        return recorded.contains(token)
+                || insertKeys.contains(token)
+                || (lastChange != null && lastChange.contains(token))
+                || (heldInsert != null && heldInsert.contains(token))
+                || (changeBeforeCommand != null && changeBeforeCommand.contains(token));
     }
 
     /** The text a {@code <literal:N>} token stands for. */

@@ -53,7 +53,7 @@ public final class ManBuffer extends Buffer {
         readOnly = true;
         title = ManMode.getTitle(topic);
         mode = Editor.getModeList().getMode(MAN_MODE);
-        formatter = new ManFormatter(this, apropos);
+        setFormatterFactory(() -> new ManFormatter(this, apropos));
         setTransient(true);
         setInitialized(true);
     }
@@ -88,7 +88,9 @@ public final class ManBuffer extends Buffer {
                     }
                     setLastModified(toBeLoaded.lastModified());
                     renumber();
-                    formatter.parseBuffer();
+                    final var current = getFormatter();
+                    if (current != null)
+                        current.parseBuffer();
                 }
                 Line line = getFirstLine();
                 while (line != null && line.isBlank()) {

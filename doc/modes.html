@@ -34,6 +34,14 @@ each mode supplies its own default values for such properties as tab width,
 indent size, and wrap column.  In the current implementation, C, C++ and
 JavaScript modes inherit much of their functionality from Java mode.
 <p>
+Java mode offers <a href="commands.html#completeAtPoint">completion</a>
+with Ctrl Space or Mode &gt; Complete at Point. It suggests Java keywords and
+identifiers from the current buffer, ignoring comments and literals. This
+initial provider uses spelling rather than type or scope analysis; it does
+not resolve library members or add imports. Tab or Enter accepts a candidate,
+Ctrl N/P changes the selection, and Escape closes the popup. Typing or deleting
+prefix characters refreshes it.
+<p>
 When a file is first opened, j does its best to detect what kind of file it is
 and open it using the appropriate mode. Except for archives and image files,
 binary files are always opened in binary mode.

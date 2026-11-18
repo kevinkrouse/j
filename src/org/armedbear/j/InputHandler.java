@@ -34,11 +34,9 @@ package org.armedbear.j;
  *
  * @see org.armedbear.j.vim.VimInputHandler
  */
-public interface InputHandler
-{
+public interface InputHandler {
     /** What a handler wants done with a keystroke. */
-    enum Result
-    {
+    enum Result {
         /**
          * The handler dealt with it. Nothing else runs and nothing is
          * inserted.
@@ -62,8 +60,7 @@ public interface InputHandler
     }
 
     /** What the caret should look like. */
-    enum CaretShape
-    {
+    enum CaretShape {
         /** Between two characters, as when inserting. */
         BAR,
         /** On a character, as in a mode where keys are commands. */
@@ -78,8 +75,7 @@ public interface InputHandler
      * A modal editor has to show which mode it is in, and the caret is the
      * place the eye already is.
      */
-    default CaretShape getCaretShape()
-    {
+    default CaretShape getCaretShape() {
         return CaretShape.BAR;
     }
 
@@ -87,8 +83,7 @@ public interface InputHandler
      * What to show in the status bar, as in {@code -- INSERT --}, or null for
      * a state that announces nothing.
      */
-    default String getModeIndicator()
-    {
+    default String getModeIndicator() {
         return null;
     }
 
@@ -96,8 +91,7 @@ public interface InputHandler
      * The command typed so far but not yet complete, as in {@code "a2d}, or
      * null when there is none.
      */
-    default String getPendingCommand()
-    {
+    default String getPendingCommand() {
         return null;
     }
 
@@ -110,8 +104,7 @@ public interface InputHandler
      * last lines instead. Only the painting differs: the mark and the dot stay
      * where they are, because they are what the motions move.
      */
-    default boolean isLinewiseSelection()
-    {
+    default boolean isLinewiseSelection() {
         return false;
     }
 
@@ -119,8 +112,7 @@ public interface InputHandler
      * True while the selection is vim's visual one, which takes in each
      * line it touches, even one where the mark and the caret meet.
      */
-    default boolean isVisualSelection()
-    {
+    default boolean isVisualSelection() {
         return false;
     }
 
@@ -130,14 +122,12 @@ public interface InputHandler
      * the selection is not a block or leaves this line out. With a block the
      * display paints this on each line in place of the selection.
      */
-    default int[] getBlockSelection(Editor editor, Line line)
-    {
+    default int[] getBlockSelection(Editor editor, Line line) {
         return null;
     }
 
     /** True while the selection is a block, painted by getBlockSelection. */
-    default boolean isBlockSelection()
-    {
+    default boolean isBlockSelection() {
         return false;
     }
 
@@ -147,8 +137,7 @@ public interface InputHandler
      * one character wide, and a span past the end of the line one character
      * beyond it.
      */
-    default int[] getSearchMatches(Editor editor, Line line)
-    {
+    default int[] getSearchMatches(Editor editor, Line line) {
         return null;
     }
 
@@ -157,8 +146,7 @@ public interface InputHandler
      * end, if it is on this line: painted over the others in a color of
      * its own, as vim's incsearch shows it.
      */
-    default int[] getCurrentSearchMatch(Editor editor, Line line)
-    {
+    default int[] getCurrentSearchMatch(Editor editor, Line line) {
         return null;
     }
 
@@ -170,11 +158,12 @@ public interface InputHandler
      */
     Result handle(Editor editor, JEvent event);
 
+    /** Record an already-applied completion for the current insert session's replay. */
+    default void recordCompletion(CompletionCommands.PrefixReplacement replacement) {}
+
     /**
      * Called when the editor stops showing the buffer this handler has state
      * for, so that anything left open can be closed.
      */
-    default void editorDeactivated(Editor editor)
-    {
-    }
+    default void editorDeactivated(Editor editor) {}
 }

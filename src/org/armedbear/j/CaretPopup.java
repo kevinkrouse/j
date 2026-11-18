@@ -36,4 +36,15 @@ public interface CaretPopup {
     default KeyMap getKeyMap() {
         return null;
     }
+
+    /** Whether its declared keys also take precedence while typing text. */
+    default boolean handlesTextEntryKeys() {
+        return false;
+    }
+
+    /** Before normal dispatch; an unbound key still follows the ordinary input path. */
+    default void beforeKeyEvent(Editor editor, JEvent event) {}
+
+    /** After an edit completes, before commandRan decides whether to dismiss it. */
+    default void afterCommand(Editor editor) {}
 }

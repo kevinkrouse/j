@@ -68,7 +68,7 @@ public class ListOccurrencesBuffer extends Buffer {
         initializeUndo();
         type = TYPE_LIST_OCCURRENCES;
         mode = ListOccurrencesMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         setTransient(true);
         if (!withWriteLock(() -> {

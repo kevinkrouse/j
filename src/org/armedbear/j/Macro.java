@@ -36,12 +36,7 @@ public final class Macro {
         else {
             final Editor editor = Editor.currentEditor();
             if (macro != null && !macro.isEmpty()) {
-                if (
-                    !editor.confirm(
-                        "Record Macro",
-                        "Overwrite existing keyboard macro?"
-                    )
-                )
+                if (!editor.confirm("Record Macro", "Overwrite existing keyboard macro?"))
                     return;
             }
             macro = new Macro(editor);
@@ -54,17 +49,11 @@ public final class Macro {
             MessageDialog.showMessageDialog(
                 Editor.currentEditor(),
                 "Command ignored (already recording a macro)",
-                "Start Macro"
-            );
+                "Start Macro");
         } else {
             final Editor editor = Editor.currentEditor();
             if (macro != null && !macro.isEmpty()) {
-                if (
-                    !editor.confirm(
-                        "Start Macro",
-                        "Overwrite existing keyboard macro?"
-                    )
-                )
+                if (!editor.confirm("Start Macro", "Overwrite existing keyboard macro?"))
                     return;
             }
             macro = new Macro(editor);
@@ -76,11 +65,8 @@ public final class Macro {
         if (Editor.isRecordingMacro()) {
             Editor.setRecordingMacro(false);
         } else {
-            MessageDialog.showMessageDialog(
-                Editor.currentEditor(),
-                "Command ignored (not recording a macro)",
-                "End Macro"
-            );
+            MessageDialog
+                    .showMessageDialog(Editor.currentEditor(), "Command ignored (not recording a macro)", "End Macro");
         }
     }
 
@@ -90,8 +76,7 @@ public final class Macro {
             MessageDialog.showMessageDialog(
                 editor,
                 "Command ignored (playbackMacro is not allowed while recording a macro)",
-                "Record Macro"
-            );
+                "Record Macro");
             return;
         }
         if (macro == null || macro.isEmpty()) {
@@ -117,13 +102,12 @@ public final class Macro {
     }
 
     public static synchronized void record(Editor editor, Object command) {
-        if (
-            command == "recordMacro"
-                || command == "playbackMacro"
-                ||
-                command == "startMacro"
-                || command == "endMacro"
-        )
+        // Completion acceptance records the resolved edit; replay must not
+        // start another asynchronous query, including one later dismissed.
+        if (command instanceof String name && name.equalsIgnoreCase("completeAtPoint")
+                || command instanceof Command c && c.getName().equalsIgnoreCase("completeAtPoint"))
+            return;
+        if (command == "recordMacro" || command == "playbackMacro" || command == "startMacro" || command == "endMacro")
             return;
         if (macro != null && macro.getEditor() == editor)
             macro.record(command);
@@ -155,6 +139,8 @@ public final class Macro {
                     scriptFunction.invoke();
                 } else if (object instanceof Character c) {
                     EditCommands.insertNormalChar(editor, c.charValue());
+                } else if (object instanceof CompletionCommands.PrefixReplacement replacement) {
+                    replacement.apply(editor);
                 }
                 editor.setLastCommand(editor.getCurrentCommand());
             }

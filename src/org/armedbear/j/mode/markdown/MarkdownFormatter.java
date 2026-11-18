@@ -664,6 +664,16 @@ public final class MarkdownFormatter extends Formatter {
                 formatter.reset();
     }
 
+    @Override
+    public void dispose() {
+        for (int i = 0; i < languages.length; ++i) {
+            Formatter embedded = languages[i];
+            languages[i] = null;
+            if (embedded != null)
+                embedded.dispose();
+        }
+    }
+
     private void set(int begin, int end, int format) {
         Arrays.fill(formats, begin, end, format);
     }

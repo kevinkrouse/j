@@ -147,7 +147,9 @@ public class IdleThread extends Thread {
                 return;
             }
             try {
-                changed = buf.getFormatter().parseBuffer();
+                final Formatter current = buf.getFormatter();
+                if (current != null)
+                    changed = current.parseBuffer();
             }
             finally {
                 buf.unlockRead();

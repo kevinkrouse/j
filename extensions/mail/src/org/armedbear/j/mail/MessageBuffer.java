@@ -95,7 +95,7 @@ public class MessageBuffer extends Buffer {
         type = TYPE_NORMAL;
         lineSeparator = "\n";
         mode = MessageMode.getMode();
-        setFormatter(new MessageFormatter(this));
+        setFormatterFactory(() -> new MessageFormatter(this));
         readOnly = true;
         message = new Message(rawText);
         parseMessage();
@@ -107,7 +107,7 @@ public class MessageBuffer extends Buffer {
         rawBody = message.getRawBody();
         setText();
         renumber();
-        formatter.parseBuffer();
+        getFormatter().parseBuffer();
         setInitialized(true);
     }
 
@@ -212,7 +212,9 @@ public class MessageBuffer extends Buffer {
         rawBody = message.getRawBody();
         wrap = true;
         setText();
-        formatter.parseBuffer();
+        final var current = getFormatter();
+        if (current != null)
+            current.parseBuffer();
         int flags = entry.getFlags();
         if ((flags & MailboxEntry.SEEN) == 0) {
             flags |= MailboxEntry.SEEN;
@@ -740,7 +742,7 @@ public class MessageBuffer extends Buffer {
 
     private void reloadInternal() {
         setText();
-        formatter.parseBuffer();
+        getFormatter().parseBuffer();
         for (Editor ed : Editor.getEditorList()) {
             if (ed.getBuffer() == this) {
                 ed.setDot(getFirstLine(), 0);
@@ -845,8 +847,8 @@ public class MessageBuffer extends Buffer {
             body = rawBody;
             setText(message.getRawText());
             headerLineCount = Utilities.countLines(allHeaders);
-            if (!(formatter instanceof MessageFormatter))
-                setFormatter(new MessageFormatter(this));
+            if (!(getFormatter() instanceof MessageFormatter))
+                setFormatterFactory(() -> new MessageFormatter(this));
             return;
         }
         // Not raw mode.
@@ -889,8 +891,8 @@ public class MessageBuffer extends Buffer {
                     append(body);
                 }
                 renumber();
-                if (!(formatter instanceof MessageFormatter))
-                    setFormatter(new MessageFormatter(this));
+                if (!(getFormatter() instanceof MessageFormatter))
+                    setFormatterFactory(() -> new MessageFormatter(this));
                 return;
             }
             if (contentType.equals("text/html")) {
@@ -904,8 +906,8 @@ public class MessageBuffer extends Buffer {
                 lastLine.setNext(lines.getFirstLine());
                 lines.getFirstLine().setPrevious(lastLine);
                 renumber();
-                if (!(formatter instanceof WebFormatter))
-                    setFormatter(new WebFormatter(this));
+                if (!(getFormatter() instanceof WebFormatter))
+                    setFormatterFactory(() -> new WebFormatter(this));
                 return;
             }
         }
@@ -936,15 +938,15 @@ public class MessageBuffer extends Buffer {
             Line lastLine = getLastLine();
             lastLine.setNext(lines.getFirstLine());
             lines.getFirstLine().setPrevious(lastLine);
-            if (!(formatter instanceof WebFormatter))
-                setFormatter(new WebFormatter(this));
+            if (!(getFormatter() instanceof WebFormatter))
+                setFormatterFactory(() -> new WebFormatter(this));
         } else {
             if (wrap)
                 body = wrapBody(body);
             appendLine("");
             append(body);
-            if (!(formatter instanceof MessageFormatter))
-                setFormatter(new MessageFormatter(this));
+            if (!(getFormatter() instanceof MessageFormatter))
+                setFormatterFactory(() -> new MessageFormatter(this));
         }
         // Don't try to display images inline if the message is too big.
         if (message.getSize() < 1024 * 1024) {
@@ -1118,6 +1120,7 @@ public class MessageBuffer extends Buffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         if (mailbox != null && mailbox.getPreviewBuffer() == this)
             mailbox.setPreviewBuffer(null);
         flushImages();

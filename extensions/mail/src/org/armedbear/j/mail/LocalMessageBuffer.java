@@ -36,7 +36,7 @@ import org.armedbear.j.Editor;
         type = TYPE_NORMAL;
         lineSeparator = "\n";
         mode = MessageMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
     }
 

@@ -56,7 +56,7 @@ public final class JLispBuffer extends LispShellBuffer {
         this.initialDir = initialDir;
         title = "jlisp";
         mode = LispShellMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         setInitialized(true);
     }
 
@@ -170,6 +170,7 @@ public final class JLispBuffer extends LispShellBuffer {
 
     @Override
     public synchronized void dispose() {
+        setFormatter(null);
         Thread disposeThread = new Thread("JLispBuffer dispose") {
             @Override
             public void run() {

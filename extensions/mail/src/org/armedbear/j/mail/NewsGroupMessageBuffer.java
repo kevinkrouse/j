@@ -71,7 +71,7 @@ public final class NewsGroupMessageBuffer extends MessageBuffer {
         type = TYPE_NORMAL;
         lineSeparator = "\n";
         mode = MessageMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         setLoaded(true);
         setBusy(true);
@@ -177,7 +177,9 @@ public final class NewsGroupMessageBuffer extends MessageBuffer {
         rawBody = message.getRawBody();
         setText();
         setLoaded(true);
-        formatter.parseBuffer();
+        final var current = getFormatter();
+        if (current != null)
+            current.parseBuffer();
         entry.setFlags(entry.getFlags() | MailboxEntry.SEEN);
         if (rawText == null)
             entry.setFlags(entry.getFlags() | MailboxEntry.DELETED);
@@ -428,7 +430,7 @@ public final class NewsGroupMessageBuffer extends MessageBuffer {
         showFullHeaders = !showFullHeaders;
         empty();
         setText();
-        formatter.parseBuffer();
+        getFormatter().parseBuffer();
         for (Editor ed : Editor.getEditorList()) {
             if (ed.getBuffer() == this) {
                 ed.setDot(getFirstLine(), 0);
@@ -444,7 +446,7 @@ public final class NewsGroupMessageBuffer extends MessageBuffer {
         showRawText = !showRawText;
         empty();
         setText();
-        formatter.parseBuffer();
+        getFormatter().parseBuffer();
         for (Editor ed : Editor.getEditorList()) {
             if (ed.getBuffer() == this) {
                 ed.setDot(getFirstLine(), 0);

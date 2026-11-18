@@ -110,7 +110,7 @@ public final class SendMail extends Buffer {
             appendLine("");
             appendSignature();
             renumber();
-            formatter.parseBuffer();
+            getFormatter().parseBuffer();
             setLoaded(true);
         });
     }
@@ -141,7 +141,7 @@ public final class SendMail extends Buffer {
             insertString(pos, "\n\n----- End of forwarded message -----");
             unmodified();
             renumber();
-            formatter.parseBuffer();
+            getFormatter().parseBuffer();
             setLoaded(true);
         });
     }
@@ -250,7 +250,7 @@ public final class SendMail extends Buffer {
             appendSignature();
             unmodified();
             renumber();
-            formatter.parseBuffer();
+            getFormatter().parseBuffer();
             setLoaded(true);
         }
         finally {
@@ -277,7 +277,7 @@ public final class SendMail extends Buffer {
         }
         autosaveEnabled = true;
         mode = SendMailMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         if (!getFile().isFile())
             lineSeparator = "\n";
         setInitialized(true);

@@ -52,6 +52,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#closeParen">closeParen</a></li>
     <li><a href="commands.html#commentRegion">commentRegion</a></li>
     <li><a href="commands.html#compareQuit">compareQuit</a></li>
+    <li><a href="commands.html#completeAtPoint">completeAtPoint</a></li>
     <li><a href="commands.html#compile">compile</a></li>
     <li><a href="commands.html#compose">compose</a></li>
     <li><a href="commands.html#copyAppend">copyAppend</a></li>
@@ -991,6 +992,24 @@ clipboard.
 <b>Default key mapping:</b> None
 <br><br>
 </dl><!--<hr>-->
+
+<a name="completeAtPoint">completeAtPoint</a><dl><dd>
+Opens asynchronous completion for the identifier prefix before the caret,
+using the current language mode's completion provider.
+<p>
+Run it from the command finder or the Mode menu. While the popup is open,
+Tab or Enter accepts, Ctrl-N and Ctrl-P select candidates, and Escape
+dismisses it. Typing or deleting prefix characters refreshes the results.
+These keys keep their ordinary bindings after dismissal. Modes without a
+provider report no completions. Raw REPL input and protected transcript
+positions do not offer language completion.
+<p>
+Java mode initially offers keywords and identifiers from the current buffer,
+excluding comments and literals. Completion is unavailable in Java comments
+and literals. The provider does not resolve types, library members or imports.
+<br><br>
+<b>Default key mapping:</b> Ctrl Space in Java mode
+</dd></dl>
 
 <a name="copyRegion">copyRegion</a><dl><dd>
 <p>

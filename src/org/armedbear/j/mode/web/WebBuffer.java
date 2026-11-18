@@ -85,7 +85,7 @@ public final class WebBuffer extends Buffer implements WebConstants {
         type = TYPE_NORMAL;
         forceReadOnly = true;
         mode = Editor.getModeList().getMode(WEB_MODE);
-        formatter = new WebFormatter(this);
+        setFormatterFactory(() -> new WebFormatter(this));
         setInitialized(true);
     }
 
@@ -632,7 +632,7 @@ public final class WebBuffer extends Buffer implements WebConstants {
             if (isHtml) {
                 loadFile(localFile);
                 setContentType(contentType);
-                setFormatter(new WebFormatter(this));
+                setFormatterFactory(() -> new WebFormatter(this));
             } else {
                 super.load(inputStream, encoding);
                 if (getFirstLine() == null) {
@@ -649,10 +649,13 @@ public final class WebBuffer extends Buffer implements WebConstants {
                         mode = Editor.getModeList().getModeForFileName(file.getName());
                 }
                 if (mode != null) {
-                    setFormatter(mode.getFormatter(this));
-                    formatter.parseBuffer();
+                    final Mode selectedMode = mode;
+                    setFormatterFactory(() -> selectedMode.getFormatter(this));
+                    final var current = getFormatter();
+                    if (current != null)
+                        current.parseBuffer();
                 } else
-                    setFormatter(new PlainTextFormatter(this));
+                    setFormatterFactory(() -> new PlainTextFormatter(this));
             }
         }
         finally {

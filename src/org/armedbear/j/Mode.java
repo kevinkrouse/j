@@ -24,7 +24,10 @@ package org.armedbear.j;
 import java.awt.Color;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import javax.swing.JPopupMenu;
 import org.armedbear.j.transients.Transient;
 
@@ -41,6 +44,31 @@ import org.armedbear.j.transients.Transient;
  * @see AbstractMode
  */
 public interface Mode extends Folds {
+    /** Whether this mode advertises in-buffer completion in its menu. */
+    default boolean supportsCompletions() {
+        return false;
+    }
+
+    /**
+     * Capture language context on the EDT, without I/O. Returning null disables
+     * completion here (for example, protected transcript or raw REPL input).
+     * The default captures source and the identifier prefix before the caret.
+     */
+    default CompletionRequest getCompletionRequest(Editor editor) {
+        return CompletionCommands.capture(editor, Map.of());
+    }
+
+    /**
+     * Returns promptly; computation and I/O must be asynchronous. Receives only
+     * immutable data and runs off the EDT. Cancelled requests must release any
+     * transport resources. Other modes need no completion implementation.
+     */
+    default CompletionStage<List<CompletionCandidate>> getCompletions(
+            CompletionRequest request,
+            CancellationToken cancellation) {
+        return CompletableFuture.completedFuture(List.of());
+    }
+
     /**
      * Returns the unique identifier of this mode.  All identifiers should
      * be defined in <code>Constants</code>.
@@ -528,6 +556,11 @@ public interface Mode extends Folds {
      */
     public boolean isIdentifierPart(char c);
 
+    /** Code-point counterpart; existing modes retain their BMP-specific rules. */
+    default boolean isIdentifierPart(int codePoint) {
+        return Character.isBmpCodePoint(codePoint) && isIdentifierPart((char) codePoint);
+    }
+
     public boolean isDelimited(Position pos, int length);
 
     /**
@@ -568,9 +601,10 @@ public interface Mode extends Folds {
      */
     default LexicalContext lexicalContext(Buffer buffer, Position pos) {
         buffer.refreshParse();
-        // Disabled lines are disabled whole: #if 0 is line-based, so no
-        // token on the line can leave the disabled state.
-        if (pos.getLine().flags() == Constants.STATE_DISABLED)
+        // Disabled lines are disabled whole: which numeric flag means
+        // that is the formatter's encoding, asked of the formatter
+        // rather than assumed here.
+        if (buffer.getFormatter().isPairingOpaqueLine(pos.getLine()))
             return LexicalContext.OPAQUE;
         return buffer.getFormatter()
                 .lexicalContextAt(pos.getLine(), pos.getOffset())
@@ -590,8 +624,8 @@ public interface Mode extends Folds {
     default Optional<LexicalContext[]> lexicalContexts(Buffer buffer, Line line, int end) {
         buffer.refreshParse();
         final int limit = Math.min(end, line.length());
-        // Same disabled-line collapse as the point query.
-        if (line.flags() == Constants.STATE_DISABLED) {
+        // Same formatter-owned collapse as the point query.
+        if (buffer.getFormatter().isPairingOpaqueLine(line)) {
             final LexicalContext[] opaque = new LexicalContext[limit + 1];
             java.util.Arrays.fill(opaque, LexicalContext.OPAQUE);
             return Optional.of(opaque);

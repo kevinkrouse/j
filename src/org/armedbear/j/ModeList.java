@@ -43,6 +43,17 @@ public final class ModeList implements Iterable<ModeListEntry> {
         return modeList;
     }
 
+    /**
+     * A fresh registry with the built-in modes registered but not
+     * installed as the singleton. Tests that register overrides need
+     * their own instance so a registration cannot leak into the shared
+     * registry and change what other tests see — especially when an
+     * assertion fails before cleanup could run.
+     */
+    static ModeList newWithBuiltins() {
+        return new ModeList();
+    }
+
     private final ArrayList<ModeListEntry> list = new ArrayList<>();
     private int nextId = FIRST_ASSIGNED_ID;
 
@@ -100,9 +111,15 @@ public final class ModeList implements Iterable<ModeListEntry> {
         return entry == null ? -1 : entry.getId();
     }
 
-    /** The id of the mode a Markdown fence language names, or -1. */
+    /**
+     * The id of the mode a Markdown fence language names, or -1.
+     * Later entries win, as with filename lookup, so an extension's
+     * explicit fence name overrides a built-in one that merely lists
+     * it as a fallback.
+     */
     public synchronized int getModeIdForFenceName(String fenceName) {
-        for (ModeListEntry entry : list) {
+        for (int i = list.size(); i-- > 0;) {
+            ModeListEntry entry = list.get(i);
             if (entry.getFenceNames().contains(fenceName))
                 return entry.getId();
         }

@@ -191,7 +191,7 @@ public final class DirectoryBuffer extends Buffer {
         type = TYPE_DIRECTORY;
         readOnly = true;
         mode = DirectoryMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         addGutterColumn(new FilePickColumn());
         setInitialized(true);
     }

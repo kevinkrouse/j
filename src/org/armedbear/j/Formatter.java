@@ -49,6 +49,16 @@ public abstract class Formatter {
         return false;
     }
 
+    /** Release owned work without blocking or acquiring the buffer's text locks. */
+    public void dispose() {
+    }
+
+    /** Includes native parsers owned by an installed wrapper, not detached formatters. */
+    public boolean usesParser(Formatter parser) {
+        return this == parser;
+    }
+
+
     /**
      * The lexical context at {@code offset}: the state the parser is in
      * after consuming this line's text from its entering state
@@ -76,6 +86,19 @@ public abstract class Formatter {
      */
     public Optional<LexicalContext[]> lexicalContexts(Line line, int end) {
         return Optional.empty();
+    }
+
+    /**
+     * Whether this formatter considers {@code line} opaque to pairing:
+     * a region the pairing queries should report OPAQUE for every
+     * offset, whatever the line's raw flags say. The default is false;
+     * a line's numeric flags belong to the formatter that set them, so
+     * core must not read a numeric state (e.g. C's STATE_DISABLED) as
+     * meaningful for every formatter. A formatter whose state does
+     * carry such a meaning overrides this.
+     */
+    public boolean isPairingOpaqueLine(Line line) {
+        return false;
     }
 
     // The mode whose language this formats: the buffer's, unless the

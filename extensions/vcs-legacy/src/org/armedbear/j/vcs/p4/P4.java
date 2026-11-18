@@ -405,7 +405,7 @@ public class P4 extends VersionControl {
         }
         final CheckinBuffer checkinBuffer = new CheckinBuffer(parentBuffer, VC_P4, true);
         checkinBuffer.setProperty(Property.USE_TABS, true);
-        checkinBuffer.setFormatter(new P4ChangelistFormatter(checkinBuffer));
+        checkinBuffer.setFormatterFactory(() -> new P4ChangelistFormatter(checkinBuffer));
         checkinBuffer.setTitle(title);
         checkinBuffer.setBusy(true);
         editor.makeNext(checkinBuffer);
@@ -527,7 +527,7 @@ public class P4 extends VersionControl {
             final CheckinBuffer checkinBuffer =
                 new CheckinBuffer(parentBuffer, VC_P4);
             checkinBuffer.setProperty(Property.USE_TABS, true);
-            checkinBuffer.setFormatter(new P4ChangelistFormatter(checkinBuffer));
+            checkinBuffer.setFormatterFactory(() -> new P4ChangelistFormatter(checkinBuffer));
             checkinBuffer.setTitle(title);
             checkinBuffer.setBusy(true);
             editor.makeNext(checkinBuffer);

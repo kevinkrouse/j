@@ -48,7 +48,7 @@ public class ShellBuffer extends CommandInterpreterBuffer {
     protected ShellBuffer() {
         type = TYPE_SHELL;
         mode = Editor.getModeList().getMode(SHELL_MODE);
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         setInitialized(true);
     }
 
@@ -67,7 +67,7 @@ public class ShellBuffer extends CommandInterpreterBuffer {
         type = TYPE_SHELL;
         this.shellCommand = shellCommand;
         this.mode = mode;
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         setInitialized(true);
     }
 
@@ -189,6 +189,7 @@ public class ShellBuffer extends CommandInterpreterBuffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         if (!checkProcess()) {
             Log.debug("checkProcess returned false");
             return;

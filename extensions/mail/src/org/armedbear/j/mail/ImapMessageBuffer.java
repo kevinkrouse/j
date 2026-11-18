@@ -63,7 +63,7 @@ public final class ImapMessageBuffer extends MessageBuffer {
         setText();
         unmodified();
         renumber();
-        formatter.parseBuffer();
+        getFormatter().parseBuffer();
         setLoaded(true);
     }
 

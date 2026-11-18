@@ -278,6 +278,7 @@ public final class CompilationBuffer extends CompilationErrorBuffer
 
     @Override
     public void dispose() {
+        setFormatter(null);
         killProcess();
     }
 

@@ -40,7 +40,7 @@ public final class DiffOutputBuffer extends VersionControlBuffer {
         supportsUndo = false;
         type = TYPE_OUTPUT;
         mode = DiffMode.getMode();
-        formatter = new DiffFormatter(this);
+        setFormatterFactory(() -> new DiffFormatter(this));
         lineSeparator = System.getProperty("line.separator");
         readOnly = true;
         setProperty(Property.VERTICAL_RULE, 0);

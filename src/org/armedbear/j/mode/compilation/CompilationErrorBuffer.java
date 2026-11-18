@@ -38,7 +38,7 @@ public abstract class CompilationErrorBuffer extends Buffer {
     protected CompilationErrorBuffer() {
         supportsUndo = false;
         mode = PlainTextMode.getMode();
-        formatter = new PlainTextFormatter(this);
+        setFormatterFactory(() -> new PlainTextFormatter(this));
         lineSeparator = System.getProperty("line.separator");
         readOnly = true;
         setTransient(true);

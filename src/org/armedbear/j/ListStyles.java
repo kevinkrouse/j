@@ -68,8 +68,16 @@ public final class ListStyles {
             for (ModeListEntry entry : ModeList.getInstance()) {
                 try {
                     final Mode mode = entry.getMode(true);
-                    if (mode != null)
-                        addTable(tables, titles, seen, mode.getFormatter(buffer));
+                    if (mode != null) {
+                        final Formatter temporary = mode.getFormatter(buffer);
+                        try {
+                            addTable(tables, titles, seen, temporary);
+                        }
+                        finally {
+                            if (temporary != null && temporary != current)
+                                temporary.dispose();
+                        }
+                    }
                 }
                 catch (RuntimeException e) {
                     Log.debug("listStyles " + entry.getDisplayName() + ": " + e);
@@ -103,7 +111,7 @@ public final class ListStyles {
 
         final OutputBuffer buf = OutputBuffer.getOutputBuffer(listing.text());
         buf.setProperty(Property.RAINBOW_DELIMITERS, false);
-        buf.setFormatter(new StylesFormatter(buf, listing, shared));
+        buf.setFormatterFactory(() -> new StylesFormatter(buf, listing, shared));
         buf.setTitle(all ? "listStyles all" : "listStyles");
         return buf;
     }

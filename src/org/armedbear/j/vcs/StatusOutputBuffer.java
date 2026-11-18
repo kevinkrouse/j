@@ -36,7 +36,7 @@ public class StatusOutputBuffer extends VersionControlBuffer {
         supportsUndo = false;
         type = TYPE_OUTPUT;
         mode = StatusMode.getMode();
-        formatter = new StatusFormatter(this);
+        setFormatterFactory(() -> new StatusFormatter(this));
         readOnly = true;
         setProperty(Property.VERTICAL_RULE, 0);
         setProperty(Property.SHOW_LINE_NUMBERS, false);

@@ -51,7 +51,7 @@ public final class DraftsBuffer extends MailboxBuffer {
         supportsUndo = false;
         type = TYPE_MAILBOX;
         mode = MailboxMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         title = "drafts";
         setInitialized(true);

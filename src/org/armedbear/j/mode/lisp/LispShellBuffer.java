@@ -98,7 +98,7 @@ public class LispShellBuffer extends ShellBuffer {
     private LispShellBuffer(String shellCommand, String title) {
         super(shellCommand, LispShellMode.getMode());
         this.title = title;
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         slime = title.startsWith("slime ");
     }
 
@@ -612,6 +612,7 @@ public class LispShellBuffer extends ShellBuffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         if (!checkProcess()) {
             Log.debug("checkProcess returned false");
             return;

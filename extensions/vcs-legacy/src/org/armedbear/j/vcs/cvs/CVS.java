@@ -153,7 +153,8 @@ public final class CVS extends VersionControl {
             }
             if (checkinBuffer == null) {
                 checkinBuffer = new CheckinBuffer(parentBuffer, VC_CVS);
-                checkinBuffer.setFormatter(new PlainTextFormatter(checkinBuffer));
+                final CheckinBuffer formatterBuffer = checkinBuffer;
+                checkinBuffer.setFormatterFactory(() -> new PlainTextFormatter(formatterBuffer));
                 checkinBuffer.setTitle(title);
             }
             editor.makeNext(checkinBuffer);

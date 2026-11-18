@@ -719,7 +719,9 @@ public class CompareTest {
             left.editor().getMode().populateMenu(left.editor(), owners);
             final Menu modes = new Menu("Mode");
             JavaMode.getMode().populateModeMenu(left.editor(), modes);
-            assertEquals(labels(modes), labels(owners));
+            final List<String> expected = new ArrayList<>(labels(modes));
+            expected.add("Complete at Point"); // Shared action follows the owner's Java menu.
+            assertEquals(expected, labels(owners));
         });
     }
 

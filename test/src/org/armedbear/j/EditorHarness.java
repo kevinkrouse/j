@@ -131,7 +131,6 @@ public final class EditorHarness {
             new java.io.File(System.getProperty("java.io.tmpdir"), "j-harness-" + System.nanoTime() + ".txt")
                     .getPath()));
         buffer.setMode(mode);
-        buffer.setFormatter(mode.getFormatter(buffer));
         buffer.autosaveEnabled = false;
         buffer.setText(text);
 
@@ -287,7 +286,6 @@ public final class EditorHarness {
     /** Puts the buffer in another mode: its key map and its indentation. */
     public EditorHarness mode(Mode mode) {
         buffer.setMode(mode);
-        buffer.setFormatter(mode.getFormatter(buffer));
         return this;
     }
 
@@ -546,8 +544,13 @@ public final class EditorHarness {
      */
     public void close() {
         ElectricCommands.endParenFlash(editor);
-        Editor.getBufferList().remove(buffer);
-        Editor.getEditorList().remove(editor);
+        Editor.removeEditor(editor);
+        try {
+            buffer.dispose();
+        }
+        finally {
+            Editor.getBufferList().remove(buffer);
+        }
         if (!ERRORS.isEmpty()) {
             final String logged = String.join("\n", ERRORS);
             ERRORS.clear();

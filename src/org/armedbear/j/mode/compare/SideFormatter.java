@@ -22,12 +22,14 @@ package org.armedbear.j.mode.compare;
 
 import java.awt.Color;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.IntPredicate;
 import org.armedbear.j.ChangeColors;
 import org.armedbear.j.DefaultTheme;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
+import org.armedbear.j.LexicalContext;
 import org.armedbear.j.LineSegmentList;
 import org.armedbear.j.mode.compare.DiffAlignment.Change;
 import org.armedbear.j.mode.compare.DiffAlignment.Kind;
@@ -79,9 +81,11 @@ final class SideFormatter extends Formatter {
                 rules[old ? c.oldStart() : c.newStart()] = old ? Kind.ADDED : Kind.REMOVED;
     }
 
-    /** The mode's formatter it is over. */
-    Formatter own() {
-        return own;
+    @Override
+    public void dispose() {
+        onReset = null;
+        picked = n -> false;
+        own.dispose();
     }
 
     void onReset(Runnable r) {
@@ -239,6 +243,26 @@ final class SideFormatter extends Formatter {
     @Override
     public boolean parseBuffer() {
         return own.parseBuffer();
+    }
+
+    @Override
+    public boolean usesParser(Formatter parser) {
+        return super.usesParser(parser) || own.usesParser(parser);
+    }
+
+    @Override
+    public Optional<LexicalContext> lexicalContextAt(Line line, int offset) {
+        return own.lexicalContextAt(line, offset);
+    }
+
+    @Override
+    public Optional<LexicalContext[]> lexicalContexts(Line line, int end) {
+        return own.lexicalContexts(line, end);
+    }
+
+    @Override
+    public boolean isPairingOpaqueLine(Line line) {
+        return own.isPairingOpaqueLine(line);
     }
 
     @Override

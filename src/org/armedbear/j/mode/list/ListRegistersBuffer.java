@@ -41,7 +41,7 @@ public final class ListRegistersBuffer extends Buffer {
         supportsUndo = false;
         type = TYPE_OUTPUT;
         mode = ListRegistersMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         lineSeparator = System.getProperty("line.separator");
         readOnly = true;
         setTransient(true);

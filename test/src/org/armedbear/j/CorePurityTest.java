@@ -62,7 +62,9 @@ public class CorePurityTest {
             "mode/vhdl",
             "mode/objc",
             "mode/tcl",
-            "mode/scheme"
+            "mode/scheme",
+            "mode/clojure",
+            "extension/clojure"
         )) {
             packages.add("org/armedbear/j/" + p + "/");
             packages.add("org.armedbear.j." + p.replace('/', '.') + ".");
@@ -78,6 +80,21 @@ public class CorePurityTest {
         return Paths.get(source.getLocation().toURI());
     }
 
+    /**
+     * The extension packages a class file's bytes name, as a slash type
+     * reference or a dotted reflective string. The byte search sees both:
+     * a constant-pool class reference carries the slash form, and a
+     * {@code Class.forName} argument carries the dotted form.
+     */
+    private static List<String> matchingPackages(byte[] bytes) {
+        String text = new String(bytes, StandardCharsets.ISO_8859_1);
+        List<String> hits = new ArrayList<>();
+        for (String pkg : EXTENSION_PACKAGES)
+            if (text.contains(pkg))
+                hits.add(pkg);
+        return hits;
+    }
+
     @Test
     public void noCoreClassReferencesAnExtension() throws IOException, URISyntaxException {
         Path root = classesDirectory();
@@ -89,18 +106,49 @@ public class CorePurityTest {
                 if (!file.toString().endsWith(".class"))
                     continue;
                 ++scanned;
-                String bytes = new String(
-                    Files.readAllBytes(file),
-                    StandardCharsets.ISO_8859_1
-                );
-                for (String pkg : EXTENSION_PACKAGES) {
-                    if (bytes.contains(pkg))
-                        tainted.add(root.relativize(file) + " -> " + pkg);
-                }
+                for (String pkg : matchingPackages(Files.readAllBytes(file)))
+                    tainted.add(root.relativize(file) + " -> " + pkg);
             }
         }
         assertTrue(scanned > 0, "core has no classes to scan; wrong directory?");
         assertEquals(0, tainted.size(), "classes referencing extensions: " + tainted);
+    }
+
+    // Negative fixtures: synthetic bytes through the same matcher the
+    // real scan uses, proving both byte encodings of both Clojure
+    // packages are rejected. The real scan above proves core is clean.
+
+    @Test
+    public void theMatcherRejectsAClojureTypeReference() {
+        // The slash form a constant-pool class reference carries.
+        byte[] bytes = ascii("prefix org/armedbear/j/mode/clojure/ClojureReader suffix");
+        assertTrue(matchingPackages(bytes).contains("org/armedbear/j/mode/clojure/"),
+                "a mode/clojure type reference must be caught");
+        byte[] ext = ascii("prefix org/armedbear/j/extension/clojure/ClojureExtension suffix");
+        assertTrue(matchingPackages(ext).contains("org/armedbear/j/extension/clojure/"),
+                "an extension/clojure type reference must be caught");
+    }
+
+    @Test
+    public void theMatcherRejectsAClojureReflectiveClassName() {
+        // The dotted form a Class.forName argument carries.
+        byte[] bytes = ascii("Class.forName(\"org.armedbear.j.mode.clojure.ClojureReader\")");
+        assertTrue(matchingPackages(bytes).contains("org.armedbear.j.mode.clojure."),
+                "a mode.clojure reflective name must be caught");
+        byte[] ext = ascii("Class.forName(\"org.armedbear.j.extension.clojure.ClojureExtension\")");
+        assertTrue(matchingPackages(ext).contains("org.armedbear.j.extension.clojure."),
+                "an extension.clojure reflective name must be caught");
+    }
+
+    @Test
+    public void theMatcherLeavesCoreAlone() {
+        // A core class name and an unrelated package are not flagged.
+        byte[] bytes = ascii("org.armedbear.j.Mode org/armedbear/j/Formatter nothing forbidden");
+        assertTrue(matchingPackages(bytes).isEmpty(), "core names must not be flagged");
+    }
+
+    private static byte[] ascii(String s) {
+        return s.getBytes(StandardCharsets.ISO_8859_1);
     }
 
     @Test

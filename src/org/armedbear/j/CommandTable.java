@@ -181,6 +181,7 @@ public class CommandTable {
             add("copyAppend", ClipboardCommands::copyAppend);
             add("copyPath", ClipboardCommands::copyPath);
             add("copyRegion", ClipboardCommands::copyRegion);
+            add("completeAtPoint", CompletionCommands::completeAtPoint);
             // cppFindMatch, findMatchingChar, htmlFindMatch and xmlFindMatch are
             // findMatchingPair now: each mode's PairMatcher covers its pairs.
             add("cppFindMatch", CaretCommands::findMatchingPair);

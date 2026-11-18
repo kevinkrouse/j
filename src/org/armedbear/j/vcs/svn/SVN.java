@@ -370,7 +370,8 @@ public class SVN extends VersionControl {
             if (checkinBuffer == null) {
                 checkinBuffer = new SVNCheckinBuffer(parentBuffer, VC_SVN);
                 checkinBuffer.setChangelist(changelist);
-                checkinBuffer.setFormatter(new PlainTextFormatter(checkinBuffer));
+                final SVNCheckinBuffer formatterBuffer = checkinBuffer;
+                checkinBuffer.setFormatterFactory(() -> new PlainTextFormatter(formatterBuffer));
                 checkinBuffer.setTitle(title);
             }
             editor.makeNext(checkinBuffer);

@@ -70,7 +70,7 @@ public class LocalMailboxBuffer extends MailboxBuffer {
         supportsUndo = false;
         type = TYPE_MAILBOX;
         mode = MailboxMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         if (mailboxFile != null)
             title = mailboxFile.canonicalPath();
@@ -512,6 +512,7 @@ public class LocalMailboxBuffer extends MailboxBuffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         Log.debug("LocalMailboxBuffer.dispose");
         Mbox.cleanup();
         MailboxProperties.saveProperties(this);

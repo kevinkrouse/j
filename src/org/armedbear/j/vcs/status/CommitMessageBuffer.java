@@ -61,7 +61,7 @@ public final class CommitMessageBuffer extends Buffer {
         initializeUndo();
         type = TYPE_OUTPUT;
         mode = CommitMessageMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         lineSeparator = "\n";
         setProperty(Property.VERTICAL_RULE, 72);
         setProperty(Property.SHOW_LINE_NUMBERS, false);

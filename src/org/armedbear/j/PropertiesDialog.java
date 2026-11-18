@@ -496,7 +496,7 @@ public final class PropertiesDialog extends AbstractDialog {
         if (sb.length() > 0) {
             String output = sb.toString();
             OutputBuffer buf = OutputBuffer.getOutputBuffer(output);
-            buf.setFormatter(new PropertiesFormatter(buf));
+            buf.setFormatterFactory(() -> new PropertiesFormatter(buf));
             if (buf != null) {
                 sb.setLength(0);
                 sb.append("listProperties");

@@ -564,10 +564,9 @@ public final class CompareBuffer extends ViewBuffer implements FrameView, DiffWh
             side.setLines(ls);
         }
         final List<Line> byNumber = lines(side);
-        // Over the mode's formatter the side has: one it had over already.
-        final Formatter had = side.getFormatter();
+        // Each wrapper owns its language formatter; replacing it releases the entire prior graph.
         final SideFormatter f =
-                new SideFormatter(had instanceof SideFormatter s ? s.own() : had, alignment, other, isOld, aligned);
+                new SideFormatter(side.getMode().getFormatter(side), alignment, other, isOld, aligned);
         f.pickedBy(n -> pickedBy.test(isOld, n));
         final DiffAlignment a = alignment;
         final boolean withFillers = aligned;
@@ -578,10 +577,7 @@ public final class CompareBuffer extends ViewBuffer implements FrameView, DiffWh
                 folds.relabel(side);
         });
         side.setFormatter(f);
-        // Now, not on the idle thread's next pass: till then a comment's lines
-        // would be formatted as code.
-        if (!keep)
-            f.parseBuffer();
+        f.parseBuffer();
         fillers(side, byNumber, aligned ? alignment : null, isOld, f);
         return starts(byNumber, alignment, isOld);
     }

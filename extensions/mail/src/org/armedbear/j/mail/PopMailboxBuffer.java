@@ -896,6 +896,7 @@ public final class PopMailboxBuffer extends LocalMailboxBuffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         Log.debug("PopMailboxBuffer.dispose");
         Runnable disposeRunnable = () -> {
             try {

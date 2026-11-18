@@ -62,7 +62,7 @@ public final class NewsGroupSummaryBuffer extends MailboxBuffer {
         supportsUndo = false;
         type = TYPE_MAILBOX;
         mode = NewsGroupSummaryMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         title = groupName;
         progressNotifier = new StatusBarProgressNotifier(this);
@@ -299,6 +299,7 @@ public final class NewsGroupSummaryBuffer extends MailboxBuffer {
 
     @Override
     public void dispose() {
+        setFormatter(null);
         if (session != null) {
             Runnable r = () -> {
                 session.disconnect();

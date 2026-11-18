@@ -25,6 +25,10 @@ import static org.armedbear.j.Constants.*;
 
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.JMenuItem;
@@ -32,6 +36,10 @@ import javax.swing.JPopupMenu;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.AbstractMode;
 import org.armedbear.j.Buffer;
+import org.armedbear.j.CancellationToken;
+import org.armedbear.j.CompletionCandidate;
+import org.armedbear.j.CompletionCommands;
+import org.armedbear.j.CompletionRequest;
 import org.armedbear.j.Debug;
 import org.armedbear.j.Dispatcher;
 import org.armedbear.j.Display;
@@ -97,6 +105,29 @@ public class JavaMode extends AbstractMode implements Mode {
         return jdb;
     }
 
+    @Override
+    public boolean supportsCompletions() {
+        return getId() == JAVA_MODE;
+    }
+
+    @Override
+    public CompletionRequest getCompletionRequest(Editor editor) {
+        if (getId() != JAVA_MODE
+                || editor.getDot() == null
+                || lexicalContext(editor.getBuffer(), editor.getDot()) != LexicalContext.NEUTRAL)
+            return null;
+        return CompletionCommands.capture(editor, Map.of());
+    }
+
+    @Override
+    public CompletionStage<List<CompletionCandidate>> getCompletions(
+            CompletionRequest request,
+            CancellationToken cancellation) {
+        if (getId() != JAVA_MODE)
+            return CompletableFuture.completedFuture(List.of());
+        return CompletionCommands.computeAsync(() -> JavaCompletions.complete(request, cancellation), cancellation);
+    }
+
     public static final void setJdb(Jdb obj) {
         jdb = obj;
     }
@@ -128,6 +159,8 @@ public class JavaMode extends AbstractMode implements Mode {
 
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        if (getId() == JAVA_MODE)
+            km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK, "completeAtPoint");
         km.mapKey('{', "electricOpenBrace");
         km.mapKey('}', "electricCloseBrace");
         km.mapKey(KeyEvent.VK_TAB, CTRL_MASK, "insertTab");
@@ -325,8 +358,7 @@ public class JavaMode extends AbstractMode implements Mode {
         // is a value, not a chain, and ".."/"..." are not chains either.
         if (buffer.getBooleanProperty(Property.INDENT_DOT_CHAIN)
                 && textFirstChar == '.'
-                && (text.length() == 1
-                    || Character.isJavaIdentifierStart(text.charAt(1))))
+                && (text.length() == 1 || Character.isJavaIdentifierStart(text.charAt(1))))
             return getIndentationOfEnclosingScope(line, buffer) + buffer.getIndentSize();
 
         Position paren = findEnclosingParen(new Position(line, 0));
@@ -1003,6 +1035,11 @@ public class JavaMode extends AbstractMode implements Mode {
     @Override
     public boolean isIdentifierPart(char c) {
         return Character.isJavaIdentifierPart(c);
+    }
+
+    @Override
+    public boolean isIdentifierPart(int codePoint) {
+        return Character.isJavaIdentifierPart(codePoint);
     }
 
     @Override

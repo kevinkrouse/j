@@ -44,7 +44,7 @@ public abstract class ViewBuffer extends Buffer {
         supportsUndo = false;
         type = TYPE_OUTPUT;
         this.mode = mode;
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         this.title = title;
         withWriteLock(() -> {

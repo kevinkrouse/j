@@ -31,7 +31,7 @@ public final class OutputBuffer extends Buffer {
         supportsUndo = false;
         type = TYPE_OUTPUT;
         mode = PlainTextMode.getMode();
-        formatter = new PlainTextFormatter(this);
+        setFormatterFactory(() -> new PlainTextFormatter(this));
         lineSeparator = System.getProperty("line.separator");
         readOnly = true;
         setTransient(true);

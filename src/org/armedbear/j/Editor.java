@@ -673,10 +673,13 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     public static final void removeEditor(Editor editor) {
+        editor.closeCaretPopup();
         editorList.remove(editor);
     }
 
     public static final void removeEditors(Collection<Editor> editors) {
+        for (Editor editor : editors)
+            editor.closeCaretPopup();
         editorList.removeAll(editors);
     }
 
@@ -1301,6 +1304,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     void commandRan() {
         if (buffer != null)
             buffer.afterCommand(this);
+        if (caretPopup != null)
+            caretPopup.afterCommand(this);
         viewChanged(this);
         final Editor current = currentEditor();
         if (current != null && current.getFrame() != null)
@@ -1326,6 +1331,11 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         viewWatchers.add(watcher);
     }
 
+    /** Removes the same watcher instance supplied to registerViewWatcher. */
+    public static void unregisterViewWatcher(Consumer<Editor> watcher) {
+        viewWatchers.remove(watcher);
+    }
+
     // Whether a plain key types its character: no modal edit mode, or one
     // inserting or replacing, its caret not a block.
     private boolean typesText() {
@@ -1349,13 +1359,14 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             EditCommands.insertKeyTextInternal(this, keyChar, keyCode, modifiers);
             return true;
         }
-        // A caret popup's own keys come first while it shows, but not
-        // within a key sequence begun, nor where keys type text: in
-        // vim's insert mode, or an edit mode with no other.
+        if (caretPopup != null)
+            caretPopup.beforeKeyEvent(this, event);
+        // Popups explicitly opt in to taking their declared keys during
+        // text entry. A pending key sequence always keeps precedence.
         if (caretPopup != null
                 && caretPopup.getKeyMap() != null
                 && !isKeySequencePending()
-                && !typesText()
+                && (!typesText() || caretPopup.handlesTextEntryKeys())
                 && runKeyMap(caretPopup.getKeyMap(), event))
             return true;
         // Modal editing gets first refusal, but stays out of a key sequence

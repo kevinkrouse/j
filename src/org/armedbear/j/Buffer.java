@@ -44,6 +44,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import javax.swing.Icon;
@@ -98,11 +99,14 @@ public class Buffer extends SystemBuffer {
 
     protected boolean isUntitled;
 
-    protected Formatter formatter;
+    private volatile Formatter formatter;
+    private final Object formatterLifecycle = new Object();
+    private volatile long formatterGeneration;
+    private Supplier<? extends Formatter> formatterFactory;
 
     protected String title;
 
-    private boolean needsParsing;
+    private volatile boolean needsParsing;
 
     boolean needsRenumbering;
 
@@ -123,6 +127,7 @@ public class Buffer extends SystemBuffer {
     }
 
     private volatile int modCount;
+    private final java.util.concurrent.atomic.AtomicLong textRevision = new java.util.concurrent.atomic.AtomicLong();
     private int saveModCount; // Value of modCount when last saved.
 
     // Autosave.
@@ -265,7 +270,7 @@ public class Buffer extends SystemBuffer {
         autosaveEnabled = true;
         lineSeparator = System.getProperty("line.separator");
         mode = PlainTextMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         setNewFile(true);
         try {
             lockWrite();
@@ -418,7 +423,7 @@ public class Buffer extends SystemBuffer {
             }
         }
         mode = getDefaultMode(); // should use cache file?
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         if (fileType == FILETYPE_ZIP) {
             supportsUndo = false;
             type = TYPE_ARCHIVE;
@@ -438,7 +443,7 @@ public class Buffer extends SystemBuffer {
                     mode = Editor.getModeList().getMode(PLAIN_TEXT_MODE);
                 else if (mode.getId() == BINARY_MODE)
                     readOnly = true;
-                formatter = mode.getFormatter(this);
+                setFormatter(mode.getFormatter(this));
                 // Properties from FileHistoryEntry override defaults set by
                 // mode.
                 properties.putAll(entry.getProperties());
@@ -710,12 +715,37 @@ public class Buffer extends SystemBuffer {
     }
 
     public final void setFormatter(Formatter formatter) {
-        this.formatter = formatter;
-        // A new formatter means a new mode, which may see other strings.
-        delimiterDepths = null;
+        installFormatter(formatter, null);
     }
 
-    private DelimiterDepths delimiterDepths;
+    /** Preserve constructor context for custom formatting when a closed buffer is relinked. */
+    public final void setFormatterFactory(Supplier<? extends Formatter> factory) {
+        installFormatter(factory.get(), factory);
+    }
+
+    private void installFormatter(Formatter formatter, Supplier<? extends Formatter> factory) {
+        final Formatter previous;
+        synchronized (formatterLifecycle) {
+            if (this.formatter == formatter)
+                return;
+            previous = this.formatter;
+            if (formatter != null)
+                formatterFactory = factory;
+            ++formatterGeneration;
+            this.formatter = formatter;
+            delimiterDepths = null;
+            needsParsing = formatter != null;
+        }
+        // Resource callbacks run outside the installation lock.
+        if (previous != null)
+            previous.dispose();
+    }
+
+    public final long getFormatterGeneration() {
+        return formatterGeneration;
+    }
+
+    private volatile DelimiterDepths delimiterDepths;
 
     /** How deeply its delimiters nest, for rainbowDelimiters. */
     public final synchronized DelimiterDepths getDelimiterDepths() {
@@ -799,6 +829,11 @@ public class Buffer extends SystemBuffer {
 
     public final int getModCount() {
         return modCount;
+    }
+
+    /** Identifies text snapshots; unlike modCount it is never restored by undo or save. */
+    public final long getTextRevision() {
+        return textRevision.get();
     }
 
     public final synchronized void setModCount(int count) {
@@ -929,7 +964,7 @@ public class Buffer extends SystemBuffer {
         mode = Editor.getModeList().getModeForFileName(filename);
         if (mode == null)
             mode = Editor.getModeList().getMode(PLAIN_TEXT_MODE);
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
     }
 
     private static Mode getModeForFileName(String filename) {
@@ -954,7 +989,7 @@ public class Buffer extends SystemBuffer {
 
     public final void setMode(Mode mode) {
         this.mode = mode;
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
     }
 
     public void changeMode(Mode newMode) {
@@ -966,7 +1001,7 @@ public class Buffer extends SystemBuffer {
             // Must reload buffer if changing into or out of binary mode.
             boolean reloading = newModeId == BINARY_MODE || oldModeId == BINARY_MODE;
             mode = newMode;
-            formatter = mode.getFormatter(this);
+            setFormatter(mode.getFormatter(this));
             if (reloading) {
                 reload();
                 if (newModeId == IMAGE_MODE)
@@ -1312,7 +1347,12 @@ public class Buffer extends SystemBuffer {
         bufferList.remove(this);
         for (GutterColumn c : gutterColumns)
             removeGutterColumn(c);
-        dispose();
+        try {
+            dispose();
+        }
+        finally {
+            setFormatter(null);
+        }
         Sidebar.setUpdateFlagInAllFrames(SIDEBAR_BUFFER_LIST_CHANGED | SIDEBAR_MODIFIED_BUFFER_COUNT);
     }
 
@@ -1321,6 +1361,16 @@ public class Buffer extends SystemBuffer {
         if (bufferList.contains(this)) {
             Debug.bug();
             return;
+        }
+        if (getFormatter() == null) {
+            final Supplier<? extends Formatter> factory;
+            synchronized (formatterLifecycle) {
+                factory = formatterFactory;
+            }
+            if (factory != null)
+                setFormatterFactory(factory);
+            else if (mode != null)
+                setFormatter(mode.getFormatter(this));
         }
         bufferList.add(this);
     }
@@ -2104,6 +2154,8 @@ public class Buffer extends SystemBuffer {
 
     // The text changed: its followers told, the change marks among them.
     private void textChanged() {
+        textRevision.incrementAndGet();
+        srText = null;
         for (Follower f : followers)
             f.textChanged();
     }
@@ -2274,7 +2326,8 @@ public class Buffer extends SystemBuffer {
      * leaving stale highlighting on lines the edit changed.
      */
     public final void refreshParse() {
-        if (needsParsing() && getFormatter().parseBuffer())
+        final Formatter current = getFormatter();
+        if (needsParsing() && current != null && current.parseBuffer())
             repaint();
     }
 
@@ -2459,6 +2512,7 @@ public class Buffer extends SystemBuffer {
             renumber();
             invalidate();
             setLoaded(true);
+            textChanged();
         });
     }
 
@@ -2877,6 +2931,7 @@ public class Buffer extends SystemBuffer {
     public void windowClosing() {}
 
     public void dispose() {
+        setFormatter(null);
         if (cache != null && cache.isFile()) {
             // Only delete the cache file if no other buffer is using it.
             for (Buffer buf : Editor.getBufferList()) {
@@ -2953,12 +3008,16 @@ public class Buffer extends SystemBuffer {
     }
 
     // Cache for getText().
-    private SoftReference<String> srText;
+    private record CachedText(long revision, SoftReference<String> text) {}
+
+    private volatile CachedText srText;
 
     // Never returns null.
     public synchronized String getText() {
-        if (srText != null) {
-            final String text = srText.get();
+        final long revision = getTextRevision();
+        final CachedText cached = srText;
+        if (cached != null && cached.revision() == revision) {
+            final String text = cached.text().get();
             if (text != null)
                 return text;
         }
@@ -2979,7 +3038,10 @@ public class Buffer extends SystemBuffer {
             }
         }
         final String text = sb.toString();
-        srText = new SoftReference<>(text);
+        // A writer can invalidate while this method holds the Buffer monitor.
+        // The tag also rejects a stale store if an edit occurs after this check.
+        if (getTextRevision() == revision)
+            srText = new CachedText(revision, new SoftReference<>(text));
         return text;
     }
 

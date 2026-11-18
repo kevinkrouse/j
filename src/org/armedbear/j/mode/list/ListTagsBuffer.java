@@ -49,7 +49,7 @@ public final class ListTagsBuffer extends Buffer {
         initializeUndo();
         type = TYPE_LIST_OCCURRENCES;
         mode = ListTagsMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         setTransient(true);
         load(tags);

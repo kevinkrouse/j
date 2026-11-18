@@ -117,6 +117,11 @@ public class JavaFormatter extends Formatter {
             this.textBlocks = textBlocks;
         }
 
+        /** Carried state for an independent Java source snapshot after run() reaches line end. */
+        int nextLineState() {
+            return state == STATE_QUOTE ? STATE_NEUTRAL : state;
+        }
+
         LexicalContext run() {
             // The cursor reports raw comment/string membership: a disabled
             // line enters as STATE_DISABLED, none of the comment/quote
@@ -303,12 +308,9 @@ public class JavaFormatter extends Formatter {
         }
         // Escapes are found in the content, the token without the closing
         // delimiter it consumed; the delimiter joins the last plain piece.
-        final Escapes.Syntax syntax =
-            state == STATE_TEXT_BLOCK ? Escapes.Syntax.JAVA_TEXT_BLOCK : escapeProfile();
-        final List<Escapes.Span> spans =
-            Escapes.scan(text, tokenBegin, tokenEnd - delim, syntax, lineContinues(state));
-        addEscapedSegment(text, tokenBegin, tokenEnd, spans,
-            format, JAVA_FORMAT_ESCAPE, JAVA_FORMAT_ESCAPE_ERROR);
+        final Escapes.Syntax syntax = state == STATE_TEXT_BLOCK ? Escapes.Syntax.JAVA_TEXT_BLOCK : escapeProfile();
+        final List<Escapes.Span> spans = Escapes.scan(text, tokenBegin, tokenEnd - delim, syntax, lineContinues(state));
+        addEscapedSegment(text, tokenBegin, tokenEnd, spans, format, JAVA_FORMAT_ESCAPE, JAVA_FORMAT_ESCAPE_ERROR);
         tokenBegin = tokenEnd;
     }
 
@@ -332,7 +334,7 @@ public class JavaFormatter extends Formatter {
     // starting at `start`. Handles hex (0x, with p-exponent), binary (0b),
     // decimal with a fraction and an e-exponent, underscores between digits,
     // and the suffixes: one of f/F/d/D, or a run of l/L/u/U for C's "10UL".
-    private static int scanNumber(String text, int start, int limit) {
+    static int scanNumber(String text, int start, int limit) {
         int i = start;
         if (text.charAt(i) == '0' && i + 1 < limit && (text.charAt(i + 1) == 'x' || text.charAt(i + 1) == 'X')) {
             i += 2;

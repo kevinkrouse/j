@@ -51,7 +51,7 @@ public final class NewsBuffer extends Buffer {
         this.session = session;
         supportsUndo = false;
         mode = NewsGroupsMode.getMode();
-        formatter = mode.getFormatter(this);
+        setFormatter(mode.getFormatter(this));
         readOnly = true;
         title = session.getHost();
         setInitialized(true);
