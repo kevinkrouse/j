@@ -733,6 +733,7 @@ public class Buffer extends SystemBuffer {
                 formatterFactory = factory;
             ++formatterGeneration;
             this.formatter = formatter;
+            invalidateTags();
             delimiterDepths = null;
             needsParsing = formatter != null;
         }
@@ -743,6 +744,18 @@ public class Buffer extends SystemBuffer {
 
     public final long getFormatterGeneration() {
         return formatterGeneration;
+    }
+
+    /**
+     * Commits only for the current owner. Hold the text lock and any monitor
+     * the callback needs before entering; the callback must not acquire new locks.
+     */
+    public final <T> T publishForFormatter(Formatter expected, long generation, Supplier<T> publication) {
+        synchronized (formatterLifecycle) {
+            if (expected == null || formatter != expected || formatterGeneration != generation)
+                return null;
+            return publication.get();
+        }
     }
 
     private volatile DelimiterDepths delimiterDepths;
@@ -1284,13 +1297,15 @@ public class Buffer extends SystemBuffer {
         if (!withWriteLock(() -> {
             empty();
             loadFile(file);
+            // Retire cached source before parsing or reentrant follower queries.
+            advanceTextRevision();
             formatter.parseBuffer();
+            // Every line new: what knows lines by object, told first.
+            for (Follower f : followers)
+                f.reloaded();
+            notifyTextChanged();
         }))
             return;
-        // Every line new: what knows lines by object, told first.
-        for (Follower f : followers)
-            f.reloaded();
-        textChanged();
         unmodified();
         deleteAutosaveFile();
         resetUndo();
@@ -2152,10 +2167,17 @@ public class Buffer extends SystemBuffer {
         }
     }
 
-    // The text changed: its followers told, the change marks among them.
     private void textChanged() {
+        advanceTextRevision();
+        notifyTextChanged();
+    }
+
+    private void advanceTextRevision() {
         textRevision.incrementAndGet();
         srText = null;
+    }
+
+    private void notifyTextChanged() {
         for (Follower f : followers)
             f.textChanged();
     }

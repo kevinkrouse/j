@@ -20,6 +20,7 @@
 package org.armedbear.j.mode.clojure;
 
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicLong;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Formatter;
 
@@ -39,6 +40,7 @@ final class ClojureIndexProvider implements Buffer.Follower, AutoCloseable {
     private volatile long epoch;
     private volatile Snapshot published;
     private volatile ClojureIncrementalReader.Update lastUpdate;
+    private final AtomicLong charactersRead = new AtomicLong();
 
     ClojureIndexProvider(Buffer buffer, Formatter formatter) {
         this.buffer = buffer;
@@ -78,17 +80,39 @@ final class ClojureIndexProvider implements Buffer.Follower, AutoCloseable {
     }
 
     ClojureIncrementalReader.Update build(Capture capture) {
-        return ClojureIncrementalReader.update(capture.source(), capture.previous(),
+        ClojureIncrementalReader.Update update = ClojureIncrementalReader.update(capture.source(), capture.previous(),
                 () -> closed || epoch != capture.epoch() || !ownsBuffer());
+        charactersRead.addAndGet(update.charactersRead());
+        return update;
     }
 
-    synchronized Snapshot publish(Capture capture, ClojureIncrementalReader.Update update) {
-        if (closed || epoch != capture.epoch() || !valid(capture.source().revision()))
+    long charactersRead() {
+        return charactersRead.get();
+    }
+
+    Snapshot publish(Capture capture, ClojureIncrementalReader.Update update) {
+        try {
+            buffer.lockRead();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return null;
-        Snapshot result = new Snapshot(buffer, generation, update.index(), this);
-        lastUpdate = update;
-        published = result;
-        return result;
+        }
+        try {
+            synchronized (this) {
+                if (closed || epoch != capture.epoch() || buffer.getTextRevision() != capture.source().revision())
+                    return null;
+                return buffer.publishForFormatter(formatter, generation, () -> {
+                    Snapshot result = new Snapshot(buffer, generation, update.index(), this);
+                    lastUpdate = update;
+                    published = result;
+                    return result;
+                });
+            }
+        }
+        finally {
+            buffer.unlockRead();
+        }
     }
 
     Snapshot index() {

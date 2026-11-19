@@ -230,10 +230,13 @@ public final class GuiDriver {
     private static final java.util.Set<String> COMMANDS = java.util.Set.of(
         "bob",
         "diffGotoFile",
+        "findTagAtDot",
         "finish",
         "incrementalFind",
         "insertString",
         "jumpToLine",
+        "listTags",
+        "makeTagFile",
         "openFile",
         "otherWindow",
         "save",

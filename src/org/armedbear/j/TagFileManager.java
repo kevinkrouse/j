@@ -241,7 +241,7 @@ public final class TagFileManager extends Thread {
                 if (s != null && s.equals(VERSION)) {
                     tags = new ArrayList<>();
                     while ((s = reader.readLine()) != null) {
-                        GlobalTag tag = GlobalTag.makeGlobalTag(s);
+                        GlobalTag tag = GlobalTag.makeGlobalTag(s, mode);
                         if (tag != null)
                             tags.add(tag);
                     }

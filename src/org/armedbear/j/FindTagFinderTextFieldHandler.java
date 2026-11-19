@@ -128,12 +128,13 @@ public final class FindTagFinderTextFieldHandler extends FinderTextFieldHandler 
 
         @Override
         public String label() {
-            return tag.getName();
+            return tag.getDisplayName();
         }
 
         @Override
         public int labelOffset() {
-            return 0;
+            // Raw fuzzy-match positions cannot mark an escaped label.
+            return label().equals(matchText()) ? 0 : -1;
         }
 
         @Override
@@ -171,12 +172,12 @@ public final class FindTagFinderTextFieldHandler extends FinderTextFieldHandler 
 
         @Override
         public String label() {
-            return tag.getName();
+            return tag.getDisplayName();
         }
 
         @Override
         public int labelOffset() {
-            return 0;
+            return label().equals(matchText()) ? 0 : -1;
         }
 
         @Override

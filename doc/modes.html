@@ -25,8 +25,8 @@ text files that don't fit into any of those categories. There are also modes
 for directory, archive and image buffers.  In addition, any kind of file can be
 viewed (but not edited) in binary mode.
 <p>
-Modes for VHDL, Verilog, assembly, autoconf, Objective-C, Tcl and Scheme come
-from <a href="extensions.html">extensions</a> that ship with j.
+Modes for VHDL, Verilog, assembly, autoconf, Objective-C, Tcl, Scheme and Clojure
+come from <a href="extensions.html">extensions</a> that ship with j.
 <p>
 In principle, each mode provides its own implementation of syntax highlighting,
 tagging and indentation, each mode provides its own local key map and menu, and
@@ -41,6 +41,32 @@ initial provider uses spelling rather than type or scope analysis; it does
 not resolve library members or add imports. Tab or Enter accepts a candidate,
 Ctrl N/P changes the selection, and Escape closes the popup. Typing or deleting
 prefix characters refreshes it.
+<p>
+<b>Clojure mode</b> recognizes <code>.clj</code>, <code>.cljs</code> and
+<code>.cljc</code> files without a runtime connection. Tab at the beginning of a
+line and Enter use reader-aware indentation; Indent Region prepares one model
+for the selection. Indentation preserves the contents of multiline strings and
+regular expressions. Alt Period finds local or project tags; Ctrl T opens the
+tag picker, and Ctrl Shift L lists local tags. Generate project tags with
+<code>makeTagFile</code>. Multimethod entries include their dispatch values.
+<p>
+To override macro indentation, set <code>ClojureMode.indentSpec</code> in your
+preferences to the path of a UTF-8 EDN file:
+<pre>
+{:version 1
+ :rules {my.app/with-transaction {:kind :block :leading 1}
+         with-widget {:kind :body}
+         pipeline {:kind :align}}}
+</pre>
+<code>:body</code> uses opening parenthesis +2; <code>:block</code> uses +4
+for its leading arguments on continued lines, then +2 for the body.
+<code>:align</code> aligns with the first argument on the opening line, or uses
+opening parenthesis +1. Static namespace aliases, explicit refers and renames
+resolve qualified rules without loading project code. <code>:refer :all</code>
+does not supply canonical names; name-based default indentation remains available.
+Reloading preferences reloads the file; invalid data retains the last valid rules
+and logs a diagnostic.
+Unknown versions, kinds and fields are rejected.
 <p>
 When a file is first opened, j does its best to detect what kind of file it is
 and open it using the appropriate mode. Except for archives and image files,

@@ -1,0 +1,33 @@
+mode Clojure
+
+## format
+1: text"(" function"ns" text" " text"browser" text")"
+2: text"(" keyword"defn" text" " definition"click?" text" " text"[" text"event" text"]"
+3: text"  " text"(" function"when" text" " text"event"
+4: text"    " text"(" function"js/alert" text" " string""ready"" text")" text")" text")"
+5: text"(" keyword"def" text" " definition"state" text" " text"{" keyword":ready" text" " constant"true"
+6: text"            " keyword":count" text" " number"2" text"}" text")"
+
+## indent
+1: 0
+2: 0
+3: 2
+4: 4
+5: 0
+6: 12
+
+## tags
+1: browser (3)
+2: click? (3)
+5: state (3)
+
+## comment
+; (ns browser)
+; (defn click? [event]
+;   (when event
+;     (js/alert "ready")))
+; (def state {:ready true
+;             :count 2})
+
+## uncomment
+(restored)

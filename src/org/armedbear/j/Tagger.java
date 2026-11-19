@@ -34,6 +34,10 @@ public abstract class Tagger implements Runnable {
         this.buffer = buffer;
     }
 
+    protected void writeTagField(Writer writer, String value) throws IOException {
+        writer.write(value);
+    }
+
     public void writeTags(Writer writer) {
         if (buffer == null)
             return;
@@ -48,16 +52,16 @@ public abstract class Tagger implements Runnable {
             for (LocalTag localTag : tags) {
                 if (localTag != null) {
                     if (localTag.isGlobal()) {
-                        writer.write(localTag.getName());
+                        writeTagField(writer, localTag.getName());
                         writer.write(separatorChar);
-                        writer.write(canonicalPath);
+                        writeTagField(writer, canonicalPath);
                         writer.write(separatorChar);
-                        writer.write(localTag.getLine().getText());
+                        writeTagField(writer, localTag.getLine().getText());
                         final String canonicalSignature =
                             localTag.getCanonicalSignature();
                         if (canonicalSignature != null) {
                             writer.write(separatorChar);
-                            writer.write(canonicalSignature);
+                            writeTagField(writer, canonicalSignature);
                         }
                         writer.write('\n');
                     }

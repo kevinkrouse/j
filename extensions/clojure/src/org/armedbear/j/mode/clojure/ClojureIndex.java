@@ -28,6 +28,20 @@ import java.util.List;
  * Motion queries exclude discarded/descriptor subtrees; {@link #formAt} does not.
  */
 public abstract class ClojureIndex {
+    private volatile ClojureForms logicalForms;
+
+    final ClojureForms logicalForms() {
+        ClojureForms result = logicalForms;
+        if (result == null) {
+            synchronized (this) {
+                result = logicalForms;
+                if (result == null)
+                    logicalForms = result = new ClojureForms(this);
+            }
+        }
+        return result;
+    }
+
     /** Close order lets parents receive fully constructed immutable children. */
     record RawForm(int formIndex, int parentIndex, int start, int end,
             int openTokenIndex, int closeTokenIndex, int[] childIndices,

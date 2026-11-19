@@ -26,15 +26,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.undo.CompoundEdit;
 
-public final class GlobalTag extends Tag {
+public class GlobalTag extends Tag {
     private final String filename;
 
-    private GlobalTag(String name, String signature, String filename) {
-        super(name, signature);
-        this.filename = filename;
-    }
-
-    private GlobalTag(String name, String signature, String filename, String canonicalSignature) {
+    protected GlobalTag(String name, String signature, String filename, String canonicalSignature) {
         super(name, signature);
         this.filename = filename;
         this.canonicalSignature = canonicalSignature;
@@ -54,7 +49,7 @@ public final class GlobalTag extends Tag {
     }
 
     // Construct global tag from one line of text in tag file.
-    public static GlobalTag makeGlobalTag(String s) {
+    public static GlobalTag makeGlobalTag(String s, Mode mode) {
         int index = s.indexOf(Tagger.separatorChar);
         if (index < 0)
             return null;
@@ -69,11 +64,11 @@ public final class GlobalTag extends Tag {
         if (index < 0) {
             // No canonical signature.
             String signature = s;
-            return new GlobalTag(name, signature, filename);
+            return mode.createGlobalTag(name, signature, filename, null);
         }
         String signature = s.substring(0, index);
         String canonicalSignature = s.substring(index + 1);
-        return new GlobalTag(name, signature, filename, canonicalSignature);
+        return mode.createGlobalTag(name, signature, filename, canonicalSignature);
     }
 
     @Override
@@ -206,7 +201,7 @@ public final class GlobalTag extends Tag {
         Buffer buf = Editor.getBuffer(File.getInstance(filename));
         if (buf != null) {
             final Editor editor = from.show(buf);
-            Position pos = findSignatureInCurrentBuffer(buf, signature);
+            Position pos = findInBuffer(buf);
             if (pos != null) {
                 CompoundEdit compoundEdit = editor.beginCompoundEdit();
                 editor.addUndo(SimpleEdit.FOLD);
@@ -220,7 +215,7 @@ public final class GlobalTag extends Tag {
         from.setDefaultCursor();
     }
 
-    private static Position findSignatureInCurrentBuffer(Buffer buffer, String signature) {
+    protected Position findInBuffer(Buffer buffer) {
         final List<LocalTag> localTags = buffer.getTags(true);
         if (localTags == null)
             return null;

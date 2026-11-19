@@ -38,6 +38,12 @@ public abstract class Tag
         return name;
     }
 
+    /** Picker presentation without changing raw lookup identity. */
+    public String getDisplayName()
+    {
+        return getName();
+    }
+
     public final String getSignature()
     {
         return signature;

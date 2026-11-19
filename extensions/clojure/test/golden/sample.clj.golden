@@ -1,0 +1,36 @@
+mode Clojure
+
+## format
+1: comment"; functions"
+2: text"(" function"ns" text" " text"sample" text")"
+3: text"(" keyword"defn" text" " punctuation"^" keyword":private" text" " definition"f" text" " text"[" text"x" text"]"
+4: text"  " text"(" function"let" text" " text"[" text"y" text" " number"1" text"]"
+5: text"    " text"(" function"+" text" " text"x" text" " text"y" text")" text")" text")"
+6: text"(" function"defmethod" text" " function"render" text" " keyword":brief" text" " text"[" text"x" text"]"
+7: text"  " text"{" keyword":value" text" " text"x" text"}" text")"
+
+## indent
+1: 0
+2: 0
+3: 0
+4: 2
+5: 4
+6: 0
+7: 2
+
+## tags
+2: sample (3)
+3: f (3)
+6: render :brief (3)
+
+## comment
+; ; functions
+; (ns sample)
+; (defn ^:private f [x]
+;   (let [y 1]
+;     (+ x y)))
+; (defmethod render :brief [x]
+;   {:value x})
+
+## uncomment
+(restored)

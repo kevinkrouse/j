@@ -445,11 +445,13 @@ public final class ClipboardCommands {
                 editor.addUndo(SimpleEdit.MOVE);
                 editor.getDot().moveTo(prevLine.next(), 0);
 
-                while (editor.getDot().getLine() != null && editor.getDot().getLine() != savedDot.getLine()) {
-                    if (!editor.getDot().getLine().isBlank())
-                        IndentCommands.indentLineInternal(editor);
-                    editor.addUndo(SimpleEdit.MOVE);
-                    editor.getDot().moveTo(editor.getDot().getNextLine(), 0);
+                try (Mode.IndentationScope scope = mode.prepareIndentation(editor.getBuffer())) {
+                    while (editor.getDot().getLine() != null && editor.getDot().getLine() != savedDot.getLine()) {
+                        if (!editor.getDot().getLine().isBlank())
+                            IndentCommands.indentLineInternal(editor, scope);
+                        editor.addUndo(SimpleEdit.MOVE);
+                        editor.getDot().moveTo(editor.getDot().getNextLine(), 0);
+                    }
                 }
 
                 // Restore dot.

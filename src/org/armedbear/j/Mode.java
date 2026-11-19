@@ -272,6 +272,11 @@ public interface Mode extends Folds {
      */
     public Tagger getTagger(SystemBuffer buffer);
 
+    /** Lets the owning language interpret stored names and fields; null rejects a malformed record. */
+    default GlobalTag createGlobalTag(String name, String signature, String filename, String canonicalSignature) {
+        return new GlobalTag(name, signature, filename, canonicalSignature);
+    }
+
     /**
      * Returns whether or not this mode has a {@link Tagger Tagger}
      * associated with it.  This returns <code>false</code> if
@@ -328,6 +333,29 @@ public interface Mode extends Folds {
     public boolean canIndentPaste();
 
     public boolean acceptsLinePaste(Editor editor);
+
+    /** A command may change leading whitespace without rebuilding its language model per line. */
+    interface IndentationScope extends AutoCloseable {
+        IndentationScope NONE = new IndentationScope() {};
+
+        default int getCorrectIndentation(Line line, Buffer buffer) {
+            return buffer.getMode().getCorrectIndentation(line, buffer);
+        }
+
+        default boolean preserve(Line line) {
+            return false;
+        }
+
+        default void indented(Line line) {}
+
+        @Override
+        default void close() {}
+    }
+
+    /** Called under the command's text lock; the returned scope must be closed there. */
+    default IndentationScope prepareIndentation(Buffer buffer) {
+        return IndentationScope.NONE;
+    }
 
     /**
      * Returns the amount of indentation (in columns) needed to indent the

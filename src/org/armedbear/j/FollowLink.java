@@ -130,6 +130,7 @@ public final class FollowLink {
         final int offset = pos.getOffset();
         if (offset >= line.length() || !mode.isIdentifierPart(line.charAt(offset)))
             return null;
+        buffer.refreshParse();
         final String name = mode.getIdentifier(line, offset);
         final Position start = mode.findIdentifierStart(line, offset);
         if (name == null || start == null)

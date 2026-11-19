@@ -319,6 +319,7 @@ public final class TagCommands {
 
     public static void listMatchingTagsAtDot() {
         final Editor editor = Editor.currentEditor();
+        editor.getBuffer().refreshParse();
         listMatchingTags(editor, editor.getMode().getIdentifier(editor.getDot()));
     }
 

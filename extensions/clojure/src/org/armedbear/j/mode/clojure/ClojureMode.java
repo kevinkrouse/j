@@ -26,18 +26,24 @@ import java.awt.event.KeyEvent;
 import org.armedbear.j.AbstractMode;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
+import org.armedbear.j.Expression;
 import org.armedbear.j.Formatter;
+import org.armedbear.j.GlobalTag;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.LexicalContext;
+import org.armedbear.j.Line;
 import org.armedbear.j.Mode;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
+import org.armedbear.j.Region;
 import org.armedbear.j.SyntaxIterator;
+import org.armedbear.j.SystemBuffer;
+import org.armedbear.j.Tagger;
 
 public final class ClojureMode extends AbstractMode implements Mode {
     public static final String NAME = "Clojure";
 
-    private static final String SYMBOL_PUNCTUATION = "*+!-_?<>=$%&./:#'";
+    private static final ClojureIndentPreferences INDENTS = new ClojureIndentPreferences(Editor.preferences());
 
     private ClojureMode(int id) {
         super(id, NAME);
@@ -65,7 +71,80 @@ public final class ClojureMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean canIndent() {
+        return true;
+    }
+
+    @Override
+    public IndentationScope prepareIndentation(Buffer buffer) {
+        if (!buffer.isWriteLocked())
+            throw new IllegalStateException("Indentation preparation requires the buffer write lock");
+        return new ClojureIndentation(this, buffer, INDENTS.current());
+    }
+
+    @Override
+    public int getCorrectIndentation(Line line, Buffer buffer) {
+        try {
+            buffer.lockRead();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return buffer.getIndentation(line);
+        }
+        try (ClojureIndentation scope = new ClojureIndentation(this, buffer, INDENTS.current())) {
+            return scope.getCorrectIndentation(line, buffer);
+        }
+        finally {
+            buffer.unlockRead();
+        }
+    }
+
+    @Override
+    public boolean isTaggable() {
+        return true;
+    }
+
+    @Override
+    public Tagger getTagger(SystemBuffer buffer) {
+        return new ClojureTagger(buffer, this);
+    }
+
+    @Override
+    public GlobalTag createGlobalTag(String name, String signature, String filename, String canonicalSignature) {
+        return ClojureGlobalTag.create(name, signature, filename, canonicalSignature);
+    }
+
+    @Override
+    public boolean isQualifiedName(String name) {
+        // Tag matching has no separate class/member name in Clojure.
+        return false;
+    }
+
+    @Override
+    public Expression getExpressionAtDot(Editor editor, boolean exact) {
+        if (editor.getDot() == null)
+            return null;
+        // A tag query can precede idle's refresh of carried string/regex flags.
+        editor.getBuffer().refreshParse();
+        Position begin = editor.getMark() == null ? editor.getDot() : new Region(editor).getBegin();
+        String identifier = ClojureIdentifiers.nearbyIdentifier(begin.getLine(), begin.getOffset());
+        return identifier == null ? null : new Expression(identifier);
+    }
+
+    @Override
+    public String getIdentifier(Line line, int offset) {
+        return ClojureIdentifiers.identifier(line, offset);
+    }
+
+    @Override
+    public Position findIdentifierStart(Line line, int offset) {
+        return ClojureIdentifiers.start(line, offset);
+    }
+
+    @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        km.mapKey(KeyEvent.VK_TAB, 0, "tab");
+        km.mapKey(KeyEvent.VK_TAB, CTRL_MASK, "insertTab");
         km.mapKey(KeyEvent.VK_ENTER, 0, "newlineAndIndent");
         km.mapKey(KeyEvent.VK_PERIOD, ALT_MASK, "findTagAtDot");
         km.mapKey(KeyEvent.VK_L, CTRL_MASK | SHIFT_MASK, "listTags");
@@ -73,12 +152,19 @@ public final class ClojureMode extends AbstractMode implements Mode {
 
     @Override
     public boolean isIdentifierStart(char c) {
-        return Character.isLetterOrDigit(c) || SYMBOL_PUNCTUATION.indexOf(c) >= 0;
+        return !ClojureLexicon.isTerminating(c);
     }
 
     @Override
     public boolean isIdentifierPart(char c) {
         return isIdentifierStart(c);
+    }
+
+    @Override
+    public boolean isIdentifierPart(int codePoint) {
+        return Character.isValidCodePoint(codePoint) && (codePoint < 0xd800 || codePoint > 0xdfff)
+                && (Character.isBmpCodePoint(codePoint) ? isIdentifierPart((char) codePoint)
+                        : !Character.isWhitespace(codePoint));
     }
 
     @Override

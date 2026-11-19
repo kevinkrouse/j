@@ -24,7 +24,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | Order | Phase | Progress | Evidence / remaining work |
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
-| 2 | 1 — Clojure reader, mode, motions, indentation and tags | In progress — slices 1 and 2 accepted; slice 3 starting | Slice 1 passed six independent review rounds; slice 2 passed three rounds with two reviewers each. Clojure: 298 passed; core: 3,317 passed; other extensions: 72 passed. Indentation/tags and shared motions remain. |
+| 2 | 1 — Clojure reader, mode, motions, indentation and tags | In progress — slices 1–3 accepted; slice 4 pending | Clean-archive checks pass core 3,319, Clojure 658 and other extensions 72; 1,206 core classes are isolated. Slice 3 passed three paired antagonistic rounds plus a fresh follow-up pair, with no unresolved P1/P2. Native editing/navigation and 5,000-changing-line smokes pass; accepted P3s are recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Not started | Requires Phase 1; includes protected input/source view and protocol acceptance. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
@@ -168,16 +168,100 @@ merely narrate the code, restate names or duplicate nearby documentation.
     smoke observed STRING context and string faces on multiline docstring
     and regex continuations on both sides, with literal parentheses masked.
   - Accepted P3: a Clojure formatter installed in a Web-mode source view
-    does not carry multiline state. Metadata's final ownership check and
-    dirty-flag update are not atomic with formatter replacement; the
-    revision/generation-checked index publication has the stronger guard.
-  - Accepted P3: curated head faces still use the last slash in multi-slash
-    symbols; the first-slash correction remains in uncommitted slice 3.
+    does not carry multiline state. Slice 3 now guards metadata's ownership
+    check and dirty-flag update with the formatter commit mutex.
+  - The first-slash correction for curated head faces in multi-slash symbols
+    is integrated in slice 3.
     `ExtensionLoadingTest` is not standalone-isolated: mail setup needs
     startup-initialized directories. The standard full-suite entry point
     and actual editor startup both pass.
-- **Phase 1, slice 3 — starting:** indentation preparation and layout,
-  namespace-aware rules, EDN preferences, tags and performance guards.
+- **Phase 1, slice 3 — accepted:** reader-backed indentation, namespace
+  resolution, EDN preferences, tagging and full-token identifiers are complete.
+  - Line/region/Enter/paste share a private indentation layout. Published indexes
+    remain immutable; formatter/index/tag publication uses the ownership commit
+    guard, and parser flags use independent volatile storage.
+  - Runtime repair: whitespace-only indentation and Enter edits now advance text
+    revisions and invalidate cached text. Generic indentation/revision/selection
+    checks pass 15/15, including endpoint preservation and undo.
+  - Integrated Clojure checks pass 658/658; other extensions pass 72/72.
+    Repairs include the ordinary Tab binding, `as->` shadowing, first-slash
+    canonical names, explicit refers over core exclusions, sticky import
+    ambiguity and conditional namespace selection. EDN accepts bare `%` symbols.
+  - Actual core-loop smoke changed all 5,000 body lines: 90,007 layout token
+    visits, 115,008 character visits, 30,005 reader characters, no abort.
+    Tagging observed metadata-opening offsets, source-order conditional branches
+    and distinct multimethod dispatch labels with a shared lookup name.
+  - Real-editor smoke passed preference-loaded alias indentation (column 15),
+    Enter/undo (column 3), local definition navigation and the tag-list dialog.
+    Visual retest confirms distinct multimethod sidebar labels.
+  - Project tags now use a mode-owned factory and escaped physical records.
+    The API smoke round-trips a dotted namespace and two multiline dispatch
+    maps with identical first header lines to their distinct source positions.
+    Actual editor `makeTagFile`, namespace navigation, second-dispatch selection
+    and both qualified-multifn/exact-label picker queries pass. Visual inspection
+    confirms the selected source destinations and distinct sidebar labels.
+  - Handwritten `.clj`/`.cljs`/`.cljc` and all-token goldens pass. Delegated
+    tagging/identifier and data/schema/reload edge checks are integrated.
+  - Round 1 (two independent antagonistic reviewers): fixed four P2 findings.
+    Reload retires cached source under its write lock before parser/follower
+    callbacks; Java qualification no longer hides dotted multifn names, while
+    exact dispatch labels still match; unknown `with` spellings use normal
+    alignment unless they begin `with-`; expression lookup scans the line once.
+    The runtime smoke now rejects stale reload publication, resolves both picker
+    query forms to the real metadata-prefixed opener, and rejects literal fragments
+    on 50,000-character comment/string/regex lines (under 3 ms in this run).
+  - Small P3 repairs cover bounded first-slash scans, dirty lexical flags in
+    direct lookup callers, control-character labels, redundant test comments
+    and production entry points used only by tests.
+  - Recorded P3: static namespace facts do not yet model legacy `:use`,
+    `:refer-clojure :only`, or mixed bare/vector prefix-libspec groups; explicitly
+    qualified `cljs.core` heads lack built-in rules. Reader-level EDN errors lack
+    a source offset (schema/read failures still report their path and cause).
+    Short status-bar context retains raw control characters. Directory-string
+    matching now has a real builder/manager/API smoke for dotted namespace,
+    raw multifn and exact-label queries, but no permanent direct regression.
+  - Round-3 core P3s: stored-tag `\u` decoding permits non-ASCII hex digits;
+    legacy exact-tag completions can flatten multiline dispatch labels.
+    Duplicate `TagFileManager` imports are behavior-neutral and left intact
+    because their provenance was not established.
+  - Follow-up P3: when one ClojureScript libspec contains both `:refer` and
+    `:refer-macros` vectors, only the last vector supplies canonical names.
+    Preferences for names dropped from the earlier vector can be missed.
+  - Round 2 (two fresh independent reviewers): fixed three P2 findings.
+    Non-discarded TAG tokens are rejected before schema decoding/hashing;
+    12,000-prefix discarded subtrees remain ignored. Tagged payloads retain
+    code profiles rather than inheriting quote semantics. Ctrl-T uses cached
+    escaped presentation without changing raw identity or fuzzy-match text;
+    shifted highlights are disabled. Removed the dead source-forms reference
+    and covered unknown/truncated stored-record escapes.
+  - Runtime proof: all deep-tag schema probes fail normally; `#js` function
+    bodies use +2. Invalid preference startup still loads Clojure mode.
+    Actual local/global picker rows show escaped controls and navigate to their
+    real destinations; Java retains its short labels. Visual checks pass.
+    A Clojure 1.12.5 identity data-reader oracle confirms tags do not imply quote.
+  - Initial round 3: the core reviewer reports correct, no P1/P2. The two real
+    language P2s are repaired: `cljs.test` has test-form profiles, and
+    `:refer :all` retains spelling-based layouts without guessing canonical
+    ownership. Binding profiles follow that fallback too: three `let`/`fn`
+    shadowing regressions fail before the repair and pass afterward.
+    All 658 Clojure checks pass. API probes give body indentation 2 for both
+    test namespaces and refer-all core forms; canonical ownership remains null.
+  - The reported expansion P1 was disproved: `Position.getIdentifier(Mode)`
+    returns a raw substring, not nullable mode-adapter output. Frozen CLI and
+    actual Alt-/ followed by undo pass; generic expansion is unchanged.
+  - Final clean-archive `bb test-extensions` passed 3,319 core and 730 extension
+    tests (658 Clojure, 72 others). `bb check-core` found 1,206 core classes
+    and no extension code. The all-5,000-lines-changing, tagged-schema/function
+    body, refer-all/test-form and directory-query API smokes also pass.
+    Native Tab gives two spaces in the `.cljs` test body and four in the nested
+    refer-all test body; both screenshots are visually checked.
+  - The fresh core and language follow-up reviewers both report correct,
+    with zero unresolved P1/P2. The combined-refer P3 is recorded above.
+    Removed the flagged redundant sidebar-test comment and implied inequality
+    assertion; the two exact-label assertions remain. All 658 affected checks
+    pass again after that cleanup.
+  - Slice 3 passed its three paired rounds and fresh follow-up pair.
+    Slice 4 has not started; Phase 1 remains in progress.
 
 ### Phase 1 work slices
 
@@ -192,10 +276,14 @@ Keep the overall phase in progress until all its acceptance criteria pass:
 4. Shared motion/deletion dispatch, Lisp compatibility and Scheme backend;
    token-safe literal edits, wrapping/encoding validation and acceptance.
 
-After each numbered slice, run three sequential, independent antagonistic
-reviews before starting the next slice. Fix every P1/P2 finding, rerun the
-slice's behavioral checks and record any accepted P3 finding. These slice
-gates supplement rather than replace the phase-level two-review gate.
+After each numbered slice, run three sequential antagonistic review rounds,
+with two independent reviewers in each round, before starting the next slice.
+Fix every P1/P2 finding, rerun behavioral checks and record accepted P3s.
+P1/P2 repairs after the last round require another independent review pair.
+These slice gates supplement rather than replace the phase-level two-review gate.
+Commit each accepted slice after its verification and review gates, before
+starting the next. Use a one-line summary and a four-to-five-sentence
+explanatory paragraph, without a `Co-Authored-By` trailer.
 
 Do not advertise Phase 1 as delivered merely because its reader or initial
 syntax slice is available. Its pair table stays empty until Phase 1p.
@@ -340,7 +428,15 @@ extensions/clojure/
       ClojureSyntaxIterator.java  ; line-local masking using carried lexer flags; null-position safe
       ClojureForms.java           ; motions and structural edits over reader spans
       ClojureTagger.java          ; defn/defmacro/defmethod tags
+      ClojureGlobalTag.java       ; source-name lookup and dispatch-aware stored destinations
+      ClojureTagFormat.java       ; single-line escaped fields and display labels
       ClojureIndentSpec.java      ; data-driven indent table
+      ClojureIndentPreferences.java ; preference-event I/O and last-valid rules
+      ClojureIndentation.java     ; private command-scoped live-line anchors
+      ClojureIndentationModel.java ; immutable reader-backed layout and lexical scopes
+      ClojureNamespaceEnvironment.java ; static dialect-specific namespace facts
+      ClojureIdentifiers.java     ; full-token identifier queries
+      Edn.java                   ; data-only preferences and later explicitly EDN-valued fields
       ClojureReplBuffer.java      ; extends CommandInterpreterBuffer directly, nREPL-backed
       ClojureReplMode.java        ; the REPL buffer's mode
       ClojureReplFormatter.java   ; transcript rendering over the separate editable source view
@@ -351,7 +447,6 @@ extensions/clojure/
       NreplClient.java            ; extension-local connections by project dir
       NreplSession.java           ; local socket/session protocol API, clone/describe/eval
       Bencode.java                ; encode/decode
-      Edn.java                    ; Phase 1 indent preferences; explicitly EDN-valued fields later
       NreplOps.java               ; typed wrappers: complete, info, eldoc, ...
       NreplMessages.java          ; *nrepl-messages* log buffer
   test/
@@ -652,8 +747,11 @@ known, then the literal source head, then an unqualified preference,
 built-in rule and documented `def*`/`with-*`/normal fallback. Thus an
 override for `my.app/with-transaction` matches `tx/with-transaction`
 through `:as tx`, and a bare referred name when its source is explicit.
-Do not guess through `:refer :all`, dynamic requires, local shadowing or
-ambiguous imports; use a literal/unqualified preference or the fallback.
+Do not infer canonical ownership through `:refer :all`, dynamic requires,
+local shadowing or ambiguous imports. Unknown imports retain spelling-based
+built-in/default indentation; explicit exclusions, ambiguities and lexical
+locals still suppress those defaults. Literal/unqualified preferences remain
+available without guessing a canonical namespace.
 No runtime connection or project code execution is required.
 `clojure.core/let` gets the same default as `let`. Add fixtures for alias,
 referred, renamed and unresolved heads, and each protocol/type form,
@@ -775,6 +873,18 @@ forms for `findTag`/`listTags` and the outline. `ns` forms get a tag so
 jumps to a namespace's file work locally; Phase 5b adds runtime resolution.
 Test `defn-`, metadata-wrapped names, keyword names and two methods of
 one multimethod with different dispatch values.
+
+Project tag records are constructed by their owning mode. Clojure keeps the
+whole source name instead of Java class/member splitting, and encodes field
+controls/backslashes without adding physical records. Native and stored labels
+share the escaped presentation; lookup retains the raw symbol. Match exact
+dispatch labels before falling back to the multifn lookup name. Resolve stored
+methods by that full label so identical first header lines do not select the
+wrong implementation. Capture immutable source, then publish live destinations
+only while buffer identity, text revision and formatter ownership still match.
+Reload advances the revision and clears cached source under its write lock,
+before parser or follower callbacks can observe the replacement.
+
 
 Examples of library forms covered by the broad rule are below. Use
 qualified names in this table; aliases such as `s` are chosen by the

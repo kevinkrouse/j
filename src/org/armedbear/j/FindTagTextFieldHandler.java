@@ -156,13 +156,10 @@ public final class FindTagTextFieldHandler extends DefaultTextFieldHandler {
         if (localTags != null) {
             // Look through all the local tags.
             for (LocalTag localTag : localTags) {
-                if (isQualified) {
-                    String tagName = localTag.getName();
-                    if ((ignoreCase && tagName.equalsIgnoreCase(pattern)) || tagName.equals(pattern)) {
-                        list.add(localTag);
-                    }
-                } else {
-                    // Not qualified.
+                String tagName = localTag.getName();
+                if ((ignoreCase && tagName.equalsIgnoreCase(pattern)) || tagName.equals(pattern))
+                    list.add(localTag);
+                else if (!isQualified) {
                     String methodName = localTag.getMethodName();
                     if (methodName != null) {
                         if ((ignoreCase && methodName.equalsIgnoreCase(pattern)) || methodName.equals(pattern)) {

@@ -35,6 +35,13 @@ public final class ClojureLexicon {
         this.end = end;
     }
 
+    static int unqualifiedStart(String text, int start, int end) {
+        for (int offset = start; offset < end; offset++)
+            if (text.charAt(offset) == '/')
+                return offset == start && end == start + 1 ? start : offset + 1;
+        return start;
+    }
+
     public static ClojureLexicon of(ClojureSource source) {
         return new ClojureLexicon(source, source.length());
     }

@@ -54,9 +54,19 @@ public final class ClojureFormatter extends Formatter {
     private volatile Map<Line, LineData> lines = Map.of();
     private volatile boolean disposed;
     private volatile ClojureIndexProvider provider;
+    private volatile ClojureIndentation.Cost lastIndentationCost;
 
     public ClojureFormatter(Buffer buffer) {
         this.buffer = buffer;
+    }
+
+    void indentationFinished(ClojureIndentation.Cost cost) {
+        if (!disposed)
+            lastIndentationCost = cost;
+    }
+
+    ClojureIndentation.Cost lastIndentationCost() {
+        return lastIndentationCost;
     }
 
     ClojureIndexProvider indexProvider() {
@@ -107,6 +117,8 @@ public final class ClojureFormatter extends Formatter {
                     return;
                 Map<Line, LineData> before = lines;
                 IdentityHashMap<Line, LineData> next = new IdentityHashMap<>();
+                ArrayList<Line> flagChanges = null;
+                boolean repaint = false;
                 Frame frame = ROOT;
                 int flags = 0;
                 for (Line line = buffer.getFirstLine(); line != null; line = line.next()) {
@@ -120,20 +132,32 @@ public final class ClojureFormatter extends Formatter {
                     if (!sameText || !sameContext) {
                         LineData refreshed = scan(text, flags, frame);
                         if (!sameContext && (!sameText || !data.spans().equals(refreshed.spans())))
-                            changed[0] = true;
+                            repaint = true;
                         data = refreshed;
                     }
                     next.put(line, data);
                     if (line.flags() != flags) {
-                        line.setFlags(flags);
-                        changed[0] = true;
+                        if (flagChanges == null)
+                            flagChanges = new ArrayList<>();
+                        flagChanges.add(line);
+                        repaint = true;
                     }
                     frame = data.leaving();
                     flags = data.nextFlags();
                 }
-                if (!disposed && buffer.getFormatterGeneration() == generation && buffer.getFormatter() == installed) {
-                    lines = Collections.unmodifiableMap(next);
-                    buffer.setNeedsParsing(false);
+                List<Line> changedFlags = flagChanges == null ? List.of() : flagChanges;
+                synchronized (ownership) {
+                    if (disposed)
+                        return;
+                    Boolean committed = buffer.publishForFormatter(installed, generation, () -> {
+                        for (Line line : changedFlags)
+                            line.setFlags(next.get(line).flags());
+                        lines = Collections.unmodifiableMap(next);
+                        buffer.setNeedsParsing(false);
+                        return Boolean.TRUE;
+                    });
+                    if (Boolean.TRUE.equals(committed))
+                        changed[0] = repaint;
                 }
             }
         });
@@ -273,8 +297,7 @@ public final class ClojureFormatter extends Formatter {
     }
 
     private static boolean named(String text, int start, int end, String name) {
-        int slash = text.lastIndexOf('/', end - 1);
-        int first = Math.max(start, slash + 1);
+        int first = ClojureLexicon.unqualifiedStart(text, start, end);
         return end - first == name.length() && text.regionMatches(first, name, 0, name.length());
     }
 

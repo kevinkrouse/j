@@ -245,27 +245,39 @@ public final class EditCommands {
             editor.addUndo(SimpleEdit.INSERT_LINE_SEP);
             insertLineSeparator(editor);
             final Line dotLine = editor.getDotLine();
-            int indent;
             if (mode.canIndent()) {
                 if (editor.getBuffer().needsRenumbering())
                     editor.getBuffer().renumber();
                 editor.getFormatter().parseBuffer();
-                indent = mode.getCorrectIndentation(dotLine, editor.getBuffer());
-            } else {
-                // Can't indent according to context. Match indentation of previous line.
-                indent = editor.getBuffer().getIndentation(dotLine.previous());
             }
-            if (indent != editor.getBuffer().getIndentation(dotLine)) {
-                editor.addUndo(SimpleEdit.LINE_EDIT);
-                editor.getBuffer().setIndentation(dotLine, indent);
-            }
-            if (dotLine.length() > 0) {
-                IndentCommands.moveDotToIndentation(editor);
-                editor.moveCaretToDotCol();
-            } else {
-                display.setCaretCol(indent - display.getShift());
-                if (editor.getBuffer().getBooleanProperty(Property.RESTRICT_CARET))
-                    editor.fillToCaret();
+            try (Mode.IndentationScope scope = mode.prepareIndentation(editor.getBuffer())) {
+                if (scope.preserve(dotLine))
+                    editor.moveCaretToDotCol();
+                else {
+                    try {
+                        int indent = mode.canIndent()
+                                ? scope.getCorrectIndentation(dotLine, editor.getBuffer())
+                                : editor.getBuffer().getIndentation(dotLine.previous());
+                        if (indent != editor.getBuffer().getIndentation(dotLine)) {
+                            editor.addUndo(SimpleEdit.LINE_EDIT);
+                            boolean hadText = dotLine.length() > 0;
+                            editor.getBuffer().setIndentation(dotLine, indent);
+                            if (hadText)
+                                editor.getBuffer().modified();
+                        }
+                        if (dotLine.length() > 0) {
+                            IndentCommands.moveDotToIndentation(editor);
+                            editor.moveCaretToDotCol();
+                        } else {
+                            display.setCaretCol(indent - display.getShift());
+                            if (editor.getBuffer().getBooleanProperty(Property.RESTRICT_CARET))
+                                editor.fillToCaret();
+                        }
+                    }
+                    finally {
+                        scope.indented(dotLine);
+                    }
+                }
             }
             editor.endCompoundEdit(compoundEdit);
         }))
@@ -300,20 +312,38 @@ public final class EditCommands {
             if (buffer.needsRenumbering())
                 buffer.renumber();
             buffer.getFormatter().parseBuffer();
-            int closerIndent = mode.getCorrectIndentation(closer, buffer);
-            if (closerIndent != buffer.getIndentation(closer)) {
-                editor.addUndo(SimpleEdit.LINE_EDIT);
-                buffer.setIndentation(closer, closerIndent);
+            try (Mode.IndentationScope scope = mode.prepareIndentation(buffer)) {
+                if (!scope.preserve(closer)) {
+                    try {
+                        int closerIndent = scope.getCorrectIndentation(closer, buffer);
+                        if (closerIndent != buffer.getIndentation(closer)) {
+                            editor.addUndo(SimpleEdit.LINE_EDIT);
+                            boolean hadText = closer.length() > 0;
+                            buffer.setIndentation(closer, closerIndent);
+                            if (hadText)
+                                buffer.modified();
+                        }
+                    }
+                    finally {
+                        scope.indented(closer);
+                    }
+                }
+                boolean preserve = scope.preserve(interior);
+                int interiorIndent = preserve ? buffer.getIndentation(interior)
+                        : scope.getCorrectIndentation(interior, buffer);
+                editor.addUndo(SimpleEdit.MOVE);
+                editor.getDot().moveTo(interior, 0);
+                display.setCaretCol(interiorIndent - display.getShift());
+                if (!preserve && buffer.getBooleanProperty(Property.RESTRICT_CARET)) {
+                    try {
+                        editor.fillToCaret();
+                    }
+                    finally {
+                        scope.indented(interior);
+                    }
+                }
+                return;
             }
-            // The interior is blank: a blank line carries no real indent,
-            // so the caret goes to the body indent virtually.
-            int interiorIndent = mode.getCorrectIndentation(interior, buffer);
-            editor.addUndo(SimpleEdit.MOVE);
-            editor.getDot().moveTo(interior, 0);
-            display.setCaretCol(interiorIndent - display.getShift());
-            if (buffer.getBooleanProperty(Property.RESTRICT_CARET))
-                editor.fillToCaret();
-            return;
         }
         // No context indent: both lines match the opener's indentation.
         int indent = buffer.getIndentation(interior.previous());

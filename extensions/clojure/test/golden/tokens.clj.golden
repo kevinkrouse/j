@@ -1,0 +1,119 @@
+mode Clojure
+
+## format
+1: comment"; reader token classes"
+2: text"(" function"ns" text" " text"sample.tokens" text")"
+3: constant"nil" text" " constant"true" text" " constant"false"
+4: number"42" text" " number"-3/4" text" " number"1.5M" text" " number"##Inf" text" " number"##-Inf" text" " number"##NaN"
+5: string"\a" text" " string"\newline" text" " string"\u03bb" text" " string"\o141" text" " string"\("
+6: keyword":key" text" " keyword"::auto" text" " keyword":cfg/path" text" " keyword"::alias/path"
+7: text"user/name" text" " punctuation"%" text" " punctuation"%1" text" " punctuation"%&"
+8: string""line\n"" text" " string"#"a[()]""
+9: punctuation"#'" text"value" text" " punctuation"@" text"reference" text" " punctuation"~" text"form" text" " punctuation"~@" text"forms"
+10: punctuation"'" text"quoted" text" " punctuation"`" text"syntax-quoted"
+11: punctuation"^" keyword":private" text" " text"value" text" " punctuation"^" text"Type" text" " text"other"
+12: punctuation"^" text"{" keyword":doc" text" " string""notes"" text"}" text" " text"named"
+13: punctuation"#_" text"(" keyword"def" text" " definition"ignored" text" " number"0" text")"
+14: punctuation"#" text"{" keyword":one" text" " keyword":two" text"}"
+15: punctuation"#:cfg" text"{" keyword":key" text" " number"1" text"}"
+16: punctuation"#::" text"{" keyword":key" text" " number"2" text"}"
+17: punctuation"#::alias" text"{" keyword":key" text" " number"3" text"}"
+18: punctuation"#uuid" text" " string""550e8400-e29b-41d4-a716-446655440000""
+19: punctuation"#inst" text" " string""2026-01-01T00:00:00Z""
+20: punctuation"#js" text" " text"{" keyword":answer" text" " number"42" text"}"
+21: punctuation"#custom/tag" text" " text"[" text"x" text" " text"y" text"]"
+22: punctuation"#" text"(" function"list" text" " punctuation"%" text" " punctuation"%1" text" " punctuation"%&" text")"
+23: punctuation"#?" text"(" keyword":clj" text" " text"(" keyword"def" text" " definition"on-jvm" text" " number"1" text")" text" " keyword":cljs" text" " text"(" keyword"def" text" " definition"in-browser" text" " number"2" text")" text")"
+24: punctuation"#?@" text"(" keyword":clj" text" " text"[" text"(" keyword"def" text" " definition"jvm-extra" text" " number"3" text")" text"]" text" " keyword":cljs" text" " text"[" text"(" keyword"def" text" " definition"browser-extra" text" " number"4" text")" text"]" text")"
+25: text"(" keyword"defn-" text" " definition"hidden" text" " text"[" text"x" text"]" text" " text"x" text")"
+26: text"(" keyword"def" text" " definition"text" text" " string""first"
+27: string"  second"
+28: string"last"" text")"
+29: text"(" keyword"def" text" " definition"pattern" text" " string"#"first"
+30: string"   [()]"
+31: string"last"" text")"
+32: comment"#! reader comment"
+33: error"#=" text" " text"blocked"
+
+## indent
+1: 0
+2: 0
+3: 0
+4: 0
+5: 0
+6: 0
+7: 0
+8: 0
+9: 0
+10: 0
+11: 0
+12: 0
+13: 0
+14: 0
+15: 0
+16: 0
+17: 0
+18: 0
+19: 0
+20: 0
+21: 0
+22: 0
+23: 0
+24: 0
+25: 0
+26: 0
+27: 2
+28: 0
+29: 0
+30: 3
+31: 0
+32: 0
+33: 0
+
+## tags
+2: sample.tokens (3)
+23: on-jvm (3)
+23: in-browser (3)
+24: jvm-extra (3)
+24: browser-extra (3)
+25: hidden (3)
+26: text (3)
+29: pattern (3)
+
+## comment
+; ; reader token classes
+; (ns sample.tokens)
+; nil true false
+; 42 -3/4 1.5M ##Inf ##-Inf ##NaN
+; \a \newline \u03bb \o141 \(
+; :key ::auto :cfg/path ::alias/path
+; user/name % %1 %&
+; "line\n" #"a[()]"
+; #'value @reference ~form ~@forms
+; 'quoted `syntax-quoted
+; ^:private value ^Type other
+; ^{:doc "notes"} named
+; #_(def ignored 0)
+; #{:one :two}
+; #:cfg{:key 1}
+; #::{:key 2}
+; #::alias{:key 3}
+; #uuid "550e8400-e29b-41d4-a716-446655440000"
+; #inst "2026-01-01T00:00:00Z"
+; #js {:answer 42}
+; #custom/tag [x y]
+; #(list % %1 %&)
+; #?(:clj (def on-jvm 1) :cljs (def in-browser 2))
+; #?@(:clj [(def jvm-extra 3)] :cljs [(def browser-extra 4)])
+; (defn- hidden [x] x)
+; (def text "first
+;   second
+; last")
+; (def pattern #"first
+;    [()]
+; last")
+; #! reader comment
+; #= blocked
+
+## uncomment
+(restored)

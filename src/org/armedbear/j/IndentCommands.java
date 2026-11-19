@@ -175,22 +175,40 @@ public final class IndentCommands {
                         if (editor.getFormatter().parseBuffer())
                             editor.getBuffer().repaint();
                     }
-                    CompoundEdit compoundEdit = editor.beginCompoundEdit();
-                    editor.addUndo(SimpleEdit.MOVE);
-                    editor.getDot().moveTo(r.getBeginLine(), 0);
-                    do {
-                        if (!editor.getDot().getLine().isBlank())
-                            indentLineInternal(editor);
-                        editor.getDot().moveTo(editor.getDot().getNextLine(), 0);
-                    } while (editor.getDot().getLine() != r.getEndLine());
-                    editor.addUndo(SimpleEdit.MOVE);
-                    editor.setDot(savedDot);
-                    if (editor.getDot().getOffset() > editor.getDotLine().length())
-                        editor.getDot().setOffset(editor.getDotLine().length());
-                    if (editor.getMark().getOffset() > editor.getMarkLine().length())
-                        editor.getMark().setOffset(editor.getMarkLine().length());
-                    editor.moveCaretToDotCol();
-                    editor.endCompoundEdit(compoundEdit);
+                    try (Mode.IndentationScope scope = editor.getMode().prepareIndentation(editor.getBuffer())) {
+                        CompoundEdit compoundEdit = editor.beginCompoundEdit();
+                        editor.addUndo(SimpleEdit.MOVE);
+                        editor.getDot().moveTo(r.getBeginLine(), 0);
+                        while (true) {
+                            Line line = editor.getDotLine();
+                            if (!line.isBlank()) {
+                                int oldLength = line.length();
+                                indentLineInternal(editor, scope);
+                                int delta = line.length() - oldLength;
+                                if (delta != 0) {
+                                    if (savedDot.getLine() == line && savedDot.getOffset() > 0)
+                                        savedDot.setOffset(Math.max(0, savedDot.getOffset() + delta));
+                                    Position mark = editor.getMark();
+                                    if (mark.getLine() == line && mark.getOffset() > 0)
+                                        mark.setOffset(Math.max(0, mark.getOffset() + delta));
+                                }
+                            }
+                            if (editor.getDotLine() == r.getEndLine())
+                                break;
+                            Line next = editor.getDot().getNextLine();
+                            if (next == null || next == r.getEndLine() && r.getEndOffset() == 0)
+                                break;
+                            editor.getDot().moveTo(next, 0);
+                        }
+                        editor.addUndo(SimpleEdit.MOVE);
+                        editor.setDot(savedDot);
+                        if (editor.getDot().getOffset() > editor.getDotLine().length())
+                            editor.getDot().setOffset(editor.getDotLine().length());
+                        if (editor.getMark().getOffset() > editor.getMarkLine().length())
+                            editor.getMark().setOffset(editor.getMarkLine().length());
+                        editor.moveCaretToDotCol();
+                        editor.endCompoundEdit(compoundEdit);
+                    }
                 }))
                     return;
                 editor.setUpdateFlag(REFRAME);
@@ -343,22 +361,39 @@ public final class IndentCommands {
                 if (editor.getFormatter().parseBuffer())
                     editor.getBuffer().repaint();
             }
-            indentLineInternal(editor);
+            try (Mode.IndentationScope scope = editor.getMode().prepareIndentation(editor.getBuffer())) {
+                indentLineInternal(editor, scope);
+            }
         }))
             return;
         editor.setUpdateFlag(REFRAME);
     }
 
-    static void indentLineInternal(Editor editor) {
+    static void indentLineInternal(Editor editor, Mode.IndentationScope scope) {
+        final Line line = editor.getDotLine();
+        if (scope.preserve(line))
+            return;
+        try {
+            applyLineIndentation(editor, scope);
+        }
+        finally {
+            scope.indented(line);
+        }
+    }
+
+    private static void applyLineIndentation(Editor editor, Mode.IndentationScope scope) {
         final Display display = editor.getDisplay();
         final Line dotLine = editor.getDotLine();
-        final int indent = editor.getMode().getCorrectIndentation(dotLine, editor.getBuffer());
+        final int indent = scope.getCorrectIndentation(dotLine, editor.getBuffer());
         final int shift = display.getShift();
 
         if (dotLine.isBlank()) {
             // Put the caret where it needs to go...
             editor.addUndo(SimpleEdit.LINE_EDIT);
-            dotLine.setText("");
+            if (dotLine.length() > 0) {
+                dotLine.setText("");
+                editor.getBuffer().modified();
+            }
             editor.getDot().setOffset(0);
             display.setCaretCol(indent - shift);
             // Fill if necessary.

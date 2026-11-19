@@ -27,7 +27,8 @@ public class TextLine extends AbstractLine {
     private static final int SAVED = 0x0001;
     private static final int NEW = 0x0002;
 
-    private int flags;
+    // Parser commits hold formatter ownership, so flags must not acquire the Line monitor.
+    private volatile int flags;
     private String text;
     private String originalText;
     private int bits;
@@ -43,12 +44,12 @@ public class TextLine extends AbstractLine {
     }
 
     @Override
-    public final synchronized int flags() {
+    public final int flags() {
         return flags;
     }
 
     @Override
-    public final synchronized void setFlags(int flags) {
+    public final void setFlags(int flags) {
         this.flags = flags;
     }
 

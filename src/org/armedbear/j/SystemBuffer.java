@@ -66,7 +66,7 @@ public class SystemBuffer {
     private Line lastLine;
     private File file;
     private String loadEncoding;
-    private List<LocalTag> tags;
+    private volatile List<LocalTag> tags;
 
     public SystemBuffer() {}
 
@@ -146,6 +146,11 @@ public class SystemBuffer {
 
     public synchronized final void setTags(List<LocalTag> tags) {
         this.tags = tags;
+    }
+
+    /** Formatter replacement clears tags without taking the Buffer monitor under its ownership lock. */
+    protected final void invalidateTags() {
+        tags = null;
     }
 
     public final void setForceReadOnly(boolean b) {
