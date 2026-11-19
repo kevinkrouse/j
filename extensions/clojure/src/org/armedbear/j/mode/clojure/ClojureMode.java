@@ -33,12 +33,15 @@ import org.armedbear.j.KeyMap;
 import org.armedbear.j.LexicalContext;
 import org.armedbear.j.Line;
 import org.armedbear.j.Mode;
+import org.armedbear.j.NavigationComponent;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
 import org.armedbear.j.Region;
+import org.armedbear.j.SidebarTagTree;
 import org.armedbear.j.SyntaxIterator;
 import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.Tagger;
+import org.armedbear.j.View;
 
 public final class ClojureMode extends AbstractMode implements Mode {
     public static final String NAME = "Clojure";
@@ -107,6 +110,18 @@ public final class ClojureMode extends AbstractMode implements Mode {
     @Override
     public Tagger getTagger(SystemBuffer buffer) {
         return new ClojureTagger(buffer, this);
+    }
+
+    /** Each ns heads the definitions after it; definitions before any ns stay at the root. */
+    @Override
+    public NavigationComponent getSidebarComponent(Editor editor) {
+        final View view = editor.getCurrentView();
+        if (view == null)
+            return null;
+        if (!(view.getSidebarComponent() instanceof SidebarTagTree))
+            view.setSidebarComponent(
+                new SidebarTagTree(editor, tag -> tag instanceof ClojureTag clojureTag && clojureTag.isNamespace() ? 0 : 1));
+        return view.getSidebarComponent();
     }
 
     @Override

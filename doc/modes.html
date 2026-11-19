@@ -50,6 +50,14 @@ regular expressions. Alt Period finds local or project tags; Ctrl T opens the
 tag picker, and Ctrl Shift L lists local tags. Generate project tags with
 <code>makeTagFile</code>. Multimethod entries include their dispatch values.
 <p>
+The sidebar groups symbols under their nearest preceding namespace. Icons
+distinguish functions, variables and types by their defining form, not runtime
+values. Private Var badges reflect <code>defn-</code>, <code>deftest-</code> and
+statically known name metadata or definition attribute maps; computed metadata
+is not evaluated.
+Automatic electric pairing is currently disabled in Clojure mode; delimiter
+matching and rainbow highlighting remain available.
+<p>
 To override macro indentation, set <code>ClojureMode.indentSpec</code> in your
 preferences to the path of a UTF-8 EDN file:
 <pre>

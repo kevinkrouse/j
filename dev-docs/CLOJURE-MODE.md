@@ -24,7 +24,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | Order | Phase | Progress | Evidence / remaining work |
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
-| 2 | 1 — Clojure reader, mode, motions, indentation and tags | In progress — slices 1–3 accepted; slice 4 pending | Clean-archive checks pass core 3,319, Clojure 658 and other extensions 72; 1,206 core classes are isolated. Slice 3 passed three paired antagonistic rounds plus a fresh follow-up pair, with no unresolved P1/P2. Native editing/navigation and 5,000-changing-line smokes pass; accepted P3s are recorded below. |
+| 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | In progress — slices 1–3 accepted; slices 4–5 pending | Checks pass core 3,319, final Clojure 703 and other extensions 72; 1,206 core classes are isolated. Slice 3 passed its paired rounds and follow-up; the sidebar feedback passed three more paired rounds, with no unresolved P1/P2. Native editing/navigation and 5,000-changing-line smokes pass; accepted P3s are recorded below. EDN mode is planned as slice 5, after shared editing. |
 | 3 | 3 — nREPL client and REPL buffer | Not started | Requires Phase 1; includes protected input/source view and protocol acceptance. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
@@ -262,6 +262,50 @@ merely narrate the code, restate names or duplicate nearby documentation.
     pass again after that cleanup.
   - Slice 3 passed its three paired rounds and fresh follow-up pair.
     Slice 4 has not started; Phase 1 remains in progress.
+- **Sidebar feedback follow-up — accepted:** group definitions under their
+  nearest preceding namespace and distinguish functions, variables and types
+  with existing icons. Private badges use declaration metadata without
+  evaluation; computed privacy remains unknown. Keep electric pairs disabled
+  until Phase 1p. The mode-switch regression reproduced a cached hierarchy
+  callback from the previous mode; cache invalidation now passes both switch
+  directions. Explicit Clojure tag-file eligibility preserves variables after
+  semantic kind classification. All 703 Clojure checks pass, including actual
+  source-to-tree and privacy-precedence tests. Native clicks reach private
+  functions, private variables, public overrides and a second namespace;
+  visual inspection confirms nested groups, distinct icons and private badges.
+  - Initial clean-archive checks pass core 3,319, Clojure 696 and other
+    extensions 72; 1,206 core classes are isolated.
+  - Round 1: both reviewers report correct, zero unresolved P1/P2. The
+    alleged stale-tag P2 was withdrawn: formatter installation already clears
+    tags. The mode-switch regression now exercises lazy sidebar retagging
+    without manually invoking the new tagger.
+  - Fixed the verified P3 for `defmethod` name metadata: it refers to an
+    existing Var and does not declare private visibility. A Clojure 1.12.5
+    oracle and the added regression agree. The compare-cache concern was
+    disproved by its relayout-to-`empty` view invalidation path.
+  - Recorded P3 coverage gap: mode-switch regression covers the active view;
+    inactive editors' cached-view clearing lacks a dedicated end-to-end case.
+    Computed privacy is deliberately unknown and never evaluated.
+  - Round 2: both reviewers report correct, zero P1/P2. Fixed two verified
+    P3 boundaries before the final pair: JVM-only type declarations cannot
+    declare Var privacy, while protocols can; metadata-map reader conditionals
+    make key/value pairing unknown. Five added regressions match a Clojure
+    1.12.5 oracle. Native inspection confirms no private badges on classes,
+    computed privacy or conditional-map entries, and a badge on the private
+    protocol.
+  - Round 3: both reviewers report correct, zero unresolved P1/P2. Fixed
+    its conditional-metadata-descriptor P3: unknown outer metadata must not
+    inherit an inner private flag. The regression and Clojure oracle agree.
+    Removed the redundant `lastView` reset: cloned views do not retain sidebar
+    widgets. Editor-owned cached views still reset without changing positions.
+  - Final clean-candidate checks pass all 703 Clojure tests and isolate 1,206
+    core classes. Full clean core/other-extension suites pass 3,319/72; the
+    final Clojure rerun covers the reviewed privacy guards and mode-switch
+    cleanup. Native smoke and visual checks pass for all privacy boundaries,
+    including the conditional descriptor. Remaining P3 coverage is recorded above.
+- **Phase 1, slice 5 — planned:** separate EDN file mode over the shared
+  reader infrastructure, with data-only formatting, indentation and editing.
+  Follows slice 4; no EDN mode implementation has started.
 
 ### Phase 1 work slices
 
@@ -275,6 +319,9 @@ Keep the overall phase in progress until all its acceptance criteria pass:
    tags, identifier extraction, golden fixtures and performance guards.
 4. Shared motion/deletion dispatch, Lisp compatibility and Scheme backend;
    token-safe literal edits, wrapping/encoding validation and acceptance.
+5. Separate EDN mode: `.edn`/mode-name/fence routing, shared incremental
+   reader infrastructure, data-only formatting/indentation and safe editing;
+   EDN fixtures, lifecycle/performance checks and actual editor acceptance.
 
 After each numbered slice, run three sequential antagonistic review rounds,
 with two independent reviewers in each round, before starting the next slice.
@@ -421,8 +468,9 @@ extensions/clojure/
       org.armedbear.j.extension.ModeProvider      → ClojureModes
       org.armedbear.j.extension.Extension         → ClojureExtension
     org/armedbear/j/mode/clojure/
-      ClojureModes.java           ; ModeProvider: Clojure + Clojure REPL descriptors
+      ClojureModes.java           ; ModeProvider: Clojure, EDN and Clojure REPL descriptors
       ClojureMode.java            ; extends AbstractMode; Clojure-specific reader rules
+      EdnMode.java                ; extends AbstractMode; data-only policy over shared reader infrastructure
       ClojureFormatter.java       ; extends Formatter (LispFormatter is final)
       ClojureReader.java          ; source spans, reader forms, delimiter matching/completeness
       ClojureSyntaxIterator.java  ; line-local masking using carried lexer flags; null-position safe
@@ -451,7 +499,7 @@ extensions/clojure/
       NreplMessages.java          ; *nrepl-messages* log buffer
   test/
     src/...                      ; golden formatter tests, bencode round-trip, fake nREPL server
-    golden/sample.clj{,.golden}  ; and .cljs, .cljc
+    golden/sample.clj{,.golden}  ; and .cljs, .cljc; slice 5 adds .edn
 ```
 
 ### Mode claims
@@ -461,9 +509,13 @@ Core's `LISP_MODE` descriptor (`BuiltinModes.java:186`) has no aliases;
 `.cl` (Common Lisp), not `.clj`/`.cljs`/`.cljc`. The extension registers:
 
 - name `Clojure`, aliases `clj`, `cljs`, `cljc` (name lookup already
-  accepts `clojure`, ignoring case); EDN is outside this mode's claims.
+  accepts `clojure`, ignoring case); EDN uses a separate descriptor.
 - file regex `.+\.clj[sc]?$`.
 - fence names `clojure`, `clj`, `cljs`, `cljc`.
+
+Slice 5 adds mode name `EDN` (case-insensitive `edn` lookup), file regex
+`.+\.edn$` and fence name `edn`. Do not add EDN as a Clojure alias or broaden
+the Clojure filename regex. Both file modes ship in the same extension.
 
 Filename lookup already favors later entries, but fence lookup currently
 returns the first match. Change `ModeList.getModeIdForFenceName` to favor
@@ -550,6 +602,10 @@ The complete completion/popup contract is retained in Phase 5b below.
 The mode with no runtime. A `.clj` file opens with correct colors,
 comments, tags, indentation, and sexp motions. This is the scheme
 extension's level, raised to Lisp's.
+
+Phase 1 also delivers a separate EDN file mode in slice 5, after the shared
+editing work. It uses the same reader infrastructure without code semantics
+or a runtime connection.
 
 **Highlighting.** `LispFormatter` is `final` and every internal is
 private, so there is no extending it. The scheme extension is the
@@ -845,14 +901,14 @@ cleanup, including opening a file that creates two formatters in sequence.
 **Embedded formatters.** A `ClojureFormatter` constructor and line
 formatting/query calls must not eagerly build a whole-buffer index or
 register listeners. Create that cache lazily only for an installed primary
-Clojure source formatter, with explicit ownership checks. Markdown creates
-fence formatters on its own buffer: those instances use line-local lexical
+Clojure or EDN source formatter, with explicit ownership checks. Markdown
+creates fence formatters on its own buffer: those instances use line-local lexical
 state only, never parse surrounding prose or subscribe to the host buffer.
 Temporary taggers use the one-shot path above; the REPL uses its separate
 editable-input source view, not a file index over the transcript. Formatter
 owners such as Markdown forward disposal to cached embedded instances,
 including cache eviction/replacement. Test fence rendering and owner
-replacement/disposal with zero Clojure whole-buffer indexes/listeners.
+replacement/disposal with zero whole-buffer indexes/listeners.
 
 Core's region-indent loop mutates each line; the new text revision must
 advance for those edits too, so a revision cache alone is insufficient.
@@ -1080,6 +1136,66 @@ entries to the dispatcher, rather than an extension overriding them at
 load time. Test the same shared command in Lisp, Scheme and Clojure,
 with the extension absent/present and in both extension load orders.
 Core commands continue to use the active mode's implementation.
+
+**EDN mode — Phase 1, slice 5 (planned).** Implement `EdnMode` as a separate
+`AbstractMode` adapter in this extension. Reuse the tolerant incremental
+reader/index, lexical scanning, syntax iteration and shared motion/editing
+helpers with a mode-owned data policy; do not fork the parser or inherit
+Clojure's code commands. The strict `Edn` decoder remains for schemas and
+explicit data decoding, not live parsing of an incompletely typed file.
+
+Treat every collection, including lists and tagged payloads, as data. Reuse
+the existing data-collection indentation and multiline-literal preservation
+rules for line/region indentation, Enter and paste. Symbols such as `when`,
+`defn` and `with-open` are ordinary data: no operator/definition faces,
+function or binding profiles, macro-body heuristics, namespace inference,
+definition tags or `ClojureMode.indentSpec` rules. Ordinary text editing,
+search and word expansion remain available.
+
+Preserve tagged values, including unknown tags, as source without invoking
+reader functions, loading project readers or evaluating payloads. Tolerate
+incomplete and malformed input without throwing or switching to code rules;
+this slice does not add strict whole-file EDN validation.
+
+EDN files require neither Clojure runtime libraries nor nREPL. Do not
+advertise code completion or route EDN buffers to source evaluation.
+Source-analysis/evaluation commands must reject EDN input even when invoked
+directly. Project discovery from `deps.edn`, `bb.edn` or `shadow-cljs.edn`
+and explicit project connection/REPL commands remain available: those files
+are project markers, not executable source buffers.
+
+Use the existing revision/generation and formatter-ownership guards.
+Switching between Clojure and EDN must discard code/data layout policy and
+tags belonging to the previous mode. EDN fences follow the same line-local
+embedded-formatter contract, never indexing the surrounding Markdown.
+Keep EDN's pair table empty in Phase 1; typed pairs require their own
+integrated safety acceptance, as in Phase 1p.
+
+**EDN acceptance (slice 5).**
+
+1. Open `deps.edn`, `bb.edn`, `shadow-cljs.edn` and an ordinary `.edn` file
+   as EDN. Verify mode-name and fence lookup separately, with the extension
+   present/absent; preserve Clojure and built-in mode/fence routing.
+2. Add EDN goldens for scalar values, qualified symbols/keywords, nested
+   lists/vectors/maps/sets, commas/comments/discards, escaped characters,
+   multiline strings and known/unknown tagged values. Include incomplete
+   input and delimiters inside literals; reader functions never run.
+3. Exercise data-only indentation through the real line/region/Enter/paste
+   paths, including code-looking lists and tagged payloads. Clojure macro
+   preferences must not alter EDN layout; multiline literal bytes stay intact.
+4. Exercise shared motions, selection and token-safe deletion on nested EDN
+   data and character literals, including incomplete input and undo. Do not
+   claim structural operations before the shared slice implements them.
+5. Cover incremental edits, undo/reload, Clojure-to-EDN-to-Clojure switches,
+   stale publication rejection and primary/embedded formatter disposal.
+   Guard a 5,000-line region where every data line changes: one prepared
+   layout plus changed-line work, not a full parse per line.
+6. Prove no definition tags, code-semantic faces, namespace inference, code
+   completion or source-evaluation path leaks into EDN. Opening/editing EDN
+   must not initialize a runtime or load custom data readers.
+7. Smoke the actual editor: open an EDN project file, confirm mode and
+   highlighting, indent data, insert a newline and undo; render an `edn`
+   Markdown fence without allocating a whole-buffer reader index.
 
 **Tests.** Golden formatter tests for `.clj`/`.cljs`/`.cljc` samples
 covering every token class above; indent tests per table row, including
@@ -2519,7 +2635,7 @@ their existing commands must not start this extension's Clojure runtime.
 | Boundary | Java responsibility | Clojure responsibility |
 |---|---|---|
 | Discovery | Named `Extension` and `ModeProvider` implementations, service files and `ModeDescriptor` factories | Nothing during discovery; load implementation on demand |
-| File and REPL modes | Named `ClojureMode`/`ClojureReplMode` subclasses, Java override signatures and property identities | Mode policy, keyword/indent tables and delegates for language operations |
+| File and REPL modes | Named `ClojureMode`/`EdnMode`/`ClojureReplMode` subclasses, Java override signatures and property identities | Mode policy, keyword/indent tables and delegates for language operations |
 | Formatting and syntax iteration | `Formatter`/iterator adapters, j's flags/segments/context types and embedded-formatter lifetime | Shared reader transitions, spans and lexical context; pure per-line scans |
 | Forms, indentation and tags | Snapshot capture, revision validation and publication through existing Java APIs | Immutable form index, alias-aware rules, motions and proposed edit spans |
 | Commands and structural edits | Public static entry methods, shared capability dispatch, buffer locks, undo grouping and mutation policy | Calculate edits and validate form/token boundaries from the supplied snapshot |

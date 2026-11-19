@@ -54,6 +54,12 @@ final class ClojureForms {
             return hasPrefix(ClojureTokenRole.READER_CONDITION) ? ClojureTokenRole.READER_CONDITION : null;
         }
         boolean collection(char opener) { return form != null && form.delimiter() == opener; }
+        boolean mapLiteral() {
+            long allowed = (1L << ClojureTokenRole.METADATA.ordinal())
+                    | (1L << ClojureTokenRole.NAMESPACED_MAP.ordinal())
+                    | (1L << ClojureTokenRole.AUTO_NAMESPACED_MAP.ordinal());
+            return collection('{') && !form.isSetLiteral() && (prefixMask & ~allowed) == 0;
+        }
 
         String atomText() {
             if (atom != null)
@@ -121,6 +127,11 @@ final class ClojureForms {
 
     ClojureIndex index() { return index; }
     Cursor cursor(ClojureForm form) { return new Cursor().reset(form); }
+
+    Value metadataDescriptor(ClojureToken prefix) {
+        ClojureToken descriptor = prefix.hasDescriptor() ? index.tokenAt(prefix.descriptorStart()) : null;
+        return descriptor == null ? null : valueAt(descriptor.index());
+    }
 
     List<Value> values(ClojureForm form) {
         List<Value> result = children.get(form.formIndex());

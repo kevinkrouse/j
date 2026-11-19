@@ -71,14 +71,14 @@ mode Clojure
 33: 0
 
 ## tags
-2: sample.tokens (3)
-23: on-jvm (3)
-23: in-browser (3)
-24: jvm-extra (3)
-24: browser-extra (3)
-25: hidden (3)
-26: text (3)
-29: pattern (3)
+2: sample.tokens (2)
+23: on-jvm (16)
+23: in-browser (16)
+24: jvm-extra (16)
+24: browser-extra (16)
+25: hidden (10)
+26: text (16)
+29: pattern (16)
 
 ## comment
 ; ; reader token classes

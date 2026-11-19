@@ -17,9 +17,9 @@ mode Clojure
 6: 12
 
 ## tags
-1: browser (3)
-2: click? (3)
-5: state (3)
+1: browser (2)
+2: click? (10)
+5: state (16)
 
 ## comment
 ; (ns browser)

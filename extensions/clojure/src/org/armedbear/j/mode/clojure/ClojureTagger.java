@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import org.armedbear.j.Buffer;
+import org.armedbear.j.Constants;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
 import org.armedbear.j.LocalTag;
@@ -35,7 +36,9 @@ import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.Tagger;
 
 public final class ClojureTagger extends Tagger {
-    record Definition(String name, String lookupName, int offset) {}
+    record Definition(String name, String lookupName, int offset, int type, int flags, boolean namespace) {}
+
+    private enum Privacy { ABSENT, PRIVATE, PUBLIC, UNKNOWN }
     private record Scan(ClojureForms.Cursor cursor, boolean conditional, boolean splice) {}
 
     static final class Source implements AutoCloseable {
@@ -189,7 +192,12 @@ public final class ClojureTagger extends Tagger {
             }
             if (definitions == null)
                 definitions = new ArrayList<>();
-            definitions.add(new Definition(name, lookup, form.open().start()));
+            int flags = switch (unqualified) {
+                // These forms do not declare a Var whose visibility metadata can set.
+                case "ns", "defmethod", "deftype", "defrecord", "definterface" -> 0;
+                default -> privacy(forms, named, header, unqualified) == Privacy.PRIVATE ? Constants.TAG_PRIVATE : 0;
+            };
+            definitions.add(new Definition(name, lookup, form.open().start(), kind(unqualified), flags, namespace));
         }
         return current(source) ? definitions == null ? List.of() : Collections.unmodifiableList(definitions) : null;
     }
@@ -201,6 +209,119 @@ public final class ClojureTagger extends Tagger {
 
     private static String symbol(ClojureForms.Value value) {
         return reference(value) ? value.symbol() : null;
+    }
+
+    private static int kind(String head) {
+        return switch (head) {
+            case "ns", "defrecord" -> Constants.TAG_CLASS;
+            case "defn", "defn-", "definline" -> Constants.TAG_DEFUN;
+            case "defmacro" -> Constants.TAG_MACRO;
+            case "defmulti" -> Constants.TAG_GENERIC_FUNCTION;
+            case "deftest", "deftest-" -> Constants.TAG_TEST;
+            case "defmethod" -> Constants.TAG_METHOD;
+            case "defprotocol", "definterface" -> Constants.TAG_INTERFACE;
+            case "deftype" -> Constants.TAG_TYPE;
+            default -> Constants.TAG_VAR;
+        };
+    }
+
+    private static Privacy privacy(ClojureForms forms, ClojureForms.Value named,
+            ClojureForms.Cursor header, String head) {
+        Privacy result = Privacy.ABSENT;
+        for (ClojureToken prefix = forms.index().tokenAt(named.start());
+                prefix != null && prefix.role() == ClojureTokenRole.METADATA;) {
+            Privacy value = descriptorPrivacy(forms, forms.metadataDescriptor(prefix));
+            // Clojure merges repeated name metadata from right to left.
+            if (value != Privacy.ABSENT) {
+                result = value;
+                break;
+            }
+            prefix = prefix.hasTarget() ? forms.index().tokenAt(prefix.targetStart()) : null;
+        }
+        if (head.equals("defn-") || head.equals("deftest-"))
+            result = Privacy.PRIVATE;
+        boolean function = head.equals("defn") || head.equals("defn-")
+                || head.equals("defmacro") || head.equals("definline");
+        if (!function && !head.equals("defmulti"))
+            return result;
+        ClojureForms.Value next = header.next();
+        if (reference(next) && next.token().role() == ClojureTokenRole.STRING)
+            next = header.next();
+        if (next != null && next.mapLiteral()) {
+            Privacy value = mapPrivacy(forms, next);
+            if (value != Privacy.ABSENT)
+                result = value;
+            next = header.next();
+        }
+        if (!function || next == null || !next.hasOnlyMetadataPrefixes() || !next.collection('('))
+            return result;
+        ClojureForms.Cursor arity = forms.cursor(next.form());
+        while (next != null && next.hasOnlyMetadataPrefixes() && next.collection('(')) {
+            ClojureForms.Value parameters = arity.reset(next.form()).next();
+            if (parameters == null || !parameters.hasOnlyMetadataPrefixes() || !parameters.collection('['))
+                return result;
+            next = header.next();
+        }
+        if (next != null && next.mapLiteral() && header.next() == null) {
+            Privacy value = mapPrivacy(forms, next);
+            if (value != Privacy.ABSENT)
+                result = value;
+        }
+        return result;
+    }
+
+    private static Privacy descriptorPrivacy(ClojureForms forms, ClojureForms.Value value) {
+        if (value == null || !value.complete())
+            return Privacy.UNKNOWN;
+        if (!value.hasOnlyMetadataPrefixes() && !value.mapLiteral())
+            return Privacy.UNKNOWN;
+        if (value.hasOnlyMetadataPrefixes() && value.keyword(":private"))
+            return Privacy.PRIVATE;
+        return value.mapLiteral() ? mapPrivacy(forms, value) : Privacy.ABSENT;
+    }
+
+    private static Privacy mapPrivacy(ClojureForms forms, ClojureForms.Value map) {
+        if (!map.complete())
+            return Privacy.UNKNOWN;
+        boolean qualified = map.hasPrefix(ClojureTokenRole.NAMESPACED_MAP)
+                || map.hasPrefix(ClojureTokenRole.AUTO_NAMESPACED_MAP);
+        Privacy result = Privacy.ABSENT;
+        ClojureForms.Cursor entries = forms.cursor(map.form());
+        for (ClojureForms.Value key; (key = entries.next()) != null;) {
+            ClojureForms.Value value = entries.next();
+            if (value == null)
+                return Privacy.UNKNOWN;
+            // Reader conditionals can change key/value pairing.
+            if (key.readerConditionalRole() != null || value.readerConditionalRole() != null)
+                return Privacy.UNKNOWN;
+            if (key.hasOnlyMetadataPrefixes() && key.keyword(qualified ? ":_/private" : ":private"))
+                result = literalPrivacy(value);
+        }
+        return result;
+    }
+
+    private static Privacy literalPrivacy(ClojureForms.Value value) {
+        if (!value.complete())
+            return Privacy.UNKNOWN;
+        if (value.hasOnlyMetadataPrefixes()) {
+            if (value.form() != null)
+                return value.collection('(') ? Privacy.UNKNOWN : Privacy.PRIVATE;
+            return switch (value.token().role()) {
+                case NIL -> Privacy.PUBLIC;
+                case BOOLEAN -> value.atomText().equals("false") ? Privacy.PUBLIC : Privacy.PRIVATE;
+                case NUMBER, KEYWORD, STRING, REGEX, CHARACTER -> Privacy.PRIVATE;
+                default -> Privacy.UNKNOWN;
+            };
+        }
+        if (value.mapLiteral())
+            return Privacy.PRIVATE;
+        if (value.form() != null && value.form().isSetLiteral()) {
+            for (ClojureToken prefix : value.form().prefixes())
+                if (prefix.role() != ClojureTokenRole.METADATA && prefix.role() != ClojureTokenRole.SET_LITERAL)
+                    return Privacy.UNKNOWN;
+            return Privacy.PRIVATE;
+        }
+        return Privacy.UNKNOWN;
     }
 
     private List<LocalTag> tags(List<Definition> definitions) {
@@ -218,12 +339,8 @@ public final class ClojureTagger extends Tagger {
             if (line == null || offset < 0 || offset >= line.length())
                 throw new IllegalStateException("Definition offset no longer identifies a source line");
             Position position = new Position(line, offset);
-            String display = ClojureTagFormat.display(definition.name());
-            // Unescaped names retain identity, so plain tags need no display storage.
-            if (display == definition.name() && definition.name().equals(definition.lookupName()))
-                tags.add(new LocalTag(definition.name(), position));
-            else
-                tags.add(new DisplayTag(definition.name(), definition.lookupName(), display, position));
+            tags.add(new ClojureTag(definition.name(), definition.lookupName(), position,
+                    definition.type(), definition.flags(), definition.namespace()));
         }
         return Collections.unmodifiableList(tags);
     }
@@ -262,38 +379,6 @@ public final class ClojureTagger extends Tagger {
             return false;
         buffer.setTags(tags);
         return true;
-    }
-
-    /** Display escaping must not change source identity or lookup. */
-    private static final class DisplayTag extends LocalTag {
-        private final String lookup;
-        private final String display;
-
-        DisplayTag(String name, String lookup, String display, Position position) {
-            super(name, position);
-            this.lookup = lookup;
-            this.display = display;
-        }
-
-        @Override
-        public String getMethodName() {
-            return lookup;
-        }
-
-        @Override
-        public String getDisplayName() {
-            return display;
-        }
-
-        @Override
-        public String getSidebarText() {
-            return display;
-        }
-
-        @Override
-        public String getLongName() {
-            return display;
-        }
     }
 
     @Override

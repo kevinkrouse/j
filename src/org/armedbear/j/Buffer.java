@@ -56,6 +56,7 @@ import javax.swing.undo.CompoundEdit;
 import javax.swing.undo.UndoableEdit;
 import org.armedbear.j.extension.Extensions;
 import org.armedbear.j.mode.dir.DirectoryBuffer;
+import org.armedbear.j.mode.dir.DirectoryTree;
 import org.armedbear.j.mode.image.ImageBuffer;
 import org.armedbear.j.mode.image.ImageLine;
 import org.armedbear.j.mode.text.PlainTextMode;
@@ -1032,6 +1033,10 @@ public class Buffer extends SystemBuffer {
             formatter.parseBuffer();
 
             for (Editor ed : Editor.getEditorList()) {
+                View view = ed.getView(this);
+                // Sidebar trees retain the previous mode's hierarchy callback.
+                if (view != null && !(view.getSidebarComponent() instanceof DirectoryTree))
+                    view.setSidebarComponent(null);
                 if (ed.getBuffer() == this) {
                     if (reloading) {
                         ed.setDot(getFirstLine(), 0);
