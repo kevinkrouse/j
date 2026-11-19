@@ -24,6 +24,7 @@ package org.armedbear.j.mode.scheme;
 import static org.armedbear.j.Constants.*;
 
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
@@ -46,9 +47,44 @@ public final class SchemeFormatter extends Formatter {
 
     private StringBuilder sb = new StringBuilder();
     private int tokStart;
+    private record Structure(long revision, SchemeForms forms) {}
+    private static final Structure CLOSED = new Structure(-1, null);
+    private final AtomicReference<Structure> structure = new AtomicReference<>();
+    private final Object structureLock = new Object();
 
     public SchemeFormatter(Buffer buffer) {
         this.buffer = buffer;
+    }
+
+    SchemeForms structuralForms() {
+        try {
+            buffer.lockRead();
+        }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        try {
+            synchronized (structureLock) {
+                Structure current = structure.get();
+                if (current == CLOSED || buffer.getFormatter() != this)
+                    return null;
+                long revision = buffer.getTextRevision();
+                if (current != null && current.revision() == revision)
+                    return current.forms();
+                SchemeForms forms = new SchemeForms(buffer.getText());
+                return structure.compareAndSet(current, new Structure(revision, forms)) ? forms : null;
+            }
+        }
+        finally {
+            buffer.unlockRead();
+        }
+    }
+
+    @Override
+    public void dispose() {
+        // Disposal cannot wait for a scan holding the buffer's read lock.
+        structure.set(CLOSED);
     }
 
     private void endToken(int state) {
@@ -77,6 +113,9 @@ public final class SchemeFormatter extends Formatter {
     }
 
     private void parseLine(String text, int state) {
+        int depth = SchemeLexical.commentDepth(state);
+        if (depth > 0)
+            state = STATE_COMMENT;
         if (Editor.tabsAreVisible())
             text = Utilities.makeTabsVisible(text, buffer.getTabWidth());
         else
@@ -102,22 +141,41 @@ public final class SchemeFormatter extends Formatter {
             // Comment first: Scheme block comments have no escapes, so a
             // backslash inside one is literal and can't hide the |# closer.
             if (state == STATE_COMMENT) {
-                if (c == '|' && i < limit - 1 && text.charAt(i + 1) == '#') {
-                    sb.append("|#");
-                    endToken(state);
-                    state = STATE_NEUTRAL;
+                int delta = SchemeLexical.blockDelta(text, i);
+                if (delta != 0) {
+                    sb.append(text, i, i + 2);
+                    depth += delta;
                     i += 2;
+                    if (depth == 0) {
+                        endToken(state);
+                        state = STATE_NEUTRAL;
+                    }
                     continue;
                 }
                 sb.append(c);
                 ++i;
                 continue;
             }
+            if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', '\\')) {
+                endToken(state);
+                int end = SchemeLexical.characterEnd(text, i);
+                addSegment(text.substring(i, end), SCHEME_FORMAT_STRING);
+                i = end;
+                state = STATE_NEUTRAL;
+                continue;
+            }
+            if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', ';')) {
+                endToken(state);
+                addSegment("#;", SCHEME_FORMAT_TEXT);
+                state = STATE_NEUTRAL;
+                i += 2;
+                continue;
+            }
             // Outside a comment, a backslash escapes the next character.
             if (c == '\\' && i < limit - 1) {
-                sb.append(c);
-                sb.append(text.charAt(++i));
-                ++i;
+                int end = SchemeLexical.escapedEnd(text, i);
+                sb.append(text, i, end);
+                i = end;
                 continue;
             }
             if (state == STATE_QUOTE) {
@@ -145,9 +203,10 @@ public final class SchemeFormatter extends Formatter {
                 return;
             }
             if (c == '#' && i < limit - 1) {
-                if (text.charAt(i + 1) == '|') {
+                if (SchemeLexical.blockDelta(text, i) == 1) {
                     endToken(state);
                     state = STATE_COMMENT;
+                    depth = 1;
                     sb.append("#|");
                     i += 2;
                     continue;
@@ -298,26 +357,17 @@ public final class SchemeFormatter extends Formatter {
         return Optional.of(out);
     }
 
-    /**
-     * The single source of Scheme lexical transitions, walking the line from
-     * an explicit entering state to {@code upto}. A block comment and a
-     * quoted string both carry across lines through the entering state; a
-     * {@code ;} line comment does not. The comment state is checked before
-     * the escape because block comments have no escapes — a backslash in
-     * one is literal and can't hide {@code |#}; outside a comment,
-     * {@code \"} doesn't open a string and {@code \;} doesn't start one.
-     * With an output array it records every offset (bulk); without one it
-     * stops at {@code upto} (point). {@code endState} is the full state
-     * after the walk, so {@link #parseBuffer} takes its carried bits here.
-     */
+    /** Point and bulk contexts use the same transitions as highlighting and typed spans. */
     static final class Cursor extends LexicalCursor {
         private int state;
+        private int depth;
         int endState;
         long steps;
 
         Cursor(Line line, int enteringState, int upto, LexicalContext[] out) {
             super(line, upto, out);
-            this.state = enteringState;
+            depth = SchemeLexical.commentDepth(enteringState);
+            state = depth > 0 ? STATE_COMMENT : enteringState;
         }
 
         LexicalContext run() {
@@ -326,7 +376,7 @@ public final class SchemeFormatter extends Formatter {
                 if (out != null)
                     out[i] = ctx;
                 if (i == upto) {
-                    endState = state;
+                    endState = depth > 0 ? SchemeLexical.commentState(depth) : state;
                     return ctx;
                 }
                 steps++;
@@ -334,25 +384,45 @@ public final class SchemeFormatter extends Formatter {
                 // Comment first: no escapes inside a block comment, so a
                 // backslash can't hide the |# closer (#| \|# closes at |#).
                 if (state == STATE_COMMENT) {
-                    if (c == '|' && i < limit - 1 && text.charAt(i + 1) == '#') {
+                    int delta = SchemeLexical.blockDelta(text, i);
+                    if (delta != 0) {
                         if (inside(2, ctx)) {
-                            endState = state;
+                            endState = SchemeLexical.commentState(depth);
                             return ctx;
                         }
                         i += 2;
-                        state = STATE_NEUTRAL;
+                        depth += delta;
+                        state = depth == 0 ? STATE_NEUTRAL : STATE_COMMENT;
                     } else
                         ++i;
                     continue;
                 }
-                // Outside a comment, \ escapes the next char: \" doesn't
-                // open a string, \; doesn't start a comment.
-                if (c == '\\' && i < limit - 1) {
+                if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', '\\')) {
+                    int end = SchemeLexical.characterEnd(text, i);
+                    if (inside(end - i, LexicalContext.STRING)) {
+                        endState = state;
+                        return LexicalContext.STRING;
+                    }
+                    i = end;
+                    continue;
+                }
+                if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', ';')) {
                     if (inside(2, ctx)) {
                         endState = state;
                         return ctx;
                     }
                     i += 2;
+                    continue;
+                }
+                // Outside a comment, \ escapes the next char: \" doesn't
+                // open a string, \; doesn't start a comment.
+                if (c == '\\' && i < limit - 1) {
+                    int end = SchemeLexical.escapedEnd(text, i);
+                    if (inside(end - i, ctx)) {
+                        endState = state;
+                        return ctx;
+                    }
+                    i = end;
                     continue;
                 }
                 if (state == STATE_QUOTE) {
@@ -376,18 +446,19 @@ public final class SchemeFormatter extends Formatter {
                     endState = STATE_NEUTRAL;
                     return LexicalContext.COMMENT;
                 }
-                if (c == '#' && i < limit - 1 && text.charAt(i + 1) == '|') {
+                if (SchemeLexical.blockDelta(text, i) == 1) {
                     if (inside(2, ctx)) {
                         endState = state;
                         return ctx;
                     }
                     state = STATE_COMMENT;
+                    depth = 1;
                     i += 2;
                     continue;
                 }
                 ++i;
             }
-            endState = state;
+            endState = depth > 0 ? SchemeLexical.commentState(depth) : state;
             return toContext(state);
         }
     }

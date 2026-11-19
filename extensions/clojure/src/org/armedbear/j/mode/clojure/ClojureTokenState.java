@@ -21,11 +21,8 @@
 package org.armedbear.j.mode.clojure;
 
 /**
- * How finished a token's span is. Character-literal deletion policy
- * turns on the distinction: a PROVISIONAL character token (an
- * incomplete prefix such as {@code \ne} or {@code \\u00e}) still owns
- * its span and is deleted atomically, even though it denotes no
- * character yet.
+ * How finished a token's span is. Provisional and invalid tokens still own
+ * their lexical spans.
  */
 public enum ClojureTokenState {
     /** The token is complete as written. */

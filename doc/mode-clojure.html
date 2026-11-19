@@ -32,6 +32,53 @@ regular expressions. Alt Period finds local or project tags; Ctrl T opens the
 tag picker, and Ctrl Shift L lists local tags. Generate project tags with
 <code>makeTagFile</code>. Multimethod entries include their dispatch values.
 
+<h3><a name="expressions">Expression Motions</a></h3>
+<p>
+Expression commands use the formatter's incremental reader index. Lists,
+vectors, maps, sets, literals and reader prefixes move as complete forms;
+commas and discarded data are skipped between targets. Incomplete or malformed
+forms are not treated as complete targets.
+<table>
+<tr><th>Key</th><th>Command</th></tr>
+<tr><td>Ctrl Alt F</td><td><a href="commands.html#forwardSexp">forwardSexp</a></td></tr>
+<tr><td>Ctrl Alt B</td><td><a href="commands.html#backwardSexp">backwardSexp</a></td></tr>
+<tr><td>Ctrl Alt Space</td><td><a href="commands.html#markSexp">markSexp</a></td></tr>
+<tr><td>Ctrl Alt D</td><td><a href="commands.html#downList">downList</a></td></tr>
+<tr><td>Ctrl Alt U</td><td><a href="commands.html#backwardUpList">backwardUpList</a></td></tr>
+</table>
+<p>
+These commands neither start a runtime nor inherit Common Lisp evaluation or
+Hyperspec bindings.
+
+<h3><a name="character-deletion">Character-Literal Deletion</a></h3>
+<p>
+Backspace and Delete preserve character-token boundaries. Removing the
+backslash, or the only character after it, removes the whole token; for
+example, Backspace after <code>\(</code> in <code>(str \()</code> leaves
+<code>(str )</code> instead of consuming the enclosing closer.
+Longer named, Unicode and octal literals remain editable one character at a
+time. Partial-token selection endpoints expand to token boundaries on deletion.
+The same policy applies to direct commands and Vim insert replay, with one undo
+step. Zero-width selections delete nothing; column-selection deletion and
+replacement are currently refused. If reader context is unavailable, deletion
+is refused rather than guessing.
+
+<h3><a name="wrapping">Selection Wrapping</a></h3>
+<p>
+Run <a href="commands.html#insertParentheses">insertParentheses</a> from the
+command finder to wrap selected code. The selection must contain complete,
+balanced reader forms, and the result must remain valid in its surrounding
+collection, including map entry counts and reader-prefix operands. A partial
+<code>(foo</code> selection is refused; unrelated existing errors elsewhere do
+not block a valid wrap.
+<p>
+Within one comment body, arbitrary text may be wrapped without crossing the
+comment marker or extent. Within one string/docstring, parentheses are literal
+content and selection endpoints must not split an escape. Wrapping preserves
+selection direction and is undone in one step. This does not enable automatic
+electric pairing or the planned structural editing commands.
+
+
 <h2><a name="sidebar">Sidebar and Delimiters</a></h2>
 <p>
 The sidebar groups symbols under their nearest preceding namespace. Icons

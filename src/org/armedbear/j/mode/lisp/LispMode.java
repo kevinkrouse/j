@@ -46,7 +46,9 @@ import org.armedbear.j.MotionCommands;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
 import org.armedbear.j.Region;
+import org.armedbear.j.SexpCommands;
 import org.armedbear.j.SimpleEdit;
+import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SyntaxIterator;
 import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.Tagger;
@@ -70,6 +72,33 @@ public class LispMode extends AbstractMode implements Mode {
 
     public static Mode getMode() {
         return mode;
+    }
+
+    private final StructuralEditing structuralEditing = new StructuralEditing() {
+        @Override
+        public boolean supports(Operation operation) {
+            return switch (operation) {
+                case FORWARD_SEXP, BACKWARD_SEXP, MARK_SEXP, DOWN_LIST, BACKWARD_UP_LIST, CONTAINING_FORM -> true;
+                default -> false;
+            };
+        }
+
+        @Override
+        public Position move(Buffer buffer, Position position, Operation operation) {
+            buffer.refreshParse();
+            return switch (operation) {
+                case FORWARD_SEXP, MARK_SEXP -> LispMode.this.forwardSexp(position);
+                case BACKWARD_SEXP -> LispMode.this.backwardSexp(position);
+                case DOWN_LIST -> LispMode.this.downList(position);
+                case BACKWARD_UP_LIST, CONTAINING_FORM -> findContainingSexp(position);
+                default -> throw new UnsupportedOperationException(operation.toString());
+            };
+        }
+    };
+
+    @Override
+    public StructuralEditing getStructuralEditing() {
+        return structuralEditing;
     }
 
     @Override
@@ -694,21 +723,11 @@ public class LispMode extends AbstractMode implements Mode {
     }
 
     public static void downList() {
-        final Editor editor = Editor.currentEditor();
-        if (editor.getMode() instanceof LispMode) {
-            Position pos = mode.downList(editor.getDot());
-            if (pos != null)
-                editor.moveDotTo(pos);
-        }
+        SexpCommands.downList(Editor.currentEditor());
     }
 
     public static void backwardUpList() {
-        final Editor editor = Editor.currentEditor();
-        if (editor.getMode() instanceof LispMode) {
-            Position pos = findContainingSexp(editor.getDot());
-            if (pos != null)
-                editor.moveDotTo(pos);
-        }
+        SexpCommands.backwardUpList(Editor.currentEditor());
     }
 
     private void skipString(Position pos) {
@@ -859,34 +878,15 @@ public class LispMode extends AbstractMode implements Mode {
     }
 
     public static void forwardSexp() {
-        final Editor editor = Editor.currentEditor();
-        if (editor.getMode() instanceof LispMode) {
-            Position pos = mode.forwardSexp(editor.getDot());
-            if (pos != null)
-                editor.moveDotTo(pos);
-        }
+        SexpCommands.forwardSexp(Editor.currentEditor());
     }
 
     public static void backwardSexp() {
-        final Editor editor = Editor.currentEditor();
-        if (editor.getMode() instanceof LispMode) {
-            Position pos = mode.backwardSexp(editor.getDot());
-            if (pos != null)
-                editor.moveDotTo(pos);
-        }
+        SexpCommands.backwardSexp(Editor.currentEditor());
     }
 
     public static void markSexp() {
-        final Editor editor = Editor.currentEditor();
-        if (editor.getMode() instanceof LispMode) {
-            Position pos = mode.forwardSexp(editor.getDot());
-            if (pos != null) {
-                editor.addUndo(SimpleEdit.MOVE);
-                editor.setMarkAtDot();
-                editor.getDot().moveTo(pos);
-                editor.setUpdateFlag(REPAINT);
-            }
-        }
+        SexpCommands.markSexp(Editor.currentEditor());
     }
 
     public static void lispFindMatchingChar() {

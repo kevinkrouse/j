@@ -414,6 +414,149 @@ merely narrate the code, restate names or duplicate nearby documentation.
   - Round 3: both reviewers accept, zero unresolved P1/P2. All three paired
     review rounds and browser/native-loader/distribution-copy checks are complete.
     Pre-existing P3s remain recorded above; no language behavior changed.
+- **Phase 1, slice 4 — accepted:** shared structural editing dispatch and
+  language-owned motion/deletion policies; no Phase 2 editing commands or
+  Phase 1p pairing enablement.
+  - The shared capability and active-mode dispatcher are implemented. Each
+    operation is explicit; unsupported modes have no Common Lisp fallback.
+    Position-only mark queries resolve the buffer owning the mark's lines.
+  - Lisp/Scheme and Clojure backend work are independent implementation steps.
+    Lisp keeps its static API signatures and existing algorithms; Scheme adds
+    typed spans, datum-comment grouping and shared nested-comment transitions.
+    Clojure reuses its formatter-owned reader for motions and token-safe edits.
+  - Both implementation steps are delivered. Actual editor smoke covers shared
+    Scheme motions/selection, nested-comment matching, literal Enter and undo;
+    Common Lisp's static forward/backward API; and Clojure literal deletion,
+    metadata-aware marking, explicit wrapping via the command finder and undo.
+    Xvfb screenshots confirm the Clojure selection and wrapped source.
+  - Current verification passes 3,321 core, 1,292 Clojure, 66 Scheme and 17
+    ABCL tests. Native ABCL primitives move active Clojure/Scheme carets and
+    inactive owning marks without moving the active plain-text caret.
+    Core isolation passes 1,231 classes. Browser guide navigation and all 11
+    affected native help anchors pass.
+  - Acceptance: exercise real motion/selection changes, Lisp API wrappers and
+    inactive Clojure/Scheme marks. Scheme highlighting, cursors, matching,
+    pairing context and motions must agree on nested block comments.
+  - Acceptance: cover every complete/provisional character-token deletion
+    boundary, both selection directions, direct commands, replay and one undo.
+    Wrapping must validate form/escape/context boundaries and affected parents,
+    preserving source text, selection direction and unrelated existing errors.
+  - Acceptance: keep the Clojure pair table empty; verify actual editor paths
+    and affected suites. Review both delivered steps and core integration in
+    three sequential paired antagonistic rounds, fix P1/P2 and record P3, then
+    commit the accepted slice. Phase 1 and the separate EDN slice remain open.
+  - Shared/Lisp/Scheme review round 1 found three P2s, all reproduced and
+    repaired: insertion after refused deletion, lost Scheme brace-pair
+    Backspace/Enter behavior, and refused long Scheme booleans. Regression
+    tests and actual command smoke cover the repairs. Minor repairs include
+    quoted-dot refusal, `@` inside identifiers and carried depth above the
+    base-state mask.
+  - Recorded P3s: operation enum names appear in status messages; the ABCL
+    regression covers inactive Clojure/Scheme marks but not a separate inactive
+    Common Lisp mark; Scheme pair-role lookup rebuilds the full form cache
+    after each text revision. Scheme dialect limitations are documented.
+  - Round 2 (both steps; Clojure's first paired round) found three P2s, all
+    reproduced and repaired. markSexp left the display caret and goal column
+    at the start; it now synchronizes the caret, confirmed by test and Xvfb
+    (Col 32). Wrapping ignored discard ownership, so `#_a b` became
+    `#_(a b)`; edits now check raw physical operands. Wrapping refused valid
+    edits beside unrelated parent defects; candidates now pass when every
+    defect keeps its original source owner. Reader-conditional operands stay
+    checked separately.
+  - Round 2 minor repairs: empty selections use ordinary parenthesis
+    insertion, and a Scheme caret just before an error span can move backward.
+    Recorded P3s: typing over a selection replaces it without
+    character-token extension, as before; Scheme `|...|` text is refused by
+    motion but is not quoted-symbol aware in highlighting; Scheme still
+    retains its discarded-span list for regression assertions.
+  - After repairs: 3,321 core, 1,276 Clojure, 66 Scheme and 17 ABCL tests pass.
+  - Round 3: the shared/Lisp/Scheme reviewer found no P1/P2, completing that
+    step's three rounds. Recorded P3: Scheme numbers with dispatch prefixes and
+    infinities/complex parts (`#i+inf.0`, `#e1+2i`) are refused as motion
+    targets. A throwaway smoke ran the shared command with extensions absent
+    and in both Scheme/Clojure registration orders, with identical results.
+  - Clojure round 2 found three P2s, all repaired with regressions. An
+    even-width wrap inside an already-invalid reader conditional could shift
+    later branches; valid `#?@` branch wraps were refused when parsed outside
+    their collection; an invalid dispatch such as `#[a]` could capture the new
+    wrapper. P3 repairs: down-list searches only the parent's children, comment
+    wraps start after the full marker, and the token-state doc was trimmed.
+    Now 1,280 Clojure tests pass.
+  - Clojure round 3 found two P2s, both repaired with regressions. Motion at
+    end of input ignored an unclosed parent, so backward motion was refused
+    after `(foo x)` in an unfinished `defn`. Wrapping could change a map's
+    entry parity when the reader skips the check because the map receives a
+    `#?@` splice; such wraps now require an even count change. P3 repair: a
+    selection may begin with a whole comment. Recorded P3s: wrapping a reader
+    prefix's complete operand (`'foo` to `'(foo)`) is refused conservatively;
+    motions starting inside a metadata descriptor map use the enclosing form.
+    1,283 Clojure tests pass.
+  - Follow-up pair: the motion/deletion reviewer found no P1/P2 (recorded P3:
+    down-list from inside a string or comment enters the next real
+    collection). The wrapping reviewer found three P2s in spliced-map parity:
+    prefixed maps, prefixed or multi-value branch selections, and selected or
+    nested `#?@` values. The check now treats any such count as unknown and
+    refuses it for a map receiving a splice. Regressions cover all reported
+    inputs, and all 1,283 Clojure tests pass.
+  - Second follow-up pair found three P2s, all repaired with regressions. A
+    `#?` branch value under `#?@` passes its selected branch's elements
+    through. A selection starting inside whitespace bypassed the invalid-
+    dispatch guard (`#?  :clj [a]`). A future `{` wrapper around a splice
+    would create a map with unknown arity. Now a wrap reaching a spliced map
+    through any reader conditional is refused; direct wraps need an even
+    count change. Conditionals receiving splices refuse internal wraps, `{`
+    wrappers refuse selected splices, and the guard starts from containing
+    whitespace. Recorded P3: a doubly nested splice
+    (`{#?@(:clj #?@(:clj [[:a 1]]))}`) can still pass an interior wrap.
+    1,283 Clojure tests pass.
+  - Third follow-up pair found one P1 and one P2, both repaired with
+    regressions. A top-level wrap starting at the end of a commented line was
+    parsed without the comment, so `(ns a) ; note(\n(foo))` lost its opener
+    to the comment. Top-level candidates now include the preceding token's
+    whole top-level value. The invalid-dispatch guard refused wraps after bad
+    atoms such as `08`; it now applies to invalid `#` dispatches and to
+    prefixes awaiting input at EOF. Recorded P3s: conditional
+    metadata/splice operands can still change kind invisibly; plain `#?`
+    paths into a spliced map are refused conservatively.
+    1,284 Clojure tests pass.
+  - Fourth follow-up pair found one P1 and two P2s, all reproduced by
+    regressions and repaired. An opener at a line comment's end could still be
+    absorbed when the closer completed an unclosed parent or a later comment
+    quote. A provisional lone `#` and pending prefixes behind comments,
+    descriptors or nested discards could capture the wrapper. The token
+    heuristics are replaced by one invariant: the candidate must contain the
+    wrapper as a new unprefixed value at the opener, with the parent's discard
+    state. Top-level candidates include the earliest pending value and the
+    preceding token. This also removes the over-refusals after bad atoms and
+    bounded `#` tokens. 1,291 Clojure tests pass.
+  - Fifth follow-up pair: one reviewer found two P2s, both repaired with
+    regressions. Wraps two or more levels inside `#_` were refused because the
+    candidate parent lost an outer discard; discard state is now compared
+    with the reparsed parent. A dangling `^` could take the wrapper as its
+    descriptor (`(f ^ ( ))`); any prefix operand, descriptor or target at the
+    opener is now refused. The other reviewer reviewed the repaired source and
+    found no P1/P2 or new P3. 1,292 Clojure tests pass. One more pair is
+    required because repairs followed the last round.
+  - Final smoke repeats character deletion/undo, metadata-aware marking,
+    explicit wrapping/undo and forward motion in the actual editor. The
+    wrapped selection renders correctly at Col 33. Headless command smoke
+    confirms Common Lisp compatibility, Scheme nested-comment behavior,
+    refusal without insertion and all 11 native help anchors. Core isolation
+    still passes 1,231 classes.
+  - Final integration review found no P1/P2. Recorded P3s: Clojure refuses
+    every nonempty column-selection deletion, even without character tokens;
+    insertion over such a selection is also refused. This limitation is
+    documented in the user guide. Redo restores wrapped text but not the
+    wrapped selection or its direction; single-step undo restores the original
+    text and selection.
+  - Final independent pair accepts the repaired code with no P1/P2. This
+    completes the required review rounds and the post-repair pair. Recorded
+    P3s: the raw-value ownership scan visits later siblings after the selection;
+    the prefix-capture check scans tokens after the wrapper although only
+    preceding prefixes can capture it. Both are explicit-wrap costs, not
+    per-keystroke work. A wrap may repair an existing parent arity defect;
+    preserving unrelated defects does not require retaining a repaired one.
+    Phase 1 remains in progress pending slice 5 and phase-level acceptance.
 - **Phase 1, slice 5 — planned:** separate EDN file mode over the shared
   reader infrastructure, with data-only formatting, indentation and editing.
   Follows slice 4; no EDN mode implementation has started.

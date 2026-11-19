@@ -39,6 +39,7 @@ import org.armedbear.j.Property;
 import org.armedbear.j.Region;
 import org.armedbear.j.SidebarTagTree;
 import org.armedbear.j.SyntaxIterator;
+import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.Tagger;
 import org.armedbear.j.View;
@@ -71,6 +72,16 @@ public final class ClojureMode extends AbstractMode implements Mode {
     @Override
     public Formatter getFormatter(Buffer buffer) {
         return new ClojureFormatter(buffer);
+    }
+
+    @Override
+    public StructuralEditing getStructuralEditing() {
+        return ClojureStructuralEditing.INSTANCE;
+    }
+
+    @Override
+    public boolean isPairDelimiter(Buffer buffer, Line line, int offset, char delimiter) {
+        return ClojureStructuralEditing.delimiter(buffer, line, offset, delimiter);
     }
 
     @Override
@@ -158,6 +169,11 @@ public final class ClojureMode extends AbstractMode implements Mode {
 
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        km.mapKey(KeyEvent.VK_F, CTRL_MASK | ALT_MASK, "forwardSexp");
+        km.mapKey(KeyEvent.VK_B, CTRL_MASK | ALT_MASK, "backwardSexp");
+        km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK | ALT_MASK, "markSexp");
+        km.mapKey(KeyEvent.VK_D, CTRL_MASK | ALT_MASK, "downList");
+        km.mapKey(KeyEvent.VK_U, CTRL_MASK | ALT_MASK, "backwardUpList");
         km.mapKey(KeyEvent.VK_TAB, 0, "tab");
         km.mapKey(KeyEvent.VK_TAB, CTRL_MASK, "insertTab");
         km.mapKey(KeyEvent.VK_ENTER, 0, "newlineAndIndent");

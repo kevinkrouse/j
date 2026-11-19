@@ -2722,14 +2722,21 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         if (toBeInserted == null || toBeInserted.length() == 0)
             return;
         CompoundEdit compoundEdit = beginCompoundEdit();
-        if (mark != null)
-            EditCommands.delete(this);
-        fillToCaret();
-        addUndo(SimpleEdit.INSERT_STRING);
-        insertStringInternal(toBeInserted);
-        updateInAllEditors(dot.getLine());
-        moveCaretToDotCol();
-        endCompoundEdit(compoundEdit);
+        try {
+            if (mark != null) {
+                EditCommands.delete(this);
+                if (mark != null)
+                    return;
+            }
+            fillToCaret();
+            addUndo(SimpleEdit.INSERT_STRING);
+            insertStringInternal(toBeInserted);
+            updateInAllEditors(dot.getLine());
+            moveCaretToDotCol();
+        }
+        finally {
+            endCompoundEdit(compoundEdit);
+        }
         if (getFormatter().parseBuffer())
             buffer.repaint();
     }

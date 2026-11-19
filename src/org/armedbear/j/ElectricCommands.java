@@ -221,7 +221,7 @@ public final class ElectricCommands {
         if (!editor.checkReadOnly())
             return;
         if (editor.getMark() != null) {
-            EditCommands.wrapSelection(editor, '(', ')');
+            editor.getBuffer().withWriteLock(() -> EditCommands.wrapSelection(editor, '(', ')'));
             return;
         }
         boolean parensRequireSpaces = editor.getBuffer().getBooleanProperty(Property.PARENS_REQUIRE_SPACES);

@@ -31,10 +31,12 @@ import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Keywords;
 import org.armedbear.j.LexicalContext;
+import org.armedbear.j.Line;
 import org.armedbear.j.Mode;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
 import org.armedbear.j.SyntaxIterator;
+import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.Tagger;
 
@@ -73,7 +75,22 @@ public final class SchemeMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public StructuralEditing getStructuralEditing() {
+        return SchemeStructuralEditing.INSTANCE;
+    }
+
+    @Override
+    public boolean isPairDelimiter(Buffer buffer, Line line, int offset, char delimiter) {
+        return SchemeStructuralEditing.delimiter(buffer, line, offset, delimiter);
+    }
+
+    @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        km.mapKey(KeyEvent.VK_F, CTRL_MASK | ALT_MASK, "forwardSexp");
+        km.mapKey(KeyEvent.VK_B, CTRL_MASK | ALT_MASK, "backwardSexp");
+        km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK | ALT_MASK, "markSexp");
+        km.mapKey(KeyEvent.VK_D, CTRL_MASK | ALT_MASK, "downList");
+        km.mapKey(KeyEvent.VK_U, CTRL_MASK | ALT_MASK, "backwardUpList");
         km.mapKey(KeyEvent.VK_ENTER, 0, "newlineAndIndent");
         km.mapKey(KeyEvent.VK_PERIOD, ALT_MASK, "findTagAtDot");
         km.mapKey(KeyEvent.VK_L, CTRL_MASK | SHIFT_MASK, "listTags");

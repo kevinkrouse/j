@@ -525,8 +525,8 @@ public class CommandTable {
             add("alignStrings", e -> AlignStrings.alignStrings(), (e, s) -> AlignStrings.alignStrings(s));
             add("apropos", e -> Help.apropos(), (e, s) -> Help.apropos(s));
             add("archiveOpenFile", e -> ArchiveMode.archiveOpenFile());
-            add("backwardSexp", e -> LispMode.backwardSexp());
-            add("backwardUpList", e -> LispMode.backwardUpList());
+            add("backwardSexp", SexpCommands::backwardSexp);
+            add("backwardUpList", SexpCommands::backwardUpList);
             add("binaryMode", e -> BinaryMode.binaryMode());
             add("browseFileAtDot", e -> BrowseFile.browseFileAtDot());
             add("centerTag", e -> TagCommands.centerTag());
@@ -578,7 +578,7 @@ public class CommandTable {
             add("dirToggleReverse", e -> DirectoryBuffer.dirToggleReverse());
             add("dirUnlimit", e -> DirectoryBuffer.dirUnlimit());
             add("doShellCommandOnRegion", e -> RegionCommands.doShellCommandOnRegion());
-            add("downList", e -> LispMode.downList());
+            add("downList", SexpCommands::downList);
             add("editPrefs", e -> Preferences.editPrefs());
             add("editRegister", e -> Registers.editRegister(), (e, s) -> Registers.editRegister(s));
             add("endMacro", e -> Macro.endMacro());
@@ -600,7 +600,7 @@ public class CommandTable {
             add("followContext", e -> FollowContextTask.followContext());
             add("followLink", e -> FollowLink.followLink());
             add("followLinkOrTask", e -> MarkdownTasks.followLinkOrTask());
-            add("forwardSexp", e -> LispMode.forwardSexp());
+            add("forwardSexp", SexpCommands::forwardSexp);
             add("git", e -> Git.git(), (e, s) -> Git.git(s));
             add("vcsLog", LogCommands::vcsLog);
             add("vcsLogCommit", LogCommands::vcsLogCommit);
@@ -670,7 +670,7 @@ public class CommandTable {
             add("markdownNewline", MarkdownLists::newline);
             add("markdownShiftTab", MarkdownLists::shiftTab);
             add("markdownTab", MarkdownLists::tab);
-            add("markSexp", e -> LispMode.markSexp());
+            add("markSexp", SexpCommands::markSexp);
             add("mouseCopyToInput", e -> LispShellMode.mouseCopyToInput());
             add("mouseFindOccurrence", e -> ListOccurrencesBuffer.mouseFindOccurrence());
             add("mouseFindTag", e -> TagCommands.mouseFindTag());

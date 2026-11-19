@@ -16,7 +16,7 @@ mode Scheme
 13: text"(" keyword"define" text" " function"msg" text" " string""a"
 14: string"multiline string"" text")"
 15:
-16: text"(" keyword"display" text" #\x) " comment"; a line comment after a char literal"
+16: text"(" keyword"display" text" " string"#\x" text") " comment"; a line comment after a char literal"
 
 ## indent
 1: 0

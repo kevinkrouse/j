@@ -26,15 +26,22 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.armedbear.j.extension.EvalException;
+import org.armedbear.j.Editor;
+import org.armedbear.j.EditorHarness;
+import org.armedbear.j.Mode;
+import org.armedbear.j.Position;
 import org.armedbear.j.extension.EvalRequest;
 import org.armedbear.j.extension.EvalResult;
 import org.armedbear.j.extension.LanguageClient;
 import org.armedbear.j.extension.Session;
 import org.armedbear.lisp.Packages;
+import org.armedbear.lisp.JavaObject;
+import org.armedbear.lisp.LispObject;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -157,5 +164,45 @@ public class AbclSessionTest {
         assertEquals(client.getDefaultSession(), client.getSession("somewhere"));
         assertEquals("abcl", client.getName());
         assertTrue(client.isAvailable());
+    }
+
+    @Test
+    public void t9a_backwardUpListMutatesTheInactiveMarksOwningLanguagePosition() throws Exception {
+        EditorHarness.useScratchHome();
+        String[][] modes = {
+            {"clojure", "org.armedbear.j.mode.clojure.ClojureMode"},
+            {"scheme", "org.armedbear.j.mode.scheme.SchemeMode"}
+        };
+        LispObject primitive = Packages.findPackage("J").findAccessibleSymbol("BACKWARD-UP-LIST").getSymbolFunction();
+        LispObject forward = Packages.findPackage("J").findAccessibleSymbol("FORWARD-SEXP").getSymbolFunction();
+        LispObject backward = Packages.findPackage("J").findAccessibleSymbol("BACKWARD-SEXP").getSymbolFunction();
+        for (int i = 0; i < modes.length; i++) {
+            Path jar = Path.of("build", "lib", "extensions", modes[i][0], "j-" + modes[i][0] + ".jar");
+            try (URLClassLoader loader = new URLClassLoader(
+                    new java.net.URL[] {jar.toUri().toURL()}, Mode.class.getClassLoader())) {
+                Mode mode = (Mode) Class.forName(modes[i][1], true, loader)
+                    .getMethod("create", int.class).invoke(null, 90100 + i);
+                EditorHarness owner = EditorHarness.create("'[alpha beta]").mode(mode);
+                try {
+                    forward.execute();
+                    assertEquals(13, owner.offset(), modes[i][0]);
+                    backward.execute();
+                    assertEquals(0, owner.offset(), modes[i][0]);
+                    EditorHarness active = EditorHarness.create("(unrelated) tail").cursor(0, 5);
+                    try {
+                        Position position = new Position(owner.buffer().getFirstLine(), 5);
+                        LispObject mark = new JavaObject(position);
+                        assertTrue(primitive.execute(mark) == mark);
+                        assertEquals(0, position.getOffset(), modes[i][0]);
+                        assertTrue(Editor.currentEditor() == active.editor());
+                        assertEquals(5, active.editor().getDotOffset());
+                        owner.assertText("'[alpha beta]\n");
+                        active.assertText("(unrelated) tail\n");
+                    }
+                    finally { active.close(); }
+                }
+                finally { owner.close(); }
+            }
+        }
     }
 }

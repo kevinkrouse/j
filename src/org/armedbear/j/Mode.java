@@ -381,6 +381,10 @@ public interface Mode extends Folds {
      */
     public SyntaxIterator getSyntaxIterator(Position pos);
 
+    default StructuralEditing getStructuralEditing() {
+        return StructuralEditing.NONE;
+    }
+
     /**
      * The mode's matching pairs, for findMatchingPair, vim's %,
      * highlightMatchingBracket and rainbowDelimiters.
@@ -402,6 +406,11 @@ public interface Mode extends Folds {
     /** The mode's electric pairs as a lookup table. */
     default PairTable getPairTable() {
         return PairTable.forPairs(getPairs());
+    }
+
+    /** Literal characters that look like delimiters must not trigger delete-both or Enter expansion. */
+    default boolean isPairDelimiter(Buffer buffer, Line line, int offset, char delimiter) {
+        return true;
     }
 
     /**

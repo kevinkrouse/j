@@ -800,7 +800,7 @@ public final class LispAPI {
             @Override
             public LispObject execute(LispObject arg) {
                 Position pos = checkMark(arg);
-                Position newPos = LispMode.findContainingSexp(pos);
+                Position newPos = SexpCommands.findContainingForm(pos);
                 if (newPos != null)
                     pos.moveTo(newPos);
                 return arg;

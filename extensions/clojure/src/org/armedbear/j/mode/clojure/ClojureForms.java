@@ -184,6 +184,81 @@ final class ClojureForms {
         return valueAt(form.open().index());
     }
 
+    ClojureForm containingCollection(int offset) {
+        // EOF lies inside every unclosed form, whose end is the input length.
+        int probe = offset == index.length() && offset > 0 ? offset - 1 : offset;
+        for (ClojureForm form = index.formAt(probe); form != null; form = form.parent())
+            if (form.open() != null && form.open().start() < offset
+                    && (offset < form.end() || form.close() == null)
+                    && !form.isDiscarded() && !form.isMetadataDescriptor())
+                return form;
+        return index.root();
+    }
+
+    int move(int offset, org.armedbear.j.StructuralEditing.Operation operation) {
+        if (offset < 0 || offset > index.length())
+            return -1;
+        ClojureForm parent = containingCollection(offset);
+        switch (operation) {
+            case BACKWARD_UP_LIST, CONTAINING_FORM:
+                return parent.open() != null && validSpan(parent.start(), parent.end()) ? parent.start() : -1;
+            case DOWN_LIST:
+                ClojureForm next = null;
+                int limit = parent.close() == null ? parent.end() : parent.close().start();
+                // Children are in source order; deeper collections lie inside an earlier child.
+                for (ClojureForm form : parent.children())
+                    if (form.open() != null && form.open().start() >= offset && form.open().start() < limit
+                            && !form.isDiscarded() && !form.isMetadataDescriptor()) {
+                        next = form;
+                        break;
+                    }
+                if (next == null || !validSpan(offset, next.end()))
+                    return -1;
+                List<Value> children = values(next);
+                return children.isEmpty() ? next.close().start() : children.getFirst().start();
+            case FORWARD_SEXP, MARK_SEXP:
+                for (Value value : values(parent))
+                    if (value.end() > offset)
+                        return value.complete() && validSpan(Math.min(offset, value.start()), value.end())
+                                ? value.end() : -1;
+                return -1;
+            case BACKWARD_SEXP:
+                List<Value> siblings = values(parent);
+                for (int i = siblings.size() - 1; i >= 0; --i) {
+                    Value value = siblings.get(i);
+                    if (value.start() < offset)
+                        return value.complete() && validSpan(value.start(), Math.max(offset, value.end()))
+                                ? value.start() : -1;
+                }
+                return -1;
+            default:
+                throw new UnsupportedOperationException(operation.toString());
+        }
+    }
+
+    boolean validSpan(int begin, int end) {
+        ClojureToken first = index.tokenAt(begin);
+        if (first == null)
+            return begin == end;
+        for (int i = first.index(); i < index.tokens().size(); ++i) {
+            ClojureToken token = index.tokens().get(i);
+            if (token.start() >= end)
+                break;
+            if (token.isInvalid() || token.isProvisional())
+                return false;
+            if (token.role() == ClojureTokenRole.OPEN) {
+                ClojureForm form = index.formAt(token.start());
+                if (form == null || !form.isComplete() || form.isOddMapEntries())
+                    return false;
+            } else if (token.role() == ClojureTokenRole.CLOSE) {
+                ClojureForm form = index.formAt(token.start());
+                if (form == null || form.close() == null || form.close().start() != token.start() || !form.isComplete())
+                    return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean prefix(ClojureToken token) {
         return token.isPrefix() || token.role() == ClojureTokenRole.SET_LITERAL;
     }

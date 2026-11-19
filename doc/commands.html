@@ -681,7 +681,7 @@ left of the caret.
 <p>
 Moves backward across one balanced syntactic expression, if possible.
 <p>
-<b>Default key mapping:</b> Ctrl Alt B in Lisp mode
+<b>Default key mapping:</b> Ctrl Alt B in Lisp, Scheme and Clojure modes
 <p>
 <b>See also:</b> <a href="#forwardSexp">forwardSexp</a>,
 <a href="#downList">downList</a>, <a href="#backwardUpList">backwardUpList</a>
@@ -690,9 +690,9 @@ Moves backward across one balanced syntactic expression, if possible.
 
 <a name="backwardUpList">backwardUpList</a><dl><dd>
 <p>
-Moves the caret backward out of one level of parentheses.
+Moves the caret backward out of one level of the current language's collection.
 <br><br>
-<b>Default key mapping:</b> Ctrl Alt U in Lisp mode
+<b>Default key mapping:</b> Ctrl Alt U in Lisp, Scheme and Clojure modes
 <p>
 <b>See also:</b> <a href="#downList">downList</a>,
 <a href="#forwardSexp">forwardSexp</a>,
@@ -1744,9 +1744,9 @@ Moves the caret down one line.
 
 <a name="downList">downList</a><dl><dd>
 <p>
-Moves forward down one level of parentheses.
+Moves forward down one level of the current language's collection.
 <p>
-<b>Default key mapping:</b> Ctrl Alt D in Lisp mode
+<b>Default key mapping:</b> Ctrl Alt D in Lisp, Scheme and Clojure modes
 <p>
 <b>See also:</b> <a href="#backwardUpList">backwardUpList</a>,
 <a href="#forwardSexp">forwardSexp</a>,
@@ -2573,8 +2573,14 @@ it does nothing, where task would make the line a task.
 <a name="forwardSexp">forwardSexp</a><dl><dd>
 <p>
 Moves forward across one balanced syntactic expression, if possible.
+The active language mode supplies its reader boundaries. Lisp, Scheme and
+Clojure implement these commands independently; unsupported modes report that
+the operation is unavailable without borrowing Common Lisp syntax.
+Incomplete or malformed forms are not treated as complete Scheme or Clojure
+motion targets. Reader prefixes travel with their operands, and discarded data
+is skipped.
 <p>
-<b>Default key mapping:</b> Ctrl Alt F in Lisp mode
+<b>Default key mapping:</b> Ctrl Alt F in Lisp, Scheme and Clojure modes
 <p>
 <b>See also:</b> <a href="#backwardSexp">backwardSexp</a>,
 <a href="#downList">downList</a>, <a href="#backwardUpList">backwardUpList</a>
@@ -3041,6 +3047,12 @@ leaving the caret positioned between them.
 If <a href="preferences.html#parensRequireSpaces">parensRequireSpaces</a> is
 true, single space characters are added after the opening parenthesis
 and before the closing parenthesis.
+<p>
+In <a href="mode-clojure.html#wrapping">Clojure mode</a>, selected code must
+cover complete reader forms and remain valid in the surrounding collection.
+Literal comment/string body selections use their lexical boundaries instead.
+Clojure wrapping preserves selection direction and is undone as one edit;
+<code>parensRequireSpaces</code> does not alter that language policy.
 <p>
 <b>Default key mapping:</b> Ctrl Shift ( in Java, JavaScript, C, C++, Lisp and
 Perl modes
@@ -3837,9 +3849,10 @@ text of a line that isn't a list item it inserts a tab.
 
 <a name="markSexp">markSexp</a><dl><dd>
 <p>
-Marks the region from the caret position to the end of the containing sexp.
+Marks the region from the caret to the destination of
+<a href="#forwardSexp">forwardSexp</a>.
 <p>
-<b>Default key mapping:</b> Ctrl Alt Space in Lisp mode
+<b>Default key mapping:</b> Ctrl Alt Space in Lisp, Scheme and Clojure modes
 <br><br>
 </dl><!--<hr>-->
 

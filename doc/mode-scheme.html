@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>J User's Guide - Scheme Mode</title>
+<LINK REL="stylesheet" HREF="j.css" TYPE="text/css">
+</head>
+<body>
+<a href="contents.html">Top</a>
+<hr>
+<h1>Scheme Mode</h1>
+<hr>
+<p>
+Scheme mode comes from an <a href="extensions.html">extension</a> that ships
+with j. Files such as <code>.scm</code> and <code>.ss</code> select it automatically.
+See <a href="modes.html">Modes</a> for mode detection and general properties.
+
+<h2><a name="navigation">Reader-Aware Navigation</a></h2>
+<p>
+The shared expression commands use Scheme reader boundaries, not Common Lisp
+syntax. Lists, bracketed lists, <code>#(...)</code> vectors, strings, character
+literals and quote, quasiquote, unquote and unquote-splicing prefixes move as
+whole forms. Whitespace and comments are skipped between forms. A
+<code>#;</code> datum comment consumes its following datum, including nested
+comments and reader prefixes; discarded datums are not ordinary motion targets.
+<table>
+<tr><th>Key</th><th>Command</th></tr>
+<tr><td>Ctrl Alt F</td><td><a href="commands.html#forwardSexp">forwardSexp</a></td></tr>
+<tr><td>Ctrl Alt B</td><td><a href="commands.html#backwardSexp">backwardSexp</a></td></tr>
+<tr><td>Ctrl Alt Space</td><td><a href="commands.html#markSexp">markSexp</a></td></tr>
+<tr><td>Ctrl Alt D</td><td><a href="commands.html#downList">downList</a></td></tr>
+<tr><td>Ctrl Alt U</td><td><a href="commands.html#backwardUpList">backwardUpList</a></td></tr>
+</table>
+<p>
+Unfinished or mismatched forms and unsupported reader syntax are not treated as
+complete targets. Examples of unsupported syntax include escaped vertical-bar
+identifiers, bytevectors, datum labels, reader directives and dialect-specific
+reader extensions. An unsupported datum also blocks motions within its enclosing
+top-level collection. These editing commands do not load a Scheme runtime or
+inherit Common Lisp evaluation or Hyperspec keys.
+
+<h2><a name="comments">Comments and Character Literals</a></h2>
+<p>
+Nested <code>#| ... |#</code> comments retain their depth across lines.
+Highlighting, lexical context, delimiter matching and electric-pair decisions
+agree on the outer comment's extent. A delimiter inside a character literal,
+such as <code>#\(</code>, is not a structural opener: Enter after it splits
+normally rather than expanding an empty pair. Reader-aware motion does not make
+ordinary Scheme deletion structurally strict.
+</body>
+</html>

@@ -6,6 +6,53 @@ package org.armedbear.j.mode.clojure;
 final class ClojureStrings {
     private ClojureStrings() {}
 
+    static String encodeSourceLiteral(String source) {
+        StringBuilder encoded = new StringBuilder(source.length() + 2).append('"');
+        for (int i = 0; i < source.length(); ++i) {
+            char c = source.charAt(i);
+            switch (c) {
+                case '\\' -> encoded.append("\\\\");
+                case '"' -> encoded.append("\\\"");
+                case '\b' -> encoded.append("\\b");
+                case '\f' -> encoded.append("\\f");
+                case '\r' -> encoded.append("\\r");
+                default -> {
+                    if (Character.isISOControl(c) && c != '\n' && c != '\t') {
+                        encoded.append("\\u");
+                        for (int shift = 12; shift >= 0; shift -= 4)
+                            encoded.append(Character.forDigit(c >>> shift & 15, 16));
+                    } else {
+                        encoded.append(c);
+                    }
+                }
+            }
+        }
+        return encoded.append('"').toString();
+    }
+
+    static boolean escapeBoundaries(ClojureToken token, int begin, int end) {
+        ClojureSource source = token.source();
+        int limit = token.end() - 1;
+        for (int i = token.start() + 1; i < limit;) {
+            if (source.charAt(i) != '\\') {
+                ++i;
+                continue;
+            }
+            int finish = i + 2;
+            char escaped = source.charAt(i + 1);
+            if (escaped == 'u') {
+                finish = i + 6;
+            } else if (ClojureLexicon.isOctalDigit(escaped)) {
+                while (finish < Math.min(i + 4, limit) && ClojureLexicon.isOctalDigit(source.charAt(finish)))
+                    ++finish;
+            }
+            if (begin > i && begin < finish || end > i && end < finish)
+                return false;
+            i = finish;
+        }
+        return true;
+    }
+
     static String decodeLiteral(ClojureToken token) {
         ClojureSource source = token.source();
         int begin = token.start() + 1;

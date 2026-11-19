@@ -180,6 +180,9 @@ public final class ElectricPairs {
         PairTable.Pair pair = mode.getPairTable().pairFor(left);
         if (pair == null || pair.opener() != left || pair.closer() != right)
             return Decision.plain();
+        if (!mode.isPairDelimiter(buffer, line, offset - 1, left)
+                || !mode.isPairDelimiter(buffer, line, offset, right))
+            return Decision.plain();
         if (mode.lexicalContext(buffer, dot) != LexicalContext.NEUTRAL)
             return Decision.plain();
         return Decision.of(Action.OPEN_LINE, pair);
@@ -189,9 +192,9 @@ public final class ElectricPairs {
      * Whether Backspace at {@code offset} deletes the pair on either side
      * of the caret ({@code (|)} or {@code "|"}) as one step.
      *
-     * <p>An asymmetric pair needs only NEUTRAL context. A symmetric pair
-     * goes by the empty-quote rule alone: the lexical context cannot tell
-     * {@code "|"} from a quote inside a longer string.
+     * <p>Both characters must have the mode's delimiter roles. An asymmetric
+     * pair also needs NEUTRAL context. A symmetric pair uses the empty-quote
+     * rule: caret context alone cannot distinguish it from adjacent strings.
      */
     static boolean deleteBoth(Mode mode, Buffer buffer, Line line, int offset) {
         if (!buffer.getBooleanProperty(Property.ELECTRIC_PAIRS)
@@ -205,6 +208,9 @@ public final class ElectricPairs {
         // pairFor matches either end, so check the roles: in )|) the
         // left is a closer, not the opener of an empty pair.
         if (pair == null || pair.opener() != left || pair.closer() != right)
+            return false;
+        if (!mode.isPairDelimiter(buffer, line, offset - 1, left)
+                || !mode.isPairDelimiter(buffer, line, offset, right))
             return false;
         // A quote pair is empty only by the empty-quote rule: between
         // "a"|"b" the state is NEUTRAL, but the left quote closes a

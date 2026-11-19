@@ -1,0 +1,267 @@
+/* Copyright (C) 2026 Kevin Krouse
+ * Licensed under the GNU General Public License, version 2 or later. */
+package org.armedbear.j.mode.clojure;
+
+final class ClojureWrapping {
+    record Result(String text, int prefixLength, int contentLength) {}
+
+    private ClojureWrapping() {}
+
+    static Result prepare(ClojureIndex index, int begin, int end, char opener, char closer) {
+        if (begin < 0 || begin >= end || end > index.length())
+            return null;
+        ClojureToken first = index.tokenAt(begin), last = index.tokenAt(end - 1);
+        if (first == null || last == null)
+            return null;
+        boolean same = first.start() == last.start() && first.end() == last.end();
+        if (same && first.role() == ClojureTokenRole.COMMENT && begin >= commentBody(index, first)) {
+            Result result = literal(index.source().text(begin, end), opener, closer);
+            return sameLiteralExtent(index, first, begin, end, result) ? result : null;
+        }
+        if (same && first.role() == ClojureTokenRole.STRING
+                && begin > first.start() && end < first.end()) {
+            if (first.isInvalid() || first.isProvisional() || !ClojureStrings.escapeBoundaries(first, begin, end))
+                return null;
+            String selected = index.source().text(begin, end);
+            Result result = opener == '"' && closer == '"'
+                    ? new Result("\\\"" + selected + "\\\"", 2, selected.length())
+                    : literal(selected, opener, closer);
+            return sameLiteralExtent(index, first, begin, end, result) ? result : null;
+        }
+        if (!boundary(index, begin) || !boundary(index, end) || last.role() == ClojureTokenRole.COMMENT)
+            return null;
+        ClojureToken preceding = index.tokenAt(begin);
+        if (preceding.start() == begin)
+            preceding = index.tokenEndingAt(begin);
+        while (preceding != null && preceding.role() == ClojureTokenRole.WHITESPACE)
+            preceding = index.tokenEndingAt(preceding.start());
+        ClojureForms forms = index.logicalForms();
+        // Edits retain physical ownership; only motions hide discarded forms.
+        ClojureForm parent = index.formAt(begin);
+        while (parent != null && (parent.open() == null || parent.open().start() >= begin))
+            parent = parent.parent();
+        if (parent == null)
+            parent = index.root();
+        int limit = parent.close() == null ? parent.end() : parent.close().start();
+        if (end > limit || !forms.validSpan(begin, end))
+            return null;
+        ClojureForms.Cursor values = forms.cursor(parent);
+        int contextBegin = begin, pendingBegin = begin;
+        for (ClojureForms.Value value; (value = values.nextRaw()) != null;) {
+            if (value.start() < end && value.end() > begin
+                    && (value.start() < begin || value.end() > end || !value.complete()))
+                return null;
+            if (value.start() < begin) {
+                contextBegin = value.start();
+                if (!value.complete())
+                    pendingBegin = Math.min(pendingBegin, value.start());
+            }
+        }
+        contextBegin = Math.min(contextBegin, pendingBegin);
+        if (!preservesSplicedMapParity(forms, parent, begin, end, opener))
+            return null;
+        String selected = index.source().text(begin, end);
+        Result result;
+        if (opener == '"' && closer == '"') {
+            String encoded = ClojureStrings.encodeSourceLiteral(selected);
+            result = new Result(encoded, 1, encoded.length() - 2);
+        } else {
+            result = literal(selected, opener, closer);
+        }
+        // A splice branch list is valid only inside a collection, so parse it in its enclosing one.
+        ClojureForm scope = parent;
+        for (ClojureToken prefix : parent.prefixes())
+            if (prefix.role() == ClojureTokenRole.READER_CONDITION_SPLICE
+                    && parent.parent() != null && parent.parent().open() != null)
+                scope = parent.parent();
+        int scopeBegin = scope.open() == null ? begin : scope.start();
+        int scopeEnd = scope.open() == null ? end : scope.end();
+        if (scope.open() == null && preceding != null)
+            // Top-level pending prefixes and comments before the opener must be reparsed with it.
+            scopeBegin = Math.min(contextBegin, preceding.start());
+        ClojureIndex candidate = ClojureReader.parse(candidate(index, scopeBegin, scopeEnd, begin, end, result.text()));
+        // Discards owned outside the reparsed scope are invisible there; compare with the reparsed parent.
+        ClojureForm reparsed = parent.open() == null ? null : candidate.formAt(parent.open().start() - scopeBegin);
+        if (!ownsWrapper(candidate, begin - scopeBegin, opener, reparsed != null && reparsed.isDiscarded()))
+            return null;
+        if (candidate.isInputComplete() && !candidate.hasErrors())
+            return result;
+        return preservesConditionalOperands(parent, forms, begin, end, opener)
+                && preservesDefects(index, candidate, scopeBegin, begin, end, result.text().length()) ? result : null;
+    }
+
+    /** The wrapper must be a new unprefixed value: no pending prefix, dispatch or comment may absorb it. */
+    private static boolean ownsWrapper(ClojureIndex candidate, int at, char opener, boolean discarded) {
+        // A waiting `^` takes its descriptor without decorating it, so prefix operands are checked directly.
+        for (ClojureToken token : candidate.tokens())
+            if (token.role().isPrefix()
+                    && (token.operandStart() == at || token.descriptorStart() == at || token.targetStart() == at))
+                return false;
+        if (opener == '"') {
+            ClojureToken token = candidate.tokenAt(at);
+            return token != null && token.start() == at && token.role() == ClojureTokenRole.STRING
+                    && token.prefixes().isEmpty() && token.isDiscarded() == discarded;
+        }
+        ClojureForm form = candidate.formAt(at);
+        return form != null && form.start() == at && form.open() != null && form.open().start() == at
+                && form.prefixes().isEmpty() && form.isDiscarded() == discarded;
+    }
+
+    /**
+     * The reader skips arity checks for a map or conditional receiving `#?@`. A wrap directly in such
+     * a map must change its count evenly; other changes reaching these receivers have unknown counts.
+     */
+    private static boolean preservesSplicedMapParity(ClojureForms forms, ClojureForm parent, int begin, int end,
+            char opener) {
+        if (opener == '{')
+            for (ClojureForms.Value value : forms.values(parent))
+                if (value.start() >= begin && value.end() <= end
+                        && value.hasPrefix(ClojureTokenRole.READER_CONDITION_SPLICE))
+                    return false;
+        boolean throughConditional = false;
+        for (ClojureForm form = parent; form != null && form.open() != null; form = form.parent()) {
+            if (conditional(form) && containsSplice(forms, form))
+                return false;
+            if (form.delimiter() == '{' && !form.isSetLiteral() && containsSplice(forms, form)) {
+                if (throughConditional)
+                    return false;
+                int selected = 0;
+                for (ClojureForms.Value value : forms.values(form))
+                    if (value.start() >= begin && value.end() <= end) {
+                        if (value.hasPrefix(ClojureTokenRole.READER_CONDITION_SPLICE))
+                            return false;
+                        ++selected;
+                    }
+                return selected % 2 == 1;
+            }
+            // Outside conditionals a collection stays one value, absorbing its interior change.
+            if (!conditional(form) && (form.parent() == null || !conditional(form.parent())))
+                return true;
+            throughConditional = true;
+        }
+        return true;
+    }
+
+    private static boolean containsSplice(ClojureForms forms, ClojureForm form) {
+        ClojureForms.Cursor values = forms.cursor(form);
+        for (ClojureForms.Value value; (value = values.nextRaw()) != null;)
+            if (value.hasPrefix(ClojureTokenRole.READER_CONDITION_SPLICE))
+                return true;
+        return false;
+    }
+
+    private static boolean conditional(ClojureForm form) {
+        for (ClojureToken prefix : form.prefixes())
+            if (prefix.role() == ClojureTokenRole.READER_CONDITION
+                    || prefix.role() == ClojureTokenRole.READER_CONDITION_SPLICE)
+                return true;
+        return false;
+    }
+
+    private static boolean preservesConditionalOperands(ClojureForm parent, ClojureForms forms,
+            int begin, int end, char opener) {
+        for (ClojureToken prefix : parent.prefixes()) {
+            if (!prefix.isInvalid() || prefix.role() != ClojureTokenRole.READER_CONDITION
+                    && prefix.role() != ClojureTokenRole.READER_CONDITION_SPLICE)
+                continue;
+            // One invalid prefix can hide a second arity or operand error in the reader's state bit.
+            var arguments = forms.values(parent);
+            int before = 0, selected = 0;
+            for (ClojureForms.Value value : arguments) {
+                if (value.end() <= begin)
+                    ++before;
+                else if (value.start() >= begin && value.end() <= end)
+                    ++selected;
+            }
+            // An even-width wrap shifts later branches between feature and value positions.
+            if (before % 2 == 0 || selected % 2 == 0 && (before + selected < arguments.size() || arguments.size() % 2 == 0)
+                    || prefix.role() == ClojureTokenRole.READER_CONDITION_SPLICE && opener != '(' && opener != '[')
+                return false;
+        }
+        return true;
+    }
+
+    private static int commentBody(ClojureIndex index, ClojureToken comment) {
+        ClojureSource source = index.source();
+        int offset = comment.start();
+        if (source.charAt(offset) == '#')
+            return offset + 2;
+        while (offset < comment.end() && source.charAt(offset) == ';')
+            ++offset;
+        return offset;
+    }
+
+    private static boolean preservesDefects(ClojureIndex original, ClojureIndex candidate,
+            int scopeBegin, int begin, int end, int inserted) {
+        // Existing defects must retain their source owners, not merely their total count.
+        for (ClojureToken token : candidate.tokens()) {
+            boolean stray = token.role() == ClojureTokenRole.CLOSE && strayCloser(candidate, token);
+            if (!token.isInvalid() && !token.isProvisional() && !stray)
+                continue;
+            int start = originalOffset(token.start(), scopeBegin, begin, end, inserted);
+            int finish = originalOffset(token.end(), scopeBegin, begin, end, inserted);
+            ClojureToken prior = start < 0 ? null : original.tokenAt(start);
+            if (prior == null || prior.start() != start || prior.end() != finish
+                    || prior.role() != token.role() || prior.state() != token.state()
+                    || stray && !strayCloser(original, prior))
+                return false;
+        }
+        for (ClojureForm form : candidate.forms()) {
+            if (form.open() == null || form.isComplete() && !form.isOddMapEntries())
+                continue;
+            int opening = originalOffset(form.open().start(), scopeBegin, begin, end, inserted);
+            ClojureForm prior = opening < 0 ? null : original.formAt(opening);
+            if (prior == null || prior.open() == null || prior.open().start() != opening
+                    || prior.delimiter() != form.delimiter()
+                    || form.isError() && !prior.isError() || form.isIncomplete() && !prior.isIncomplete()
+                    || form.isOddMapEntries() && !prior.isOddMapEntries())
+                return false;
+            if (form.close() == null) {
+                if (prior.close() != null)
+                    return false;
+            } else if (prior.close() == null || prior.close().start()
+                    != originalOffset(form.close().start(), scopeBegin, begin, end, inserted)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean strayCloser(ClojureIndex index, ClojureToken token) {
+        ClojureForm owner = index.formAt(token.start());
+        return owner == null || owner.close() == null || owner.close().start() != token.start();
+    }
+
+    private static int originalOffset(int offset, int scopeBegin, int begin, int end, int inserted) {
+        int absolute = scopeBegin + offset;
+        if (absolute <= begin)
+            return absolute;
+        return absolute >= begin + inserted ? absolute - inserted + end - begin : -1;
+    }
+
+    private static Result literal(String selected, char opener, char closer) {
+        return new Result(new StringBuilder(selected.length() + 2).append(opener).append(selected).append(closer).toString(),
+                1, selected.length());
+    }
+
+    private static boolean boundary(ClojureIndex index, int offset) {
+        ClojureToken token = index.tokenAt(offset);
+        return token == null || token.start() == offset || token.role() == ClojureTokenRole.WHITESPACE;
+    }
+
+    private static boolean sameLiteralExtent(ClojureIndex index, ClojureToken original,
+            int begin, int end, Result replacement) {
+        String source = candidate(index, original.start(), original.end(), begin, end, replacement.text());
+        ClojureIndex candidate = ClojureReader.parse(source);
+        ClojureToken token = candidate.tokenAt(0);
+        return token != null && token.role() == original.role() && token.end() == source.length()
+                && !token.isInvalid() && !token.isProvisional() && !candidate.hasErrors();
+    }
+
+    private static String candidate(ClojureIndex index, int scopeBegin, int scopeEnd,
+            int begin, int end, String replacement) {
+        StringBuilder source = new StringBuilder(scopeEnd - scopeBegin + replacement.length() - (end - begin));
+        index.source().appendTo(source, scopeBegin, begin).append(replacement);
+        return index.source().appendTo(source, end, scopeEnd).toString();
+    }
+}

@@ -113,6 +113,8 @@ public final class EditCommands {
         if (!editor.checkReadOnly())
             return;
         editor.getBuffer().withWriteLock(() -> {
+            if (SexpCommands.delete(editor, false))
+                return;
             if (editor.getMark() != null) {
                 editor.deleteRegion();
             } else {
@@ -144,14 +146,16 @@ public final class EditCommands {
         if (!editor.checkReadOnly())
             return;
         editor.getBuffer().withWriteLock(() -> {
-            if (editor.getMark() != null) {
-                delete(editor);
-            } else if (display.getCaretCol() > editor.getBuffer()
+            if (editor.getMark() == null && display.getCaretCol() > editor.getBuffer()
                     .getCol(editor.getDotLine(), editor.getDotLine().length())) {
                 // The caret is beyond the end of the actual text on the current line.
                 editor.addUndo(SimpleEdit.MOVE);
                 display.setCaretCol(display.getCaretCol() - 1);
                 editor.updateDotLine();
+            } else if (SexpCommands.delete(editor, true)) {
+                return;
+            } else if (editor.getMark() != null) {
+                editor.deleteRegion();
             } else if (!editor.isPairingSuppressed()
                     && ElectricPairs.deleteBoth(
                         editor.getMode(),
@@ -505,6 +509,8 @@ public final class EditCommands {
      * its start, in one edit. {@code insertParentheses} shares it.
      */
     static void wrapSelection(Editor editor, char opener, char closer) {
+        if (SexpCommands.wrapSelection(editor, opener, closer))
+            return;
         boolean parensRequireSpaces =
                 opener == '(' && editor.getBuffer().getBooleanProperty(Property.PARENS_REQUIRE_SPACES);
         CompoundEdit compoundEdit = editor.beginCompoundEdit();
