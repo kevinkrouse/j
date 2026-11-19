@@ -1,0 +1,351 @@
+; cljfmt 0.16.5 oracle with non-indentation transforms disabled.
+[
+ {:name "default-call"
+  :config "{}"
+  :source "(ordinary\nx\ny)"
+  :expected "(ordinary\n x\n y)"}
+ {:name "inner-zero"
+  :config "{:extra-indents {ordinary [[:inner 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n  y)"}
+ {:name "block-zero-inline"
+  :config "{:extra-indents {ordinary [[:block 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n          y)"}
+ {:name "block-zero-newline"
+  :config "{:extra-indents {ordinary [[:block 0]]}}"
+  :source "(ordinary\nx\ny)"
+  :expected "(ordinary\n  x\n  y)"}
+ {:name "block-leading-newline"
+  :config "{:extra-indents {ordinary [[:block 1]]}}"
+  :source "(ordinary\nx\ny)"
+  :expected "(ordinary\n x\n  y)"}
+ {:name "block-body-inline"
+  :config "{:extra-indents {ordinary [[:block 1]]}}"
+  :source "(ordinary x y\nz)"
+  :expected "(ordinary x y\n          z)"}
+ {:name "ancestor-inner"
+  :config "{:indents {outer [[:inner 1]]}}"
+  :source "(outer\n(inner\nx))"
+  :expected "(outer\n (inner\n   x))"}
+ {:name "ancestor-argument"
+  :config "{:indents {outer [[:inner 1 0]]}}"
+  :source "(outer (first-child\nx)\n(second-child\ny))"
+  :expected "(outer (first-child\n         x)\n       (second-child\n        y))"}
+ {:name "composed-letfn"
+  :config "{}"
+  :source "(letfn [(f [x]\n(inc x))\n(g [x]\n(f x))]\n(g 1))"
+  :expected "(letfn [(f [x]\n          (inc x))\n        (g [x]\n          (f x))]\n  (g 1))"}
+ {:name "reify-method"
+  :config "{}"
+  :source "(reify\nObject\n(method [this]\nwork))"
+  :expected "(reify\n  Object\n  (method [this]\n    work))"}
+ {:name "protocol-signature"
+  :config "{}"
+  :source "(defprotocol P\n(method [this]\n\"doc\"))"
+  :expected "(defprotocol P\n  (method [this]\n    \"doc\"))"}
+ {:name "replace-defaults"
+  :config "{:indents {}}"
+  :source "(defn f [x]\nx)"
+  :expected "(defn f [x]\n      x)"}
+ {:name "extra-keeps-defaults"
+  :config "{:extra-indents {ordinary [[:inner 0]]}}"
+  :source "(defn f [x]\nx)"
+  :expected "(defn f [x]\n  x)"}
+ {:name "regex-name"
+  :config "{:extra-indents {#re \"^special-\" [[:inner 0]]}}"
+  :source "(app/special-form\nx)"
+  :expected "(app/special-form\n  x)"}
+ {:name "vector-selector"
+  :config "{:extra-indents {[app #re \"^special-\"] [[:inner 0]]}}"
+  :source "(app/special-form\nx)"
+  :expected "(app/special-form\n  x)"}
+ {:name "vector-priority"
+  :config "{:indents {[app #re \"^ordinary$\"] [[:block 0]] app/ordinary [[:inner 0]]}}"
+  :source "(app/ordinary x\ny)"
+  :expected "(app/ordinary x\n              y)"}
+ {:name "entry-depth-priority"
+  :config "{:indents {app/ordinary [[:inner 0]] ordinary [[:inner 2] [:block 0]]}}"
+  :source "(app/ordinary x\ny)"
+  :expected "(app/ordinary x\n              y)"}
+ {:name "same-namespace"
+  :config "{:extra-indents {app/ordinary [[:inner 0]]}}"
+  :source "(ns app)\n(ordinary\nx)"
+  :expected "(ns app)\n(ordinary\n  x)"}
+ {:name "inferred-alias"
+  :config "{:extra-indents {app/ordinary [[:inner 0]]}}"
+  :source "(ns caller (:require [app :as a]))\n(a/ordinary\nx)"
+  :expected "(ns caller (:require [app :as a]))\n(a/ordinary\n  x)"}
+ {:name "explicit-alias-overrides"
+  :config "{:alias-map {a app} :extra-indents {app/ordinary [[:inner 0]]}}"
+  :source "(ns caller (:require [other :as a]))\n(a/ordinary\nx)"
+  :expected "(ns caller (:require [other :as a]))\n(a/ordinary\n  x)"}
+ {:name "inferred-refer"
+  :config "{:extra-indents {app/ordinary [[:inner 0]]}}"
+  :source "(ns caller (:require [app :refer [ordinary]]))\n(ordinary\nx)"
+  :expected "(ns caller (:require [app :refer [ordinary]]))\n(ordinary\n  x)"}
+ {:name "explicit-refer-overrides"
+  :config "{:refer-map {ordinary app} :extra-indents {app/ordinary [[:inner 0]]}}"
+  :source "(ns caller (:require [other :refer [ordinary]]))\n(ordinary\nx)"
+  :expected "(ns caller (:require [other :refer [ordinary]]))\n(ordinary\n  x)"}
+ {:name "explicit-default"
+  :config "{:extra-indents {with-ordinary [[:default]]}}"
+  :source "(with-ordinary x\ny)"
+  :expected "(with-ordinary x\n               y)"}
+ {:name "fuzzy-exclusion"
+  :config "{}"
+  :source "(default x\ny)"
+  :expected "(default x\n         y)"}
+ {:name "do-inline"
+  :config "{}"
+  :source "(do (a)\n(b))"
+  :expected "(do (a)\n    (b))"}
+ {:name "definition-header"
+  :config "{}"
+  :source "(defn\nf\n[x]\nx)"
+  :expected "(defn\n  f\n  [x]\n  x)"}
+ {:name "spelling-not-local-scope"
+  :config "{}"
+  :source "(fn [when]\n(when test\nvalue))"
+  :expected "(fn [when]\n  (when test\n    value))"}
+ {:name "quoted-list"
+  :config "{}"
+  :source "'(when test\nvalue)"
+  :expected "'(when test\n   value)"}
+ {:name "anonymous-function"
+  :config "{:indents {ordinary [[:inner 0]]}}"
+  :source "#(ordinary x\ny)"
+  :expected "#(ordinary x\n   y)"}
+ {:name "map-and-set"
+  :config "{}"
+  :source "{:a 1\n:b #{one\ntwo}}"
+  :expected "{:a 1\n :b #{one\n      two}}"}
+ {:name "comment-preservation"
+  :config "{}"
+  :source "(ordinary x\n       ; leave this comment\ny)"
+  :expected "(ordinary x\n       ; leave this comment\n          y)"}
+ {:name "comment-indentation-enabled"
+  :config "{:indent-line-comments? true}"
+  :source "(ordinary x\n       ; move this comment\ny)"
+  :expected "(ordinary x\n       ; move this comment\n          y)"}
+ {:name "disabled-indentation"
+  :config "{:indentation? false}"
+  :source "(ordinary x\n       y)"
+  :expected "(ordinary x\n       y)"}
+ {:name "community-first-argument"
+  :config "{:indents {} :function-arguments-indentation :community}"
+  :source "(ordinary\nx\ny)"
+  :expected "(ordinary\n x\n y)"}
+ {:name "cursive-first-argument"
+  :config "{:indents {} :function-arguments-indentation :cursive}"
+  :source "(ordinary\nx\ny)"
+  :expected "(ordinary\n  x\n  y)"}
+ {:name "zprint-first-argument"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "(ordinary\nx\ny)"
+  :expected "(ordinary\n  x\n  y)"}
+ {:name "metadata-prefixed-head"
+  :config "{:extra-indents {ordinary [[:inner 0]]}}"
+  :source "(^:marked ordinary x\ny)"
+  :expected "(^:marked ordinary x\n  y)"}
+ {:name "multi-line-literal"
+  :config "{}"
+  :source "(let [s \"first\n  literal bytes\nlast\"]\n(ordinary s\nx))"
+  :expected "(let [s \"first\n  literal bytes\nlast\"]\n  (ordinary s\n            x))"}
+ {:name "double-comment-default"
+  :config "{}"
+  :source "(ordinary x\n       ;; retain default\ny)"
+  :expected "(ordinary x\n       ;; retain default\n          y)"}
+ {:name "double-comment-enabled"
+  :config "{:indent-line-comments? true}"
+  :source "(ordinary x\n       ;; reindent this\ny)"
+  :expected "(ordinary x\n          ;; reindent this\n          y)"}
+ {:name "triple-comment-enabled"
+  :config "{:indent-line-comments? true}"
+  :source "(ordinary x\n       ;;; retain heading\ny)"
+  :expected "(ordinary x\n       ;;; retain heading\n          y)"}
+ {:name "metadata-ancestor-depth-one"
+  :config "{:indents {outer [[:inner 1]]}}"
+  :source "(outer ^:marked (inner\nx))"
+  :expected "(outer ^:marked (inner\n                 x))"}
+ {:name "metadata-ancestor-depth-two"
+  :config "{:indents {outer [[:inner 2]]}}"
+  :source "(outer ^:marked (inner\nx))"
+  :expected "(outer ^:marked (inner\n                  x))"}
+ {:name "quote-ancestor-depth-one"
+  :config "{:indents {outer [[:inner 1]]}}"
+  :source "(outer '(inner\nx))"
+  :expected "(outer '(inner\n         x))"}
+ {:name "quote-ancestor-depth-two"
+  :config "{:indents {outer [[:inner 2]]}}"
+  :source "(outer '(inner\nx))"
+  :expected "(outer '(inner\n          x))"}
+ {:name "conditional-head"
+  :config "{:indents {ordinary [[:inner 0]]}}"
+  :source "(#?(:clj ordinary :cljs other) x\ny)"
+  :expected "(#?(:clj ordinary :cljs other) x\n  y)"}
+ {:name "conditional-pairs"
+  :config "{}"
+  :source "#?(:clj (when x\ny)\n:cljs (when z\nw))"
+  :expected "#?(:clj (when x\n          y)\n   :cljs (when z\n           w))"}
+ {:name "first-argument-later-line"
+  :config "{:indents {}}"
+  :source "(ordinary\nfirst\nsecond\nthird)"
+  :expected "(ordinary\n first\n second\n third)"}
+ {:name "zero-depth-argument-restriction"
+  :config "{:indents {ordinary [[:inner 0 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n          y)"}
+ {:name "community-collection-head"
+  :config "{:indents {} :function-arguments-indentation :community}"
+  :source "([f]\nx\ny)"
+  :expected "([f]\n x\n y)"}
+ {:name "cursive-collection-head"
+  :config "{:indents {} :function-arguments-indentation :cursive}"
+  :source "([f]\nx\ny)"
+  :expected "([f]\n x\n y)"}
+ {:name "zprint-collection-head"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "([f]\nx\ny)"
+  :expected "([f]\n x\n y)"}
+ {:name "disabled-comments"
+  :config "{:indentation? false :indent-line-comments? true}"
+  :source "(ordinary\n ;; untouched\n    x)"
+  :expected "(ordinary\n ;; untouched\n    x)"}
+ {:name "reader-discard-argument"
+  :config "{:extra-indents {ordinary [[:block 1]]}}"
+  :source "(ordinary #_ignored\nx\ny)"
+  :expected "(ordinary #_ignored\n x\n  y)"}
+ {:name "definition-multiple-arities"
+  :config "{}"
+  :source "(defn f\n([x]\nx)\n([x y]\ny))"
+  :expected "(defn f\n  ([x]\n   x)\n  ([x y]\n   y))"}
+ {:name "local-function-multiple-arities"
+  :config "{}"
+  :source "(letfn [(f\n([x]\nx)\n([x y]\ny))]\n(f 1))"
+  :expected "(letfn [(f\n          ([x]\n           x)\n          ([x y]\n           y))]\n  (f 1))"}
+ {:name "protocol-multiple-signatures"
+  :config "{}"
+  :source "(defprotocol P\n(method [this]\n[this x]))"
+  :expected "(defprotocol P\n  (method [this]\n    [this x]))"}
+ {:name "renamed-refer"
+  :config "{:extra-indents {lib/original [[:inner 0]]}}"
+  :source "(ns app (:require [lib :refer [original] :rename {original renamed}]))\n(renamed x\nbody)"
+  :expected "(ns app (:require [lib :refer [original] :rename {original renamed}]))\n(renamed x\n         body)"}
+ {:name "metadata-symbol-ancestor"
+  :config "{:indents {marker [[:inner 1]]}}"
+  :source "(outer ^marker (inner\nx))"
+  :expected "(outer ^marker (inner\n                 x))"}
+ {:name "tag-symbol-ancestor"
+  :config "{:indents {marker [[:inner 1]]}}"
+  :source "(outer #marker (inner\nx))"
+  :expected "(outer #marker (inner\n                 x))"}
+ {:name "namespaced-map-ancestor-two"
+  :config "{:indents {outer [[:inner 2]]}}"
+  :source "(outer #:app{:x (inner\nx)})"
+  :expected "(outer #:app{:x (inner\n                 x)})"}
+ {:name "namespaced-map-ancestor-three"
+  :config "{:indents {outer [[:inner 3]]}}"
+  :source "(outer #:app{:x (inner\nx)})"
+  :expected "(outer #:app{:x (inner\n                  x)})"}
+ {:name "cursive-set-head"
+  :config "{:indents {} :function-arguments-indentation :cursive}"
+  :source "(#{:a :b}\nx)"
+  :expected "(#{:a :b}\n x)"}
+ {:name "cursive-metadata-set-head"
+  :config "{:indents {} :function-arguments-indentation :cursive}"
+  :source "(^:m #{}\nx)"
+  :expected "(^:m #{}\n x)"}
+ {:name "zprint-string-head"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "(\"fmt\"\nx)"
+  :expected "(\"fmt\"\n  x)"}
+ {:name "zprint-multiline-string-head"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "(\"first\nlast\"\nx)"
+  :expected "(\"first\nlast\"\n x)"}
+ {:name "zprint-regex-head"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "(#\"fmt\"\nx)"
+  :expected "(#\"fmt\"\n x)"}
+ {:name "zprint-character-head"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "(\\a\nx)"
+  :expected "(\\a\n  x)"}
+ {:name "zprint-metadata-string-head"
+  :config "{:indents {} :function-arguments-indentation :zprint}"
+  :source "(^:m \"fmt\"\nx)"
+  :expected "(^:m \"fmt\"\n x)"}
+ {:name "cursive-anonymous-head"
+  :config "{:indents {} :function-arguments-indentation :cursive}"
+  :source "(#(f %)\nx)"
+  :expected "(#(f %)\n  x)"}
+ {:name "discard-first-argument-alignment"
+  :config "{:indents {}}"
+  :source "(foo #_x bar\nbaz)"
+  :expected "(foo #_x bar\n     baz)"}
+ {:name "discard-block-body-start"
+  :config "{}"
+  :source "(let [x 1]\n#_dbg body)"
+  :expected "(let [x 1]\n  #_dbg body)"}
+ {:name "discard-before-head"
+  :config "{:indents {ordinary [[:inner 0]]}}"
+  :source "(#_ignored ordinary x\ny)"
+  :expected "(#_ignored ordinary x\n           y)"}
+ {:name "legacy-merge-preserves-defaults"
+  :config "{:legacy/merge-indents? true :indents {ordinary [[:inner 0]]}}"
+  :source "(defn f [x]\nx)\n(ordinary x\ny)"
+  :expected "(defn f [x]\n  x)\n(ordinary x\n  y)"}
+ {:name "legacy-false-replaces-defaults"
+  :config "{:legacy/merge-indents? false :indents {ordinary [[:inner 0]]}}"
+  :source "(defn f [x]\nx)\n(ordinary x\ny)"
+  :expected "(defn f [x]\n      x)\n(ordinary x\n  y)"}
+ {:name "legacy-extra-precedence"
+  :config "{:legacy/merge-indents? true :indents {ordinary [[:inner 0]]} :extra-indents {extra [[:inner 0]]}}"
+  :source "(ordinary x\ny)\n(extra x\ny)"
+  :expected "(ordinary x\n  y)\n(extra x\n       y)"}
+ {:name "legacy-without-explicit-indents"
+  :config "{:legacy/merge-indents? true :extra-indents {ordinary [[:inner 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n          y)"}
+ {:name "list-form-refer"
+  :config "{:extra-indents {lib/ordinary [[:inner 0]]}}"
+  :source "(ns app (:require [lib :refer (ordinary)]))\n(ordinary x\ny)"
+  :expected "(ns app (:require [lib :refer (ordinary)]))\n(ordinary x\n  y)"}
+ {:name "discard-inline-leading-form"
+  :config "{}"
+  :source "(when #_(debug) x\ny)"
+  :expected "(when #_(debug) x\n      y)"}
+ {:name "regex-textual-key-tie"
+  :config "{:indents {#re \"ordinary\" [[:block 0]] #re \"^ord\" [[:block 1]]}}"
+  :source "(ordinary one\ntwo)"
+  :expected "(ordinary one\n  two)"}
+ {:name "vector-textual-key-tie"
+  :config "{:indents {[team ordinary] [[:block 0]] [team #re \"^ord\"] [[:block 1]]}}"
+  :source "(team/ordinary one\ntwo)"
+  :expected "(team/ordinary one\n  two)"}
+ {:name "legacy-replace-metadata"
+  :config "{:indents ^:replace {ordinary [[:inner 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n  y)"}
+ {:name "metadata-with-legacy-merge"
+  :config "{:legacy/merge-indents? true :indents ^:replace {ordinary [[:inner 0]]}}"
+  :source "(when x\ny)\n(ordinary x\ny)"
+  :expected "(when x\n  y)\n(ordinary x\n  y)"}
+ {:name "metadata-on-selector-and-rule"
+  :config "{:indents {^String ordinary ^{:doc \"style\"} [[:inner 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n  y)"}
+ {:name "uppercase-radix-depth"
+  :config "{:indents {ordinary [[:inner 2R1]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n          y)"}
+ {:name "uppercase-radix-zero"
+  :config "{:indents {ordinary [[:inner 2R0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n  y)"}
+ {:name "metadata-on-root"
+  :config "^:config {:indents {ordinary [[:inner 0]]}}"
+  :source "(ordinary x\ny)"
+  :expected "(ordinary x\n  y)"}
+]

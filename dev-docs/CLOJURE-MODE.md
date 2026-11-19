@@ -24,7 +24,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | Order | Phase | Progress | Evidence / remaining work |
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
-| 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | In progress — slices 1–3 accepted; slices 4–5 pending | Checks pass core 3,319, final Clojure 703 and other extensions 72; 1,206 core classes are isolated. Slice 3 passed its paired rounds and follow-up; the sidebar feedback passed three more paired rounds, with no unresolved P1/P2. Native editing/navigation and 5,000-changing-line smokes pass; accepted P3s are recorded below. EDN mode is planned as slice 5, after shared editing. |
+| 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | In progress — slices 1–3 accepted; slice 3 config migration in progress; slices 4–5 pending | Previous checks pass core 3,319, Clojure 703 and other extensions 72; 1,206 core classes are isolated. Replace the custom indentation schema and evaluator with cljfmt-compatible configuration and native rule semantics before accepting the follow-up. EDN mode remains planned as slice 5, after shared editing. |
 | 3 | 3 — nREPL client and REPL buffer | Not started | Requires Phase 1; includes protected input/source view and protocol acceptance. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
@@ -303,6 +303,88 @@ merely narrate the code, restate names or duplicate nearby documentation.
     final Clojure rerun covers the reviewed privacy guards and mode-switch
     cleanup. Native smoke and visual checks pass for all privacy boundaries,
     including the conditional descriptor. Remaining P3 coverage is recorded above.
+- **Slice 3 cljfmt configuration follow-up — accepted:** replace the custom
+  versioned schema and semantic indentation dispatch; do not retain an adapter.
+  Implementation is split between the immutable configuration/matcher and the
+  native layout evaluator under one shared contract.
+  - Configuration/matcher and native application are implemented. All 749
+    Clojure checks pass, including 87 pinned cljfmt conformance cases. The
+    isolated parser smoke rejected hostile prefix chains. Full candidate checks
+    pass core 3,319 and other extensions 72; core isolation checks 1,226 classes.
+    The initial oracle's harness-added trailing-LF mismatch is repaired.
+  - Round 1: one P2 identified cljfmt's `:legacy/merge-indents?` conversion.
+    Implemented that conversion, raw-discard anchor/index distinctions, cursive
+    set heads, single-line string heads and list-form refers. Cached selector
+    results by head to avoid repeated regex matching; updated stale file-map
+    wording.
+  - Round 2: both reviewers report correct, zero unresolved P1/P2. Strengthened
+    the alias regression by removing an earlier winning rule that masked a bad
+    literal match; all 732 Clojure checks still pass. The regex-stack-overflow
+    concern is disproved on the target JDK: 50,000 nested groups become the
+    existing invalid-pattern diagnostic, not an escaping listener error.
+  - Round 3: both reviewers report correct, zero unresolved P1/P2. Added two
+    oracle cases that distinguish textual-key priority for overlapping regex
+    and vector selectors; the final 734-check Clojure run passes.
+  - Recorded P3 boundaries: commas before a BLOCK body or comment line follow
+    native reader-whitespace semantics; leading trivia can change upstream's
+    raw anchor/head style. Oracle/native probes confirm these rare layouts.
+    Native validation rejects malformed legacy extras even when conversion
+    would overwrite them. Large rule tables increase the per-form scan factor
+    despite cached matching. Cost counters cover rows/anchors, not model
+    preparation; source review and the command smoke cover that remaining gap.
+    Splitting an inline comment with Enter can leave its new line at column 0;
+    default comment preservation also prevents automatic repair by Tab/region.
+    Actual command probes confirm this; manual whitespace editing remains.
+    Inert descriptor validation can over-accept auto-resolved keywords and
+    namespaced-map key collisions; quoted descriptors remain unsupported even
+    though upstream treats the quote as a symbol character. Inert tag payloads
+    are not compiled as selectors. High-radix counts ending in digit `N` are
+    misread as a BigInt suffix (`36R1N` becomes 1 rather than 59). Oracle/native
+    probes confirm the keyword, collision, quote and radix boundaries.
+  - Acceptance round 1: both reviewers report correct, zero unresolved P1/P2.
+    The conformance harness now validates every fixture configuration before
+    preference reload, preventing last-valid/default fallback from masking a
+    rejected positive case. All 734 checks pass; the real project's
+    formatting-only configuration also loads.
+  - Acceptance round 2: one reviewer accepted; the other found a P2 rejecting
+    valid inert metadata such as legacy `^:replace`. Six oracle regressions
+    fail before and pass after the scoped metadata decoder/radix repair.
+    Configuration validates metadata descriptor/target types and nested data;
+    ordinary EDN decoding stays strict. All 749 checks pass, including malformed
+    metadata, executable descriptors, duplicate keys and hostile nesting.
+    A 2,000-prefix metadata probe also passes. Documented deterministic regex
+    overrides and namespace-scan extensions; added one blank-row WHY comment.
+  - Acceptance round 3: both independent reviewers accept, zero unresolved
+    P1/P2. All three paired implementation and three paired acceptance rounds
+    are complete; remaining P3s are recorded above. The repaired full candidate
+    passes core 3,319, Clojure 749 and other extensions 72; core isolation checks
+    1,226 classes with no extension code.
+  - Repaired native editor region, Enter, Tab and saved-preferences reload pass
+    exact text and screenshot checks with metadata and uppercase-radix config.
+    A 5,000-changing-line command smoke passes with 90,007 token visits,
+    115,008 character visits, 30,005 reader characters, 226 ms elapsed and no
+    abort; its published pre-edit snapshot stays immutable.
+  - Acceptance: `:indents` replaces defaults; `:extra-indents` adds or overrides
+    them. Support symbol, `#re` and namespace/name-vector selectors; ordered
+    multi-rules, `:inner` depth/argument restrictions, `:block` line-boundary
+    behavior and explicit `:default`.
+  - Acceptance: current namespace, parsed aliases/refers and explicit
+    `:alias-map`/`:refer-map` follow cljfmt precedence. Matching is spelling-based,
+    not runtime or lexical binding analysis.
+  - Acceptance: keep explicit preference-path loading and last-valid reload;
+    reject the retired schema and malformed/unsafe data. No project discovery,
+    code execution, runtime dependency or configuration I/O while indenting.
+  - Acceptance: preserve immutable incremental indexes, command-local live
+    anchors, incomplete-source behavior, literal bytes, dedicated closers and
+    effective linear cost on 5,000 changing lines. Honor indentation enablement
+    and cljfmt argument-indentation options without enabling whitespace reflow.
+  - Acceptance: exercise a pinned cljfmt oracle, actual editor Tab/region/Enter
+    and preference reload, plus existing lifecycle, isolation and regression
+    suites. Migrate every old-schema caller, fixture and active document.
+  - Each delivered implementation step and final acceptance require three
+    paired antagonistic review rounds. Fix P1/P2 findings; record remaining P3s.
+    Comments remain subject to the concise WHY/invariant rule above. Commit the
+    accepted follow-up before starting slices 4–5; Phase 1 stays in progress.
 - **Phase 1, slice 5 — planned:** separate EDN file mode over the shared
   reader infrastructure, with data-only formatting, indentation and editing.
   Follows slice 4; no EDN mode implementation has started.
@@ -481,7 +563,7 @@ extensions/clojure/
       ClojureIndentSpec.java      ; data-driven indent table
       ClojureIndentPreferences.java ; preference-event I/O and last-valid rules
       ClojureIndentation.java     ; private command-scoped live-line anchors
-      ClojureIndentationModel.java ; immutable reader-backed layout and lexical scopes
+      ClojureIndentationModel.java ; compiled cljfmt ancestor-rule layout
       ClojureNamespaceEnvironment.java ; static dialect-specific namespace facts
       ClojureIdentifiers.java     ; full-token identifier queries
       Edn.java                   ; data-only preferences and later explicitly EDN-valued fields
@@ -694,30 +776,30 @@ The token decisions where Clojure's reader differs from CL's:
   (`setProperty(Property.RAINBOW_DELIMITERS, true)`); `()`, `[]`, `{}`
   all nest and depth matters more in Clojure than in CL.
 
-**Indentation.** `ClojureIndentSpec` replaces the hard-coded CL tables
-with a data table, the shape of `put-clojure-indent`. Choose semantic
-indentation as the default. Columns below are buffer columns after the
-usual tab expansion; a body offset of two means two columns beyond the
-form's opening parenthesis, not one indent unit or the binding column.
+**Indentation.** `ClojureIndentSpec` compiles cljfmt-compatible configuration
+into immutable selectors and ordered rules. `ClojureIndentationModel` applies
+those rules over the tolerant reader's forms; the editor does not invoke a
+Clojure runtime or an external formatter. Columns are buffer columns after
+tab expansion. This replaces the former semantic-kind table and custom schema.
 
-| Head | Indent rule |
+| Rule | Behavior |
 |---|---|
-| `defn`, `defn-`, `defmacro`, `fn`, `defmethod` | body at opening parenthesis +2; leading names/dispatch values, argument vectors and multi-arity clauses get explicit fixtures |
-| `def`, `defonce`, `defmulti`, `ns` | definition value or namespace clauses at opening parenthesis +2, rather than under the name |
-| `when`, `when-not`, `when-first`, `while`, `if`, `if-not` | consequent/body forms at opening parenthesis +2; distinguish the leading test from the body/branches |
-| `do`, `comment`, `try`, `finally`, `delay`, `future` | body at opening parenthesis +2 |
-| `catch` | exception class and binding are leading arguments; handler body at opening parenthesis +2 |
-| `let`, `loop`, `binding`, `for`, `doseq`, `dotimes`, `with-open`, `with-local-vars`, `with-redefs`, `locking`, `when-let`, `if-let`, `when-some`, `if-some` | body at opening parenthesis +2; binding vectors, where present, align entries with the first entry |
-| `letfn` | outer body at opening parenthesis +2; local definitions align within the vector, each local function body at its own opening parenthesis +2 |
-| `cond`, `condp`, `case` | clause starts at opening parenthesis +2; keep predicate/test leading arguments separate from clauses; no automatic staircase between tests and results |
-| `->`, `->>`, `some->`, `some->>` | normal argument alignment: steps align under the first argument on the opening line; otherwise opening parenthesis +1 |
-| `doto`, `as->`, `cond->`, `cond->>` | steps/clauses at opening parenthesis +2, after their leading object/binding arguments |
-| `deftest`, `testing` | body at opening parenthesis +2 |
-| `defrecord`, `deftype`, `defprotocol`, `reify`, `proxy`, `extend-type`, `extend-protocol` | explicit rules for leading names/fields/interfaces and nested method signatures/bodies; do not align method bodies under their argument vectors |
-| otherwise unknown `def*` / `with-*` heads | body-style fallback at opening parenthesis +2; an explicit preference or built-in rule takes precedence |
-| reader conditionals `#?(...)`, `#?@(...)` | treat feature/form entries as data pairs, aligned within the conditional collection, never as a function call |
-| vectors, maps, sets and data lists | align under the first element; if none is on the opening line, one column beyond the opening bracket/brace/parenthesis |
-| other calls | align under the first argument if it is on the opening line; otherwise opening parenthesis +1 |
+| `[:inner 0]` | following forms use opening parenthesis +2 |
+| `[:inner depth]` | apply that body indentation inside a matching ancestor at the given depth |
+| `[:inner depth argument]` | restrict the ancestor rule to its zero-based argument |
+| `[:block n]` | use ordinary alignment for leading arguments; switch to body indentation only when the first body argument begins a line |
+| `[:default]` | ordinary cljfmt argument alignment, overriding another rule for the same selector |
+| multiple rules | try rules in the selector's declared order, then continue to other matching selectors |
+| vectors, maps, sets and reader conditionals | collection alignment rather than function-head dispatch |
+
+Defaults follow cljfmt's Clojure/Compojure rules and fuzzy `def`/`with-`
+matching. The `def` regex excludes `default`, `deflate` and `defer` spellings.
+For example, definitions use `[:inner 0]`, `do` uses `[:block 0]`, `let`
+uses `[:block 1]`, and `letfn` combines `[:block 1]` with `[:inner 2 0]`.
+Nested type/protocol bodies are expressed with ancestor rules, not a second
+hard-coded lexical dispatcher. Rule matching is based on names and static
+namespace facts, as in cljfmt; a local binding with the same spelling does not
+suppress an unqualified rule.
 
 Enter before a collection closer uses the enclosing form's continuation
 indentation, not a blanket matching-opener column: `(defn f []|)` becomes
@@ -792,65 +874,69 @@ Set literals use the brace's column, not the preceding `#`. Pin at least:
     (recover e)))
 ```
 
-These are the selected default style, with preference overrides for
-other styles. Cover each common body form explicitly; custom macro
-support must not be the only way to indent core forms correctly.
-Build a static namespace environment from the file's `ns` clauses:
-qualified namespaces/aliases from `:require ... :as` (and `:as-alias`),
-explicit `:refer`/`:rename`, and `:refer-clojure` exclusions/renames.
-Resolve indentation overrides by the canonical qualified head when it is
-known, then the literal source head, then an unqualified preference,
-built-in rule and documented `def*`/`with-*`/normal fallback. Thus an
-override for `my.app/with-transaction` matches `tx/with-transaction`
-through `:as tx`, and a bare referred name when its source is explicit.
-Do not infer canonical ownership through `:refer :all`, dynamic requires,
-local shadowing or ambiguous imports. Unknown imports retain spelling-based
-built-in/default indentation; explicit exclusions, ambiguities and lexical
-locals still suppress those defaults. Literal/unqualified preferences remain
-available without guessing a canonical namespace.
-No runtime connection or project code execution is required.
-`clojure.core/let` gets the same default as `let`. Add fixtures for alias,
-referred, renamed and unresolved heads, and each protocol/type form,
-method bodies, qualified heads and `.cljc` conditionals.
-Within type/protocol/extension forms, method signatures align as sibling
-forms and each method body uses its own opening parenthesis +2. Preserve
-multi-arity signatures and argument vectors as forms rather than trying
-to infer method bodies from the spelling of an arbitrary nested head.
+The native evaluator preserves existing line boundaries and non-indenting
+whitespace. This is an indentation contract, not support for every operation
+of the cljfmt whole-file formatter. The examples above exercise common default
+forms; block rules deliberately differ from the retired always-+4/+2 behavior.
 
-The table is a `Map<String, IndentRule>` in code, with a preference
-(`ClojureMode.indentSpec = /path.edn`) so users add their own macro
-indents without a rebuild — the `put-clojure-indent` equivalent.
-
-The preference file is EDN data with this versioned schema:
+Set `ClojureMode.indentSpec` to the path of a UTF-8 cljfmt EDN configuration:
 
 ```edn
-{:version 1
- :rules {my.app/with-transaction {:kind :block :leading 1}
-         with-widget {:kind :body}
-         pipeline {:kind :align}}}
+{:extra-indents
+ {my.app/with-transaction [[:block 1]]
+  with-widget [[:inner 0]]
+  pipeline [[:default]]
+  local-functions [[:block 1] [:inner 2 0]]
+  #re "^with-" [[:inner 0]]
+  [my.app #re "^def"] [[:inner 0]]}}
 ```
 
-Keys are complete head symbols. `:body` indents following forms two
-columns past the opening parenthesis; `:block` treats the first
-`:leading` nonnegative number of arguments specially (four columns when
-continued on their own lines), then uses the two-column body rule.
-`:align` uses the normal first-argument alignment rule. Canonically
-resolved qualified overrides beat literal-head and unqualified overrides,
-which beat built-ins/fallbacks. Invalidate the static environment when
-the `ns` source changes and choose conditional environments by dialect.
-Reject unknown versions/kinds, invalid leading counts and extra fields
-with a useful diagnostic, retaining the last valid configuration. Load
-preferences once on mode setup or explicit preference reload, never
-inside a per-line indentation callback. The file cannot execute code.
+`:extra-indents` merges with the defaults; `:indents` replaces them, including
+the fuzzy defaults. Selectors may be unqualified or qualified symbols, `#re`
+patterns matching the unqualified name, or `[namespace name]` vectors whose
+parts are symbols or patterns. Compile patterns on configuration reload.
+Entries with deeper `:inner` rules are tried first, followed by cljfmt's
+selector specificity and textual-key ordering. Preserve each entry's rule order.
+Identical regex text identifies one selector, so extra rules override default
+patterns deterministically rather than inheriting upstream's identity-hash tie.
 
-`ClojureMode` implements `getCorrectIndentation` using the containing
-form and child spans from `ClojureReader`. Define line-model and head
-lookup in the extension over those spans; copying a CL helper that only
-recognizes parentheses would retain the original defect. Head-token
-dispatch uses the table above rather than CL's `specials[]`, `with-*`,
-`do` and `loop` branches. The EDN preference reader lands in Phase 1,
-when the custom-indent preference is first tested, rather than waiting
-for the nREPL phase.
+Honor cljfmt's `:legacy/merge-indents? true` conversion: merge `:indents` into
+defaults as extra indents, rather than replacing defaults. This does not accept
+the editor's retired `:version`/`:rules` schema.
+Accept inert metadata, including legacy `^:replace`, without changing these
+merge rules. Validate metadata descriptors, targets and contained data before
+ignoring it; ordinary EDN decoding remains strict. Accept both `r` and `R`
+radix spellings for integer rule arguments.
+
+Derive namespace facts from `ns` without loading project code. Support the
+file namespace, aliases and explicit refers; `:refer :all` supplies
+no canonical names. Explicit `:alias-map` and `:refer-map` configure resolution
+using cljfmt precedence. The mode's `:as-alias`, explicit macro refers and
+reader-conditional facts extend cljfmt's namespace scan. Refresh prepared facts
+when source or dialect changes. This is static formatting resolution, not
+runtime Var or lexical-scope analysis.
+Like cljfmt, source `:rename` clauses do not remap formatting rules; configure
+the renamed source spelling directly, or use `:refer-map` and a corresponding
+qualified rule. No original Var name is inferred.
+
+
+Preserve comment-only lines by default. `:indent-line-comments? true` enables
+indentation of `;;` comments, excluding `;;;` headings and single-`;` comments,
+as in cljfmt. Multiline strings/regexes remain byte-preserved regardless.
+
+Consume `:indentation?` and `:function-arguments-indentation` (`:community`,
+`:cursive`, `:zprint`) as indentation options. Other cljfmt formatter and
+file-selection keys do not trigger formatting operations here. File discovery,
+legacy `.clj` configuration and arbitrary reader functions are not supported.
+The configured path remains explicit; no filesystem access occurs in per-line
+callbacks.
+
+Reject the retired `:version`/`:rules` schema, malformed rules, invalid selectors,
+unsupported tags and executable reader constructs with useful diagnostics,
+retaining the last valid configuration. Allow only the `#re` data reader needed
+for patterns. Bound hostile nesting and prefix chains before EDN collection-key
+hashing. Load once on mode setup or explicit preference reload; publish one
+immutable configuration per successful reload.
 
 **Reader lifetime and indentation cost.** Keep a per-buffer form index
 keyed by text version, with line-relative token anchors and lexical/form

@@ -58,6 +58,11 @@ public final class Edn {
     }
 
     static Object decode(ClojureIndex index) {
+        return decode(index, false);
+    }
+
+    /** cljfmt's validated inert metadata must not relax ordinary EDN decoding. */
+    static Object decode(ClojureIndex index, boolean ignoreMetadata) {
         if (index.hasErrors())
             throw new IllegalArgumentException("EDN input contains reader errors");
         if (!index.isInputComplete())
@@ -72,19 +77,19 @@ public final class Edn {
         List<ClojureForm> all = index.forms();
         for (int i = all.size() - 1; i >= 1; --i) {
             ClojureForm form = all.get(i);
-            if (form.isDiscarded() || form.isMetadataDescriptor())
+            if (form.isDiscarded() || form.isMetadataDescriptor() && !ignoreMetadata)
                 continue;
-            cache[form.formIndex()] = collection(forms, form, cache);
+            cache[form.formIndex()] = collection(forms, form, cache, ignoreMetadata);
         }
-        return value(roots.get(0), cache);
+        return value(roots.get(0), cache, ignoreMetadata);
     }
 
-    private static Object collection(ClojureForms forms, ClojureForm form, Object[] cache) {
+    private static Object collection(ClojureForms forms, ClojureForm form, Object[] cache, boolean ignoreMetadata) {
         List<ClojureForms.Value> children = forms.values(form);
         if (form.isSetLiteral()) {
             Set<Object> set = new LinkedHashSet<>();
             for (ClojureForms.Value child : children) {
-                if (!set.add(value(child, cache)))
+                if (!set.add(value(child, cache, ignoreMetadata)))
                     throw new IllegalArgumentException("Duplicate set entry at offset "
                             + child.start() + " (span " + child.start() + ".." + child.end() + ")");
             }
@@ -97,24 +102,23 @@ public final class Edn {
             Map<Object, Object> map = new LinkedHashMap<>();
             for (int i = 0; i + 1 < children.size(); i += 2) {
                 ClojureForms.Value key = children.get(i);
-                Object mapped = value(key, cache);
+                Object mapped = value(key, cache, ignoreMetadata);
                 if (map.containsKey(mapped))
                     throw new IllegalArgumentException("Duplicate map key at offset "
                             + key.start() + " (span " + key.start() + ".." + key.end() + ")");
-                map.put(mapped, value(children.get(i + 1), cache));
+                map.put(mapped, value(children.get(i + 1), cache, ignoreMetadata));
             }
             return Collections.unmodifiableMap(map);
         }
         // Lists and vectors share ordered-sequence equality.
         List<Object> list = new ArrayList<>(children.size());
         for (ClojureForms.Value child : children)
-            list.add(value(child, cache));
+            list.add(value(child, cache, ignoreMetadata));
         return Collections.unmodifiableList(list);
     }
 
-    /** Language prefixes cannot become configuration data. */
-    private static Object value(ClojureForms.Value value, Object[] cache) {
-        Object base = raw(value, cache);
+    private static Object value(ClojureForms.Value value, Object[] cache, boolean ignoreMetadata) {
+        Object base = raw(value, cache, ignoreMetadata);
         ClojureForm form = value.form();
         List<ClojureToken> prefixes = form != null ? form.prefixes() : tokenPrefixes(value);
         // Prefixes are stored outermost first.
@@ -123,6 +127,10 @@ public final class Edn {
             switch (prefix.role()) {
                 case SET_LITERAL:
                     // The bottom-up collection pass already built the set.
+                    break;
+                case METADATA:
+                    if (!ignoreMetadata)
+                        throw reject(value, "METADATA prefix");
                     break;
                 case TAG:
                     base = new Tagged(tagName(prefix), base);
@@ -142,11 +150,11 @@ public final class Edn {
         return token == null ? List.of() : token.prefixes();
     }
 
-    private static Object raw(ClojureForms.Value value, Object[] cache) {
+    private static Object raw(ClojureForms.Value value, Object[] cache, boolean ignoreMetadata) {
         ClojureForm form = value.form();
         if (form == null)
             return atom(value);
-        if (form.isDiscarded() || form.isMetadataDescriptor())
+        if (form.isDiscarded() || form.isMetadataDescriptor() && !ignoreMetadata)
             throw reject(value, "discarded or descriptor-only value");
         return cache[form.formIndex()];
     }
@@ -181,7 +189,7 @@ public final class Edn {
         }
     }
 
-    private static String tagName(ClojureToken token) {
+    static String tagName(ClojureToken token) {
         String text = token.text();
         int i = 1;
         while (i < text.length()) {

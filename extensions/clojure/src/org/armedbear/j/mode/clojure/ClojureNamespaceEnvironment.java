@@ -23,27 +23,23 @@ package org.armedbear.j.mode.clojure;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Static namespace facts only: unknown imports never trigger project loading. */
 final class ClojureNamespaceEnvironment {
     private static final ClojureNamespaceEnvironment EMPTY =
-            new ClojureNamespaceEnvironment(Map.of(), Map.of(), Set.of(), false);
+            new ClojureNamespaceEnvironment(null, Map.of(), Map.of());
 
+    private final String namespace;
     private final Map<String, String> aliases;
     private final Map<String, String> referred;
-    private final Set<String> blocked;
-    private final boolean unknownImports;
 
-    private ClojureNamespaceEnvironment(Map<String, String> aliases, Map<String, String> referred,
-            Set<String> blocked, boolean unknownImports) {
+    private ClojureNamespaceEnvironment(String namespace, Map<String, String> aliases,
+            Map<String, String> referred) {
+        this.namespace = namespace;
         this.aliases = aliases;
         this.referred = referred;
-        this.blocked = blocked;
-        this.unknownImports = unknownImports;
     }
 
     static ClojureNamespaceEnvironment from(ClojureForms forms, String dialect) {
@@ -61,27 +57,18 @@ final class ClojureNamespaceEnvironment {
         return EMPTY;
     }
 
-    String canonical(String head, Set<String> shadowed) {
+    String canonical(String head, Map<String, String> configuredAliases, Map<String, String> configuredRefers) {
         int slash = head.indexOf('/');
-        if (slash >= 0 && head.length() > 1) {
-            String namespace = aliases.get(head.substring(0, slash));
-            return namespace == null ? head : namespace + head.substring(slash);
+        if (slash > 0) {
+            String qualifier = head.substring(0, slash);
+            String resolved = configuredAliases.getOrDefault(qualifier, aliases.get(qualifier));
+            return resolved == null ? head : resolved + head.substring(slash);
         }
-        if (shadowed.contains(head))
-            return null;
-        String canonical = referred.get(head);
-        if (canonical != null)
-            return canonical;
-        // :refer :all hides canonical ownership, not spelling-based defaults.
-        if (unknownImports)
-            return null;
-        if (!blocksBuiltin(head) && ClojureIndentSpec.coreBuiltinNames().contains(head))
-            return "clojure.core/" + head;
-        return null;
-    }
-
-    boolean blocksBuiltin(String head) {
-        return blocked.contains(head);
+        String configured = configuredRefers.get(head);
+        if (configured != null)
+            return configured + "/" + head;
+        String resolved = referred.get(head);
+        return resolved != null ? resolved : namespace == null ? null : namespace + "/" + head;
     }
 
     private static boolean plain(ClojureForms.Value value) {
@@ -118,6 +105,7 @@ final class ClojureNamespaceEnvironment {
 
     private static void parseNs(ClojureForms forms, ClojureForm ns, String dialect, Builder builder) {
         List<ClojureForms.Value> values = expandedValues(forms, ns, dialect);
+        builder.namespace = values.size() > 1 ? symbol(values.get(1)) : null;
         for (int i = 1; i < values.size(); ++i) {
             ClojureForms.Value clause = values.get(i);
             if (!plain(clause) || !clause.collection('('))
@@ -126,8 +114,6 @@ final class ClojureNamespaceEnvironment {
             String directive = elements.isEmpty() ? null : keyword(elements.get(0));
             if ("require".equals(directive) || "require-macros".equals(directive))
                 parseRequire(forms, elements, dialect, builder);
-            else if ("refer-clojure".equals(directive))
-                parseReferClojure(forms, elements, builder);
         }
     }
 
@@ -171,7 +157,6 @@ final class ClojureNamespaceEnvironment {
     private static void parseLibSpec(ClojureForms forms, List<ClojureForms.Value> elements,
             String library, Builder builder) {
         ClojureForms.Value refer = null;
-        Map<String, String> renames = Map.of();
         for (int i = 1; i + 1 < elements.size(); i += 2) {
             String option = keyword(elements.get(i));
             ClojureForms.Value argument = elements.get(i + 1);
@@ -180,51 +165,15 @@ final class ClojureNamespaceEnvironment {
                 if (alias != null)
                     builder.alias(alias, library);
             } else if ("refer".equals(option) || "refer-macros".equals(option)) {
-                if ("all".equals(keyword(argument)))
-                    builder.unknownImports = true;
-                else if (plain(argument) && argument.collection('['))
+                if (sequence(argument))
                     refer = argument;
-            } else if ("rename".equals(option))
-                renames = renames(forms, argument);
+            }
         }
         if (refer != null) {
             for (ClojureForms.Value value : forms.values(refer.form())) {
                 String original = symbol(value);
                 if (original != null)
-                    builder.refer(renames.getOrDefault(original, original), library + "/" + original);
-            }
-        }
-    }
-
-    private static Map<String, String> renames(ClojureForms forms, ClojureForms.Value value) {
-        if (!plain(value) || !value.collection('{') || value.form().isSetLiteral())
-            return Map.of();
-        List<ClojureForms.Value> entries = forms.values(value.form());
-        Map<String, String> names = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < entries.size(); i += 2) {
-            String original = symbol(entries.get(i));
-            String renamed = symbol(entries.get(i + 1));
-            if (original != null && renamed != null)
-                names.put(original, renamed);
-        }
-        return names;
-    }
-
-    private static void parseReferClojure(ClojureForms forms, List<ClojureForms.Value> elements, Builder builder) {
-        for (int i = 1; i + 1 < elements.size(); i += 2) {
-            String option = keyword(elements.get(i));
-            ClojureForms.Value argument = elements.get(i + 1);
-            if ("exclude".equals(option) && plain(argument) && argument.collection('[')) {
-                for (ClojureForms.Value value : forms.values(argument.form())) {
-                    String name = symbol(value);
-                    if (name != null)
-                        builder.blocked.add(name);
-                }
-            } else if ("rename".equals(option)) {
-                for (Map.Entry<String, String> rename : renames(forms, argument).entrySet()) {
-                    builder.refer(rename.getValue(), "clojure.core/" + rename.getKey());
-                    builder.blocked.add(rename.getKey());
-                }
+                    builder.refer(original, library + "/" + original);
             }
         }
     }
@@ -279,41 +228,19 @@ final class ClojureNamespaceEnvironment {
     private static final class Builder {
         final Map<String, String> aliases = new LinkedHashMap<>();
         final Map<String, String> referred = new LinkedHashMap<>();
-        final Set<String> blocked = new LinkedHashSet<>();
-        Set<String> ambiguousAliases;
-        Set<String> ambiguousRefers;
-        boolean unknownImports;
+        String namespace;
 
         void alias(String name, String library) {
-            if (ambiguousAliases != null && ambiguousAliases.contains(name))
-                return;
-            String previous = aliases.putIfAbsent(name, library);
-            if (previous != null && !previous.equals(library)) {
-                aliases.remove(name);
-                if (ambiguousAliases == null)
-                    ambiguousAliases = new LinkedHashSet<>();
-                ambiguousAliases.add(name);
-            }
+            aliases.put(name, library);
         }
 
         void refer(String name, String canonical) {
-            if (ambiguousRefers != null && ambiguousRefers.contains(name))
-                return;
-            String previous = referred.putIfAbsent(name, canonical);
-            if (previous != null && !previous.equals(canonical)) {
-                referred.remove(name);
-                blocked.add(name);
-                if (ambiguousRefers == null)
-                    ambiguousRefers = new LinkedHashSet<>();
-                ambiguousRefers.add(name);
-            }
+            referred.put(name, canonical);
         }
 
         ClojureNamespaceEnvironment build() {
-            if (aliases.isEmpty() && referred.isEmpty() && blocked.isEmpty() && !unknownImports)
-                return EMPTY;
-            return new ClojureNamespaceEnvironment(Map.copyOf(aliases), Map.copyOf(referred),
-                    Set.copyOf(blocked), unknownImports);
+            return namespace == null && aliases.isEmpty() && referred.isEmpty() ? EMPTY
+                    : new ClojureNamespaceEnvironment(namespace, Map.copyOf(aliases), Map.copyOf(referred));
         }
     }
 }

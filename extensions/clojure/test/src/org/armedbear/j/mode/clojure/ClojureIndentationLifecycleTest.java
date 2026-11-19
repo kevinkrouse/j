@@ -51,8 +51,8 @@ public class ClojureIndentationLifecycleTest {
             ClojureIndexProvider.Snapshot before = ((ClojureFormatter) buffer.getFormatter()).index();
             assertEquals(2, buffer.getMode().getCorrectIndentation(line(buffer, 1), buffer));
             h.cursor(0, 1);
-            ClipboardCommands.paste(h.editor(), "my.lib/", false);
-            assertEquals(13, buffer.getMode().getCorrectIndentation(line(buffer, 1), buffer));
+            ClipboardCommands.paste(h.editor(), "not-", false);
+            assertEquals(10, buffer.getMode().getCorrectIndentation(line(buffer, 1), buffer));
             assertFalse(before.isCurrent());
             h.keys("<C-z>");
             h.assertText("(when test\nbody)\n");
@@ -70,7 +70,7 @@ public class ClojureIndentationLifecycleTest {
                 .mode(ClojureMode.create(90008));
         try {
             ClojureIndentSpec spec = ClojureIndentSpec.parse(
-                    "{:version 1 :rules {one.lib/f {:kind :body} two.lib/f {:kind :align}}}");
+                    "{:extra-indents {one.lib/f [[:inner 0]] two.lib/f [[:default]]}}");
             assertEquals(2, configured(h.buffer(), 2, spec));
             h.buffer().setText("(ns demo (:require [two.lib :as tx]))\n(tx/f x\nbody)");
             assertEquals(6, configured(h.buffer(), 2, spec));
@@ -89,7 +89,7 @@ public class ClojureIndentationLifecycleTest {
             buffer.setMode(ClojureMode.create(90008));
             buffer.setText("(ns demo (:require #?(:clj [one.lib :as tx] :cljs [two.lib :as tx])))\n(tx/f x\nbody)");
             ClojureIndentSpec spec = ClojureIndentSpec.parse(
-                    "{:version 1 :rules {one.lib/f {:kind :body} two.lib/f {:kind :align}}}");
+                    "{:extra-indents {one.lib/f [[:inner 0]] two.lib/f [[:default]]}}");
             assertEquals(expected, configured(buffer, 2, spec));
         }
         finally {
@@ -129,8 +129,8 @@ public class ClojureIndentationLifecycleTest {
         Buffer buffer = new Buffer(File.getInstance(path.toString()));
         try {
             buffer.setMode(ClojureMode.create(90008));
-            buffer.setText("(my.lib/when test\nbody)");
-            assertEquals(13, buffer.getMode().getCorrectIndentation(line(buffer, 1), buffer));
+            buffer.setText("(ordinary test\nbody)");
+            assertEquals(10, buffer.getMode().getCorrectIndentation(line(buffer, 1), buffer));
             Files.writeString(path, "(clojure.core/when test\nbody)\n");
             javax.swing.SwingUtilities.invokeAndWait(buffer::reload);
             assertEquals(2, buffer.getMode().getCorrectIndentation(line(buffer, 1), buffer));

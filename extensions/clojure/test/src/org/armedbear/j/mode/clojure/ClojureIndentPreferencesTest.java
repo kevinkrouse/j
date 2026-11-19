@@ -8,16 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Preferences;
-import org.armedbear.j.mode.clojure.ClojureIndentSpec.Kind;
+import org.armedbear.j.Line;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 public class ClojureIndentPreferencesTest {
-    private static final String BODY_EDN = "{:version 1 :rules {my.app/f {:kind :body}}}";
-    private static final String ALIGN_EDN = "{:version 1 :rules {my.app/f {:kind :align}}}";
-    private static final String BLOCK_EDN = "{:version 1 :rules {my.app/f {:kind :block :leading 2}}}";
-    private static final String BAD_EDN = "{:version 1 :rules {f {:kind :widget}}}";
+    private static final String BODY_EDN = "{:extra-indents {my.app/f [[:inner 0]]}}";
+    private static final String ALIGN_EDN = "{:extra-indents {my.app/f [[:default]]}}";
+    private static final String BLOCK_EDN = "{:extra-indents {my.app/f [[:block 2]]}}";
+    private static final String BAD_EDN = "{:extra-indents {f [[:widget]]}}";
 
     @TempDir
     Path directory;
@@ -28,8 +29,22 @@ public class ClojureIndentPreferencesTest {
         return file;
     }
 
-    private static Kind kindOf(ClojureIndentSpec spec) {
-        return spec.resolve("my.app/f", null, false).kind();
+    private static int indentation(ClojureIndentSpec spec) {
+        ClojureMode mode = ClojureMode.create(90012);
+        EditorHarness harness = EditorHarness.create("(my.app/f a b\nbody)").mode(mode);
+        try {
+            int[] result = new int[1];
+            harness.buffer().withWriteLock(() -> {
+                Line line = harness.buffer().getFirstLine().next();
+                try (ClojureIndentation scope = new ClojureIndentation(mode, harness.buffer(), spec)) {
+                    result[0] = scope.getCorrectIndentation(line, harness.buffer());
+                }
+            });
+            return result[0];
+        }
+        finally {
+            harness.close();
+        }
     }
 
     @Test
@@ -37,7 +52,7 @@ public class ClojureIndentPreferencesTest {
         Preferences preferences = new Preferences();
         preferences.setProperty(ClojureIndentPreferences.KEY, specFile("body.edn", BODY_EDN).toString());
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
-        assertEquals(Kind.BODY, kindOf(holder.current()));
+        assertEquals(2, indentation(holder.current()));
         assertNull(holder.diagnostic());
     }
 
@@ -48,9 +63,9 @@ public class ClojureIndentPreferencesTest {
         preferences.setProperty(ClojureIndentPreferences.KEY, file.toString());
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
         Files.writeString(file, ALIGN_EDN);
-        assertEquals(Kind.BODY, kindOf(holder.current()));
+        assertEquals(2, indentation(holder.current()));
         preferences.firePreferencesChanged();
-        assertEquals(Kind.ALIGN, kindOf(holder.current()));
+        assertEquals(10, indentation(holder.current()));
         assertNull(holder.diagnostic());
     }
 
@@ -62,7 +77,7 @@ public class ClojureIndentPreferencesTest {
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
         Files.writeString(file, BAD_EDN);
         preferences.firePreferencesChanged();
-        assertEquals(Kind.ALIGN, kindOf(holder.current()));
+        assertEquals(10, indentation(holder.current()));
         assertNotNull(holder.diagnostic());
     }
 
@@ -73,7 +88,7 @@ public class ClojureIndentPreferencesTest {
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
         preferences.setProperty(ClojureIndentPreferences.KEY, directory.resolve("gone.edn").toString());
         preferences.firePreferencesChanged();
-        assertEquals(Kind.ALIGN, kindOf(holder.current()));
+        assertEquals(10, indentation(holder.current()));
         assertNotNull(holder.diagnostic());
     }
 
@@ -88,8 +103,7 @@ public class ClojureIndentPreferencesTest {
         assertNotNull(holder.diagnostic());
         Files.writeString(file, BLOCK_EDN);
         preferences.firePreferencesChanged();
-        assertEquals(Kind.BLOCK, kindOf(holder.current()));
-        assertEquals(2, holder.current().resolve("my.app/f", null, false).leading());
+        assertEquals(2, indentation(holder.current()));
         assertNull(holder.diagnostic());
     }
 
@@ -100,8 +114,7 @@ public class ClojureIndentPreferencesTest {
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
         preferences.removeProperty(ClojureIndentPreferences.KEY);
         preferences.firePreferencesChanged();
-        assertEquals(Kind.ALIGN, kindOf(holder.current()));
-        assertEquals(Kind.BLOCK, holder.current().resolve("when", null, true).kind());
+        assertEquals(10, indentation(holder.current()));
         assertNull(holder.diagnostic());
     }
 
@@ -112,7 +125,7 @@ public class ClojureIndentPreferencesTest {
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
         preferences.setProperty(ClojureIndentPreferences.KEY, "   ");
         preferences.firePreferencesChanged();
-        assertEquals(Kind.ALIGN, kindOf(holder.current()));
+        assertEquals(10, indentation(holder.current()));
         assertNull(holder.diagnostic());
     }
 
@@ -123,9 +136,9 @@ public class ClojureIndentPreferencesTest {
         preferences.setProperty(ClojureIndentPreferences.KEY, file.toString());
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
         String deep = "[".repeat(6000) + "]".repeat(6000);
-        Files.writeString(file, "{" + deep + " 1 :version 1 :rules {}}");
+        Files.writeString(file, "{" + deep + " 1 :extra-indents {}}");
         preferences.firePreferencesChanged();
-        assertEquals(Kind.ALIGN, kindOf(holder.current()));
+        assertEquals(10, indentation(holder.current()));
         assertNotNull(holder.diagnostic());
     }
 
@@ -135,13 +148,13 @@ public class ClojureIndentPreferencesTest {
         Preferences preferences = new Preferences();
         preferences.setProperty(ClojureIndentPreferences.KEY, file.toString());
         ClojureIndentPreferences holder = new ClojureIndentPreferences(preferences);
-        assertEquals(Kind.BODY, kindOf(holder.current()));
+        assertEquals(2, indentation(holder.current()));
         String tags = "#uuid ".repeat(12000);
-        Files.writeString(file, "{:version 1 :rules {" + tags + "f {:kind :align}}}");
+        Files.writeString(file, "{:extra-indents {" + tags + "f [[:default]]}}");
         AtomicBoolean laterListenerRan = new AtomicBoolean();
         preferences.addPreferencesChangeListener(() -> laterListenerRan.set(true));
         preferences.firePreferencesChanged();
-        assertEquals(Kind.BODY, kindOf(holder.current()));
+        assertEquals(2, indentation(holder.current()));
         assertNotNull(holder.diagnostic());
         assertTrue(laterListenerRan.get());
     }

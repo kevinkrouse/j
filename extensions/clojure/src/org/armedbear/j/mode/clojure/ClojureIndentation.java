@@ -17,7 +17,7 @@ import org.armedbear.j.Line;
 import org.armedbear.j.Mode;
 
 /** The caller holds the text lock until close; only private anchors move, never published reader spans. */
-final class ClojureIndentation implements Mode.IndentationScope {
+final class ClojureIndentation implements Mode.IndentationScope, ClojureIndentationModel.Columns {
     record Cost(long tokenVisits, long characterVisits, int changedLines, boolean aborted) {}
 
     private static final class Row {
@@ -33,6 +33,7 @@ final class ClojureIndentation implements Mode.IndentationScope {
         boolean onlyClosers = true;
         boolean literal;
         int context;
+        boolean protectedComment;
 
         Row(Line line, int number, int start) {
             this.line = line;
@@ -58,6 +59,8 @@ final class ClojureIndentation implements Mode.IndentationScope {
     private final long generation;
     private long revision;
     private final int tabWidth;
+    private final boolean enabled;
+    private final boolean indentComments;
     private boolean aborted;
     private boolean closed;
     private long tokenVisits;
@@ -67,12 +70,19 @@ final class ClojureIndentation implements Mode.IndentationScope {
     ClojureIndentation(ClojureMode mode, Buffer buffer, ClojureIndentSpec spec) {
         this.buffer = buffer;
         this.mode = mode;
+        enabled = spec.indentationEnabled();
+        indentComments = spec.indentLineComments();
         owner = buffer.getFormatter();
         generation = buffer.getFormatterGeneration();
         tabWidth = buffer.getTabWidth();
         revision = buffer.getTextRevision();
         if (owner == null || buffer.getMode() != mode || Thread.currentThread().isInterrupted()) {
             aborted = true;
+            return;
+        }
+        if (!enabled) {
+            if (owner instanceof ClojureFormatter formatter)
+                primary = formatter;
             return;
         }
         try {
@@ -185,6 +195,13 @@ final class ClojureIndentation implements Mode.IndentationScope {
                     row.firstSignificant = token.index();
                 row.onlyClosers &= token.role() == ClojureTokenRole.CLOSE;
             }
+            if (token.role() == ClojureTokenRole.COMMENT && row.firstSignificant < 0) {
+                int start = token.start();
+                boolean lineComment = token.end() - start >= 2
+                        && index.source().charAt(start) == ';' && index.source().charAt(start + 1) == ';'
+                        && (token.end() - start == 2 || index.source().charAt(start + 2) != ';');
+                row.protectedComment = !indentComments || !lineComment;
+            }
             if (token.role() == ClojureTokenRole.STRING || token.role() == ClojureTokenRole.REGEX) {
                 for (int continuation = rowNumber + 1;
                         continuation < rows.length && rows[continuation].start < token.end(); ++continuation)
@@ -219,12 +236,14 @@ final class ClojureIndentation implements Mode.IndentationScope {
             aborted = true;
             return true;
         }
+        if (!enabled)
+            return true;
         Row row = byLine.get(line);
         if (row == null) {
             aborted = true;
             return true;
         }
-        return row.literal;
+        return row.literal || row.protectedComment;
     }
 
     @Override
@@ -245,18 +264,17 @@ final class ClojureIndentation implements Mode.IndentationScope {
         }
         if (form.open() == null)
             return 0;
-        int opener = form.open().index();
-        int continuation = model.continuation(form, row.start + row.originalLeading);
-        if (continuation >= 0)
-            return tokenColumns[opener] + continuation;
-        int alignment = model.alignmentToken(form);
-        return alignment >= 0 && tokenRows[alignment] == tokenRows[opener]
-                ? tokenColumns[alignment] : tokenColumns[opener] + 1;
+        return model.indentation(form, row.start + row.originalLeading, this);
+    }
+
+    @Override
+    public int column(int tokenIndex) {
+        return tokenColumns[tokenIndex];
     }
 
     @Override
     public void indented(Line line) {
-        if (closed || aborted)
+        if (closed || aborted || !enabled)
             return;
         Row row = byLine.get(line);
         if (!sameOwner() || row == null
@@ -272,6 +290,7 @@ final class ClojureIndentation implements Mode.IndentationScope {
         int prefix = leading(text);
         int bodyLength = row.original.length() - row.originalLeading;
         characterVisits += bodyLength;
+        // Blank rows may round-trip to identical whitespace after a revision bump.
         if (text.length() - prefix != bodyLength
                 || !text.regionMatches(prefix, row.original, row.originalLeading, bodyLength)
                 || nextRevision == revision && !text.equals(row.text)
@@ -320,19 +339,24 @@ final class ClojureIndentation implements Mode.IndentationScope {
     public void close() {
         if (closed)
             return;
-        if (current() && rows != null) {
-            Line line = buffer.getFirstLine();
-            for (Row row : rows) {
-                if (line != row.line || !line.getText().equals(row.text)) {
-                    aborted = true;
-                    break;
-                }
-                line = line.next();
-            }
-            if (line != null)
-                aborted = true;
-        } else
+        if (!current())
             aborted = true;
+        else if (enabled) {
+            if (rows == null)
+                aborted = true;
+            else {
+                Line line = buffer.getFirstLine();
+                for (Row row : rows) {
+                    if (line != row.line || !line.getText().equals(row.text)) {
+                        aborted = true;
+                        break;
+                    }
+                    line = line.next();
+                }
+                if (line != null)
+                    aborted = true;
+            }
+        }
         if (primary != null)
             primary.indentationFinished(cost());
         closed = true;

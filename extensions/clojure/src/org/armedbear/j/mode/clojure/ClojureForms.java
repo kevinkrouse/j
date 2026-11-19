@@ -103,10 +103,17 @@ final class ClojureForms {
         }
 
         Value next() {
+            for (Value value; (value = nextRaw()) != null;)
+                if (!value.hasPrefix(ClojureTokenRole.DISCARD))
+                    return value;
+            return null;
+        }
+
+        Value nextRaw() {
             while (position < limit) {
                 Value value = valueAt(position);
                 position = value == null ? position + 1 : value.nextToken;
-                if (value != null && !value.hasPrefix(ClojureTokenRole.DISCARD))
+                if (value != null)
                     return value;
             }
             return null;
@@ -131,6 +138,11 @@ final class ClojureForms {
     Value metadataDescriptor(ClojureToken prefix) {
         ClojureToken descriptor = prefix.hasDescriptor() ? index.tokenAt(prefix.descriptorStart()) : null;
         return descriptor == null ? null : valueAt(descriptor.index());
+    }
+
+    Value metadataTarget(ClojureToken prefix) {
+        ClojureToken target = prefix.hasTarget() ? index.tokenAt(prefix.targetStart()) : null;
+        return target == null ? null : valueAt(target.index());
     }
 
     List<Value> values(ClojureForm form) {

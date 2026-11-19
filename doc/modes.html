@@ -58,23 +58,55 @@ is not evaluated.
 Automatic electric pairing is currently disabled in Clojure mode; delimiter
 matching and rainbow highlighting remain available.
 <p>
-To override macro indentation, set <code>ClojureMode.indentSpec</code> in your
-preferences to the path of a UTF-8 EDN file:
+To configure macro indentation, set <code>ClojureMode.indentSpec</code> in your
+preferences to the path of a UTF-8 cljfmt EDN configuration:
 <pre>
-{:version 1
- :rules {my.app/with-transaction {:kind :block :leading 1}
-         with-widget {:kind :body}
-         pipeline {:kind :align}}}
+{:extra-indents
+ {my.app/with-transaction [[:block 1]]
+  with-widget [[:inner 0]]
+  pipeline [[:default]]
+  local-functions [[:block 1] [:inner 2 0]]
+  #re "^with-" [[:inner 0]]}}
 </pre>
-<code>:body</code> uses opening parenthesis +2; <code>:block</code> uses +4
-for its leading arguments on continued lines, then +2 for the body.
-<code>:align</code> aligns with the first argument on the opening line, or uses
-opening parenthesis +1. Static namespace aliases, explicit refers and renames
-resolve qualified rules without loading project code. <code>:refer :all</code>
-does not supply canonical names; name-based default indentation remains available.
-Reloading preferences reloads the file; invalid data retains the last valid rules
-and logs a diagnostic.
-Unknown versions, kinds and fields are rejected.
+<code>:extra-indents</code> adds to or overrides defaults;
+<code>:indents</code> replaces them. <code>[:inner 0]</code> uses opening
+parenthesis +2. <code>[:block n]</code> uses normal alignment for leading
+arguments and switches to body indentation when the first body argument starts
+a line. <code>:inner</code> also supports ancestor depth and an optional
+zero-based argument restriction. <code>[:default]</code> requests ordinary
+argument alignment. Selectors may be symbols, <code>#re</code> patterns or
+<code>[namespace name]</code> vectors with symbol/pattern parts.
+Identical regex text denotes one selector, so overrides are deterministic.
+The cljfmt option <code>:legacy/merge-indents? true</code> treats
+<code>:indents</code> as <code>:extra-indents</code>, preserving default rules.
+All supplied rule maps must still be valid, including overwritten legacy extras.
+Inert metadata such as legacy <code>^:replace</code> is accepted and ignored;
+it does not change these merge rules. Quoted metadata descriptors are unsupported.
+<p>
+Static namespace aliases, explicit refers and the file namespace
+resolve qualified rules without loading project code. <code>:alias-map</code>
+and <code>:refer-map</code> provide explicit resolution options. Matching is
+name-based, not lexical binding analysis; <code>:refer :all</code> supplies no
+canonical names.
+The mode also recognizes <code>:as-alias</code> and explicit macro refers,
+extending cljfmt's static namespace scan.
+Like cljfmt, source <code>:rename</code> clauses do not remap formatting rules;
+use a rule for the renamed source spelling or an explicit <code>:refer-map</code>
+with a correspondingly named qualified rule.
+<code>:indentation?</code> and <code>:function-arguments-indentation</code>
+(<code>:community</code>, <code>:cursive</code>, <code>:zprint</code>) control
+indentation. Comment-only lines are preserved by default;
+<code>:indent-line-comments? true</code> enables indentation of <code>;;</code>
+comments, but not <code>;</code> or <code>;;;</code> comments.
+This preservation also applies to Tab and comment tails split off by Enter;
+their whitespace can still be edited manually.
+Other cljfmt formatting options do not reflow text here.
+<p>
+Reloading preferences reloads the configured file; invalid data retains the
+last valid configuration and logs a diagnostic. The retired versioned schema,
+malformed rules, unsupported tags and executable reader constructs are rejected.
+Only the <code>#re</code> data reader is allowed. There is no automatic project
+config discovery or legacy <code>.clj</code> config evaluation.
 <p>
 When a file is first opened, j does its best to detect what kind of file it is
 and open it using the appropriate mode. Except for archives and image files,

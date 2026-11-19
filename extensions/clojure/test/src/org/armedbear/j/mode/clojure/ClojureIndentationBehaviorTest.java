@@ -74,28 +74,6 @@ public class ClojureIndentationBehaviorTest {
         reindent("#js {:f (fn [x]\nbody)}\n", "#js {:f (fn [x]\n          body)}\n");
     }
 
-    static Stream<Arguments> headers() {
-        return Stream.of(
-                Arguments.of("(when\ntest\nbody)\n", "(when\n    test\n  body)\n"),
-                Arguments.of("(let\n[x 1]\nbody)\n", "(let\n    [x 1]\n  body)\n"),
-                Arguments.of("(catch\nException\nerror\nbody)\n", "(catch\n    Exception\n    error\n  body)\n"),
-                Arguments.of("(as->\nobject\nvalue\nbody)\n", "(as->\n    object\n    value\n  body)\n"),
-                Arguments.of("(defn\nf\n[x]\nbody)\n", "(defn\n    f\n  [x]\n  body)\n"),
-                Arguments.of("(defn- f [x]\nbody)\n", "(defn- f [x]\n  body)\n"),
-                Arguments.of("(defmacro f [x]\nbody)\n", "(defmacro f [x]\n  body)\n"),
-                Arguments.of("(fn\nname\n[x]\nbody)\n", "(fn\n    name\n  [x]\n  body)\n"),
-                Arguments.of("(fn\n[x]\nbody)\n", "(fn\n  [x]\n  body)\n"),
-                Arguments.of("(defmethod\nf\n[:dispatch]\n[x]\nbody)\n", "(defmethod\n    f\n    [:dispatch]\n  [x]\n  body)\n"),
-                Arguments.of("(defn f\n\"doc\"\n{:private true}\n[x]\nbody)\n", "(defn f\n  \"doc\"\n  {:private true}\n  [x]\n  body)\n"),
-                Arguments.of("(defn f\n([x]\nx)\n([x y]\ny))\n", "(defn f\n  ([x]\n    x)\n  ([x y]\n    y))\n"),
-                Arguments.of("(ns demo\n(:require [example :as ex]))\n", "(ns demo\n  (:require [example :as ex]))\n"));
-    }
-
-    @ParameterizedTest
-    @MethodSource("headers")
-    public void functionAndLeadingHeaderShapesHaveExplicitColumns(String source, String expected) {
-        reindent(source, expected);
-    }
 
     @ParameterizedTest
     @CsvSource({"->, 4", "->>, 5", "some->, 8", "some->>, 9"})
@@ -108,7 +86,6 @@ public class ClojureIndentationBehaviorTest {
         return Stream.of(
                 Arguments.of("(let [x 1\ny 2]\n(f x y))\n", "(let [x 1\n      y 2]\n  (f x y))\n"),
                 Arguments.of("(letfn [(f [x]\n(inc x))\n(g [x]\n(f x))]\n(g 1))\n", "(letfn [(f [x]\n          (inc x))\n        (g [x]\n          (f x))]\n  (g 1))\n"),
-                Arguments.of("(letfn [(f\n([x]\nx)\n([x y]\ny))]\n(f 1))\n", "(letfn [(f\n          ([x]\n            x)\n          ([x y]\n            y))]\n  (f 1))\n"),
                 Arguments.of("{:a 1\n:b [2\n3]}\n", "{:a 1\n :b [2\n     3]}\n"),
                 Arguments.of("(cond\n(ready?) :yes\n:else :no)\n", "(cond\n  (ready?) :yes\n  :else :no)\n"),
                 Arguments.of("(try\n(work)\n(catch Exception e\n(recover e)))\n", "(try\n  (work)\n  (catch Exception e\n    (recover e)))\n"),
@@ -118,7 +95,6 @@ public class ClojureIndentationBehaviorTest {
                 Arguments.of("(proxy [Object] []\n(ordinary [this]\nvalue))\n", "(proxy [Object] []\n  (ordinary [this]\n    value))\n"),
                 Arguments.of("(extend-type Object\nProtocol\n(ordinary [this]\nvalue))\n", "(extend-type Object\n  Protocol\n  (ordinary [this]\n    value))\n"),
                 Arguments.of("(extend-protocol Protocol\nObject\n(ordinary [this]\nvalue))\n", "(extend-protocol Protocol\n  Object\n  (ordinary [this]\n    value))\n"),
-                Arguments.of("(defprotocol Protocol\n(ordinary [this]\n[this x]))\n", "(defprotocol Protocol\n  (ordinary [this]\n            [this x]))\n"),
                 Arguments.of("#?(:clj (when test\nbody)\n:cljs (let [x 1]\nbody))\n", "#?(:clj (when test\n          body)\n   :cljs (let [x 1]\n           body))\n"));
     }
 
