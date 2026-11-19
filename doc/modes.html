@@ -42,71 +42,13 @@ not resolve library members or add imports. Tab or Enter accepts a candidate,
 Ctrl N/P changes the selection, and Escape closes the popup. Typing or deleting
 prefix characters refreshes it.
 <p>
-<b>Clojure mode</b> recognizes <code>.clj</code>, <code>.cljs</code> and
-<code>.cljc</code> files without a runtime connection. Tab at the beginning of a
-line and Enter use reader-aware indentation; Indent Region prepares one model
-for the selection. Indentation preserves the contents of multiline strings and
-regular expressions. Alt Period finds local or project tags; Ctrl T opens the
-tag picker, and Ctrl Shift L lists local tags. Generate project tags with
-<code>makeTagFile</code>. Multimethod entries include their dispatch values.
-<p>
-The sidebar groups symbols under their nearest preceding namespace. Icons
-distinguish functions, variables and types by their defining form, not runtime
-values. Private Var badges reflect <code>defn-</code>, <code>deftest-</code> and
-statically known name metadata or definition attribute maps; computed metadata
-is not evaluated.
-Automatic electric pairing is currently disabled in Clojure mode; delimiter
-matching and rainbow highlighting remain available.
-<p>
-To configure macro indentation, set <code>ClojureMode.indentSpec</code> in your
-preferences to the path of a UTF-8 cljfmt EDN configuration:
-<pre>
-{:extra-indents
- {my.app/with-transaction [[:block 1]]
-  with-widget [[:inner 0]]
-  pipeline [[:default]]
-  local-functions [[:block 1] [:inner 2 0]]
-  #re "^with-" [[:inner 0]]}}
-</pre>
-<code>:extra-indents</code> adds to or overrides defaults;
-<code>:indents</code> replaces them. <code>[:inner 0]</code> uses opening
-parenthesis +2. <code>[:block n]</code> uses normal alignment for leading
-arguments and switches to body indentation when the first body argument starts
-a line. <code>:inner</code> also supports ancestor depth and an optional
-zero-based argument restriction. <code>[:default]</code> requests ordinary
-argument alignment. Selectors may be symbols, <code>#re</code> patterns or
-<code>[namespace name]</code> vectors with symbol/pattern parts.
-Identical regex text denotes one selector, so overrides are deterministic.
-The cljfmt option <code>:legacy/merge-indents? true</code> treats
-<code>:indents</code> as <code>:extra-indents</code>, preserving default rules.
-All supplied rule maps must still be valid, including overwritten legacy extras.
-Inert metadata such as legacy <code>^:replace</code> is accepted and ignored;
-it does not change these merge rules. Quoted metadata descriptors are unsupported.
-<p>
-Static namespace aliases, explicit refers and the file namespace
-resolve qualified rules without loading project code. <code>:alias-map</code>
-and <code>:refer-map</code> provide explicit resolution options. Matching is
-name-based, not lexical binding analysis; <code>:refer :all</code> supplies no
-canonical names.
-The mode also recognizes <code>:as-alias</code> and explicit macro refers,
-extending cljfmt's static namespace scan.
-Like cljfmt, source <code>:rename</code> clauses do not remap formatting rules;
-use a rule for the renamed source spelling or an explicit <code>:refer-map</code>
-with a correspondingly named qualified rule.
-<code>:indentation?</code> and <code>:function-arguments-indentation</code>
-(<code>:community</code>, <code>:cursive</code>, <code>:zprint</code>) control
-indentation. Comment-only lines are preserved by default;
-<code>:indent-line-comments? true</code> enables indentation of <code>;;</code>
-comments, but not <code>;</code> or <code>;;;</code> comments.
-This preservation also applies to Tab and comment tails split off by Enter;
-their whitespace can still be edited manually.
-Other cljfmt formatting options do not reflow text here.
-<p>
-Reloading preferences reloads the configured file; invalid data retains the
-last valid configuration and logs a diagnostic. The retired versioned schema,
-malformed rules, unsupported tags and executable reader constructs are rejected.
-Only the <code>#re</code> data reader is allowed. There is no automatic project
-config discovery or legacy <code>.clj</code> config evaluation.
+Some modes have their own guides:
+<ul>
+<li><a href="mode-clojure.html">Clojure Mode</a></li>
+<li><a href="mode-lisp.html">Lisp Mode</a></li>
+<li><a href="mode-markdown.html">Markdown Mode</a></li>
+<li><a href="mode-xml.html">XML Mode</a></li>
+</ul>
 <p>
 When a file is first opened, j does its best to detect what kind of file it is
 and open it using the appropriate mode. Except for archives and image files,
@@ -132,9 +74,6 @@ the file. These are j's internal defaults:
 </pre>
 In the current implementation, case is ignored. Note that by default, .h
 files are opened in C++ mode rather than C mode.
-<p>
-Markdown mode, with its tasks, links, outline, folding and hidden markup,
-is described in <a href="markdownmode.html">Markdown Mode</a>.
 <p>
 You can customize this behavior by supplying different values for these
 regular expressions in your <a href="preferences.html">preferences</a> file.

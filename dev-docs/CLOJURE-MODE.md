@@ -385,6 +385,35 @@ merely narrate the code, restate names or duplicate nearby documentation.
     paired antagonistic review rounds. Fix P1/P2 findings; record remaining P3s.
     Comments remain subject to the concise WHY/invariant rule above. Commit the
     accepted follow-up before starting slices 4–5; Phase 1 stays in progress.
+- **Mode documentation follow-up — accepted:** extract the Clojure guide to
+  `doc/mode-clojure.html`. Existing Lisp, Markdown and XML guides use
+  `doc/mode-<language>.html`; retain the generic Modes overview, keyboard edit
+  modes and the unrelated Lisp/Java interoperability topic.
+  - Acceptance: preserve all language-topic content and anchors; update overview,
+    contents and inbound links without compatibility stubs. Short descriptions
+    remain in the overview until they warrant a dedicated topic.
+  - Acceptance: verify actual rendered navigation, local targets and distribution
+    inclusion. Complete three paired antagonistic review rounds, fix major
+    findings, record minor findings and commit the accepted documentation slice.
+  - Round 1: both reviews identified P2 `id`-only headings that j's own help
+    viewer cannot target. Replaced them with named anchors; all seven fail
+    before and resolve to the exact rendered headings after, using `WebLoader`.
+    Configuration details are now subsections of one configuration section.
+  - Browser checks cover 117 local links across six pages, with no missing
+    targets or anchors. The real distribution copy rule includes the four new
+    topic names and CSS, without obsolete topic files.
+  - Recorded pre-existing P3s: incomplete Clojure filename/preference listings,
+    website-relative docs requiring deployment layout, and stale ignored
+    distribution output. Renames preserve the three existing guides byte-for-byte;
+    the historical changelog's encoding is unchanged.
+  - Round 2: both reviewers report correct, zero unresolved P1/P2. Browser
+    navigation reaches all four guides from both Contents and Modes and returns
+    through Top. Named section links render without overflow; native reference
+    offsets match all seven headings. The new Clojure topic is explicitly
+    included in staging/commit scope.
+  - Round 3: both reviewers accept, zero unresolved P1/P2. All three paired
+    review rounds and browser/native-loader/distribution-copy checks are complete.
+    Pre-existing P3s remain recorded above; no language behavior changed.
 - **Phase 1, slice 5 — planned:** separate EDN file mode over the shared
   reader infrastructure, with data-only formatting, indentation and editing.
   Follows slice 4; no EDN mode implementation has started.
