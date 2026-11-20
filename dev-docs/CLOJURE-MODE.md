@@ -25,7 +25,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
-| 3 | 3 — nREPL client and REPL buffer | Not started | Requires Phase 1; includes protected input/source view and protocol acceptance. |
+| 3 | 3 — nREPL client and REPL buffer | In progress — slice 1 accepted; slice 2 next | 1,426 module tests pass. Language-neutral nREPL connection and Clojure session policy, bounded framing/journal, three paired review rounds and packaged real-server checks are complete. Project connections/consoles, protected REPL editing and source/dialect routing remain in slices 2–4. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
@@ -608,6 +608,106 @@ merely narrate the code, restate names or duplicate nearby documentation.
     tests pass now. Earlier accepted P3s remain recorded in their slice entries.
     Phase 1 is accepted; Phase 3 is next. Phase 1p electric pairing and Phase 2
     structural commands remain separate, unstarted phases.
+- **Phase 3, slice 1 — accepted:** extension-local asynchronous nREPL
+  transport/session API. Wire utilities, a language-neutral nREPL connection
+  and Clojure session policy have explicit separate ownership.
+  - Acceptance: UTF-8 byte framing, fragmented/consecutive messages, malformed
+    input and bounded decoding; two independent clone sessions, capability
+    discovery and reliable namespace metadata without synthetic user evals.
+  - Acceptance: connection-wide unique IDs, interleaved user/tooling streams,
+    exactly-once terminal futures, late/orphan output, stdin/interrupt
+    acknowledgements and persistent versus explicit evaluation namespaces.
+  - Acceptance: nonblocking connect/write/close, bounded pending work,
+    handshake failure/timeout and every termination path; graceful close
+    releases both server sessions when reachable.
+  - Acceptance: configurable bounded trace/output retention with explicit
+    cursor gaps and truncation, including a million-message hidden consumer.
+    Trace-off does not hide output or diagnostics. Fake TCP servers and a
+    pinned real JVM nREPL smoke exercise the delivered API.
+  - No editor commands, project manager or REPL editing are advertised in
+    this slice. No global `LanguageClient`/`Session` registration, ABCL changes
+    or runtime dependencies. Three sequential paired antagonistic rounds
+    cover each delivered step; repair P1/P2, record P3 and keep concise
+    WHY/invariant comments before committing the accepted slice.
+  - Wire utilities are delivered: all 34 isolated bencode/journal tests pass,
+    including seeded nested Unicode round-trips, malformed/truncated input,
+    byte/depth limits, concurrent batch reads and million-message retention
+    with tracing on/off. A real nREPL 1.3.0 / Clojure 1.11.3 socket smoke
+    passes clone, describe, Unicode eval and close; trace-off retains output.
+    Real target-session metadata confirms explicit-namespace evaluation does
+    not change the persistent namespace.
+  - Design clarification: follow [Conjure's nREPL module](https://github.com/Olical/conjure/blob/main/fnl/conjure/remote/nrepl.fnl)
+    in separating remote protocol
+    machinery from language policy. `NreplConnection` owns TCP, framing,
+    request IDs, pending callbacks, raw message delivery and clone cleanup;
+    `NreplSession` owns user/tooling roles, namespaces and Clojure requests.
+    The connection has no Clojure forms, namespaces, dialects or editor types.
+    Both initially ship in this extension; no speculative core runtime SPI or
+    unused transport implementations are added.
+  - Initial extraction check: 65 isolated tests passed, including four neutral
+    connection tests compiled without `NreplSession` or editor classes.
+    They exercise arbitrary operations and clone counts, streamed versus
+    terminal results, serialized shutdown delivery and reserved control
+    capacity under ordinary request saturation.
+  - Regressions cover the earlier combined-class P2s: disconnect cannot
+    overtake an in-flight callback, and handshake timeout still releases
+    clone IDs learned during cleanup. A new failing regression exposed
+    event-consumer exceptions suppressing `DONE`; each typed delivery is
+    now isolated. Internal describe/clone terminals stay out of user events.
+  - The extracted API also passes the pinned real-server smoke: Unicode,
+    isolated user/tooling value history, persistent and temporary namespaces,
+    two stdin waits, blank line versus EOF, interrupt, source load and
+    authoritative post-load namespace metadata. An independent `ls-sessions`
+    query confirms both owned clones are released after `closed()`.
+    Fresh paired reviews of the extracted code are recorded below.
+  - Extracted round 1: one P2, fixed. An unpaired surrogate or oversized
+    outgoing frame previously aborted the healthy connection and skipped
+    clone cleanup. Writer-side sizing/Unicode validation now rejects only
+    that request before any socket bytes, without whole-frame buffering.
+    Both cases failed before and pass after repair; unrelated work and
+    subsequent requests still complete and graceful close releases clones.
+  - Follow-through regressions repair rejected stdin losing its blocked
+    evaluation and prevent late error acknowledgements restoring a finished
+    wait. Failed loads also refresh namespace metadata while connected.
+    A real Clojure metadata smoke reproduced and fixed the P3 source-column
+    offset: editor columns remain zero-based; nREPL gets one-based columns.
+    All 69 isolated slice tests pass after these repairs.
+  - Recorded P3s from round 1: a late clone future can win the race with
+    local close; an already-delivered `DONE` can race a close-failed future;
+    fatal JVM errors in I/O loops do not settle stages; valid large frames
+    have object-count heap amplification beyond their wire-byte bound.
+    These failure transitions have no permanent regression yet, but packaged
+    runtime smoke now verifies refused connect and an actual socket reset
+    during a write: exactly one ordered termination, with no later output.
+    Source line/column/file metadata is likewise checked on the real server
+    rather than pinning copied wire fields.
+  - Extracted round 2: both reviewers accept all four production classes;
+    zero P1/P2. Additional recorded P3s: overlapping low-level stdin sends
+    can temporarily restore a superseded wait; a post-load describe may
+    race a newer eval namespace observation; load invalidation has no
+    unknown-namespace event, so callers re-read the namespace on submission
+    and completion. Wire-coordinate and rejected-load repairs have real
+    server smoke rather than permanent fake-server copying assertions.
+    A redundant private `Snippet.full()` wrapper is a minor style note.
+  - Current verification: 1,426 Clojure-module tests pass, including 69 slice
+    tests; six neutral connection tests compile/run without session or
+    editor classes. All seven extension jars build, and core remains clean
+    at 1,231 classes. Packaged real-server checks cover invalid-input retry,
+    invalid-load namespace recovery, source coordinates and prior protocol
+    behavior; an independent query again confirms both clones are released.
+  - Extracted round 3: both reviewers accept all four classes and their
+    tests with zero P1/P2. Adopted both reviewers' identical P3 guard:
+    follow-up describe requires `raw.accepted()`, so unsupported or
+    backpressured loads do not send an unrelated namespace event. The
+    existing missing-operation regression failed before and passes after
+    this repair. Accepted loads rejected by encoding still refresh state,
+    as the packaged real-server smoke confirms.
+  - Additional recorded P3: `DISCONNECTED` may arrive while a pending
+    request's failure continuation is still finishing; every request still
+    settles exactly once. Async consumers retain connection ownership.
+    The other recorded P3s remain nonblocking. Final module, packaging,
+    isolation and real-server checks above pass after the final repair.
+    Slice 1 is accepted; Phase 3 remains open, with slice 2 next.
 
 ### Phase 1 work slices
 
@@ -636,6 +736,37 @@ explanatory paragraph, without a `Co-Authored-By` trailer.
 
 Do not advertise Phase 1 as delivered merely because its reader or initial
 syntax slice is available. Its pair table stays empty until Phase 1p.
+
+### Phase 3 work slices
+
+Phase 3 remains open until all four slices and the phase-level acceptance
+pass. Apply the same three sequential paired review rounds and post-repair
+pair rule after each delivered step and slice, then commit accepted slices.
+
+1. **Transport/session API — accepted:** dependency-free bencode, bounded journal,
+   asynchronous socket ownership, two server sessions, request routing,
+   output/control events, namespace observations and bounded termination.
+   Prove the API against fake servers and a pinned real JVM server; this is
+   usable protocol behavior, not editor command registration.
+2. **Project connection and consoles:** extension-owned project client,
+   canonical project discovery/associations, endpoint hints and explicit
+   connect/disconnect, runtime profiles, ABCL coexistence, bounded output and
+   protocol-message consoles with batched EDT delivery. No implicit launch
+   or borrowed project connection.
+3. **Protected interactive REPL:** buffer-owned CODE/RAW_STDIN edit ranges,
+   audited core mutation paths and transcript-write undo rebasing; separate
+   editable source view, formatter/matching, prompts, Enter/Ctrl-J/Tab,
+   history, streaming output and two-window/replay behavior. Keep typed pairs
+   disabled without the separate Phase 1p acceptance.
+4. **Source evaluation and dialect gate:** exact region/defn/last-form/file
+   selection, rich comments/discards, captured context, per-session dialect
+   classification/invalidation and verify/declaration commands. Install the
+   automatic-routing gate before exposing source evaluation. Finish the full
+   fake/real-server, editor, ABCL coexistence and phase-level review acceptance.
+
+These slices partition implementation, not the Phase 3 specification below.
+Deferred UI/protection/dialect checks remain mandatory in their named slices;
+accepting the transport API alone never marks Phase 3 delivered.
 
 ## What others do
 
@@ -795,8 +926,10 @@ extensions/clojure/
     org/armedbear/j/extension/clojure/
       ClojureExtension.java       ; owns its client locally; registers clj commands
       NreplClient.java            ; extension-local connections by project dir
-      NreplSession.java           ; local socket/session protocol API, clone/describe/eval
-      Bencode.java                ; encode/decode
+      NreplConnection.java        ; language-neutral nREPL RPC and TCP lifecycle
+      NreplSession.java           ; Clojure user/tooling sessions and namespace policy
+      Bencode.java                ; UTF-8 framing
+      NreplJournal.java           ; bounded protocol/output retention
       NreplOps.java               ; typed wrappers: complete, info, eldoc, ...
       NreplMessages.java          ; *nrepl-messages* log buffer
   test/
@@ -1809,15 +1942,40 @@ reads and consecutive messages without assuming line boundaries; EOF
 mid-frame is a connection failure. Test accented text, CJK, supplementary
 characters and multibyte characters split across read chunks.
 
-**Extension-local protocol API.** `NreplSession` owns the socket, reader,
-pending requests and server-side user/tooling session IDs. Expose async
-eval/load, interrupt, stdin and close operations plus ordered stream
-events. `NreplClient` manages these connections by project key. Core has
+**Extension-local protocol API.** `NreplConnection` owns the socket, reader,
+request IDs, pending requests and ordered raw messages. It contains no
+Clojure namespace, dialect, source-form or editor-buffer policy.
+`NreplSession` uses it to own the server-side user/tooling sessions, namespace
+observations and async eval/load, interrupt and stdin operations.
+`NreplClient` manages these language sessions by project key. Core has
 no caller for a Clojure `LanguageClient`/`Session` implementation in this
 design; do not require those interfaces or add unused sync/classpath
 methods merely to resemble ABCL. Reuse suitable request/result value
 types if helpful; a future SPI adapter needs an actual consumer and
 separate scope, not global registration.
+
+`NreplConnection.connect` returns immediately; `connected()` means TCP is
+ready, not that a language handshake has completed. `request(fields,
+onResponse)` accepts arbitrary nREPL operations, snapshots request data and
+assigns IDs. The global observer receives live raw frames; the request
+observer receives matched frames until `done`, and `result()` retains only
+the terminal frame rather than an unbounded stream. `closed()` settles after
+socket cleanup and the termination observer. Message and termination
+observers run serially on connection workers and must return promptly;
+Swing consumers enqueue work on the EDT.
+
+`NreplSession.ready()` additionally requires separate user/tooling clones
+and their capabilities. Namespace state comes only from server metadata;
+internal clone/describe replies do not become user completion events.
+`Bencode` owns framing and `NreplJournal` owns bounded diagnostics/output;
+neither depends on the language adapter.
+Evaluation positions retain editor conventions: one-based source lines and
+zero-based columns, converted to one-based nREPL columns at submission.
+Rejected input preserves a blocked input wait for retry; callers handling a
+failed stdin request reconcile `inputWaiting(role)`. Load submission clears
+the known namespace without emitting an unknown-namespace event: consumers
+re-read `namespace(role)` on submission and completion, and retain unknown
+state if no authoritative follow-up metadata arrives.
 
 Key connections by canonical project directory. Phase 3 finds the nearest
 `deps.edn`, `project.clj`, `shadow-cljs.edn` or `bb.edn` marker; launcher

@@ -1,5 +1,4 @@
-;; The clojure extension: the Clojure reader and, later, Clojure mode.
-;; It needs nothing beyond core (see ../../build.clj).
+;; Clojure runs in the connected nREPL server, not in the editor.
 {:paths []
 
  :mvn/repos
