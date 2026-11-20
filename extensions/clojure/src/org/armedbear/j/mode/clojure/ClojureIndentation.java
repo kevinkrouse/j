@@ -45,7 +45,7 @@ final class ClojureIndentation implements Mode.IndentationScope, ClojureIndentat
     }
 
     private Buffer buffer;
-    private ClojureMode mode;
+    private Mode mode;
     private Formatter owner;
     private ClojureFormatter primary;
     private ClojureIndex index;
@@ -67,7 +67,10 @@ final class ClojureIndentation implements Mode.IndentationScope, ClojureIndentat
     private long characterVisits;
     private int changedLines;
 
-    ClojureIndentation(ClojureMode mode, Buffer buffer, ClojureIndentSpec spec) {
+    /** Pin indentation and comment settings independently of Clojure preferences. */
+    static final ClojureIndentSpec DATA_SPEC = ClojureIndentSpec.parse("{:indents {}}");
+
+    ClojureIndentation(Mode mode, Buffer buffer, ClojureIndentSpec spec, boolean dataOnly) {
         this.buffer = buffer;
         this.mode = mode;
         enabled = spec.indentationEnabled();
@@ -76,7 +79,9 @@ final class ClojureIndentation implements Mode.IndentationScope, ClojureIndentat
         generation = buffer.getFormatterGeneration();
         tabWidth = buffer.getTabWidth();
         revision = buffer.getTextRevision();
-        if (owner == null || buffer.getMode() != mode || Thread.currentThread().isInterrupted()) {
+        // A primary formatter left over from the other policy would lay out code as data or vice versa.
+        if (owner == null || buffer.getMode() != mode || Thread.currentThread().isInterrupted()
+                || owner instanceof ClojureFormatter formatter && formatter.isDataOnly() != dataOnly) {
             aborted = true;
             return;
         }
@@ -105,9 +110,10 @@ final class ClojureIndentation implements Mode.IndentationScope, ClojureIndentat
                 return;
             }
             String filename = buffer.getFile() == null ? "" : buffer.getFile().getName();
-            String dialect = filename.regionMatches(true, Math.max(0, filename.length() - 5), ".cljs", 0, 5)
+            String dialect = dataOnly ? null
+                    : filename.regionMatches(true, Math.max(0, filename.length() - 5), ".cljs", 0, 5)
                     ? "cljs" : "clj";
-            model = new ClojureIndentationModel(index, spec, dialect);
+            model = new ClojureIndentationModel(index, spec, dialect, dataOnly);
             buildRows();
             if (!aborted)
                 buildAnchors();

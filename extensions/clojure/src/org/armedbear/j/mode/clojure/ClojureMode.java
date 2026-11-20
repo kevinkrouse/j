@@ -93,7 +93,7 @@ public final class ClojureMode extends AbstractMode implements Mode {
     public IndentationScope prepareIndentation(Buffer buffer) {
         if (!buffer.isWriteLocked())
             throw new IllegalStateException("Indentation preparation requires the buffer write lock");
-        return new ClojureIndentation(this, buffer, INDENTS.current());
+        return new ClojureIndentation(this, buffer, INDENTS.current(), false);
     }
 
     @Override
@@ -105,7 +105,7 @@ public final class ClojureMode extends AbstractMode implements Mode {
             Thread.currentThread().interrupt();
             return buffer.getIndentation(line);
         }
-        try (ClojureIndentation scope = new ClojureIndentation(this, buffer, INDENTS.current())) {
+        try (ClojureIndentation scope = new ClojureIndentation(this, buffer, INDENTS.current(), false)) {
             return scope.getCorrectIndentation(line, buffer);
         }
         finally {

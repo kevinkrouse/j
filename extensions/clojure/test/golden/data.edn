@@ -1,0 +1,18 @@
+; data, never operators or definitions
+nil true false 42 -7 3.5M 6.02e23
+plain app/name :key :app/key
+(when ready
+ ordinary-data
+ (defn value [x]
+  x))
+{:paths ["src" "test"], :nested #{:a :b}
+ :list (with-open [x resource]
+        body)}
+#inst "2026-01-01T00:00:00Z"
+#uuid "00000000-0000-0000-0000-000000000000"
+#demo/payload {:name "unknown tag" :items [one two]}
+#_#demo/ignored (defn hidden [])
+[\( \] \newline \u00e9 \o101 "quote: \" and slash: \\"]
+"multiline
+  literal []{}() ; data
+end"

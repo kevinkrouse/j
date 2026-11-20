@@ -56,8 +56,24 @@ public final class ClojureFormatter extends Formatter {
     private volatile ClojureIndexProvider provider;
     private volatile ClojureIndentation.Cost lastIndentationCost;
 
+    private final boolean dataOnly;
+
     public ClojureFormatter(Buffer buffer) {
+        this(buffer, false);
+    }
+
+    ClojureFormatter(Buffer buffer, boolean dataOnly) {
         this.buffer = buffer;
+        this.dataOnly = dataOnly;
+    }
+
+    boolean isDataOnly() {
+        return dataOnly;
+    }
+
+    // A code/data policy must match the installed mode, so a formatter outliving a switch never publishes.
+    private boolean policyMatchesMode() {
+        return dataOnly ? buffer.getMode() instanceof EdnMode : buffer.getMode() instanceof ClojureMode;
     }
 
     void indentationFinished(ClojureIndentation.Cost cost) {
@@ -71,7 +87,7 @@ public final class ClojureFormatter extends Formatter {
 
     ClojureIndexProvider indexProvider() {
         synchronized (ownership) {
-            if (disposed || buffer.getFormatter() != this || !(buffer.getMode() instanceof ClojureMode))
+            if (disposed || buffer.getFormatter() != this || !policyMatchesMode())
                 return null;
             if (provider == null)
                 provider = new ClojureIndexProvider(buffer, this);
@@ -105,7 +121,7 @@ public final class ClojureFormatter extends Formatter {
 
     @Override
     public boolean parseBuffer() {
-        if (disposed || !(buffer.getMode() instanceof ClojureMode))
+        if (disposed || !policyMatchesMode())
             return false;
         boolean[] changed = {false};
         // Writers parse reentrantly; never hold parseLock while waiting for their text lock.
@@ -182,13 +198,33 @@ public final class ClojureFormatter extends Formatter {
         return true;
     }
 
-    private static LineData scan(String text, int flags, Frame entering) {
+    private LineData scan(String text, int flags, Frame entering) {
         ClojureLineScanner.Result result = ClojureLineScanner.scan(text, flags);
-        SemanticCursor cursor = new SemanticCursor(entering);
+        // Data faces depend only on lexical state, not nesting or pending code prefixes.
+        SemanticCursor cursor = dataOnly ? null : new SemanticCursor(entering);
         List<StyledSpan> styled = new ArrayList<>(result.spans().size());
         for (ClojureLineScanner.Span span : result.spans())
-            styled.add(new StyledSpan(span.start(), span.end(), cursor.consume(text, span)));
-        return new LineData(text, flags, entering, cursor.freeze(), result.nextState(), List.copyOf(styled));
+            styled.add(new StyledSpan(span.start(), span.end(),
+                    cursor == null ? lexicalFormat(span.role(), true) : cursor.consume(text, span)));
+        return new LineData(text, flags, dataOnly ? ROOT : entering, cursor == null ? ROOT : cursor.freeze(),
+                result.nextState(), List.copyOf(styled));
+    }
+
+    private static int lexicalFormat(ClojureTokenRole role, boolean dataOnly) {
+        if (role.isPrefix() || role == ClojureTokenRole.SET_LITERAL)
+            return READER;
+        return switch (role) {
+            case COMMENT -> COMMENT;
+            case STRING, REGEX -> STRING;
+            case CHARACTER -> CHARACTER;
+            case KEYWORD -> KEYWORD;
+            case NUMBER -> NUMBER;
+            case BOOLEAN, NIL -> CONSTANT;
+            // Percent-prefixed symbols have no argument-literal meaning in data.
+            case ARG -> dataOnly ? TEXT : READER;
+            case INVALID -> ERROR;
+            default -> TEXT;
+        };
     }
 
     private static final class SemanticCursor {
@@ -265,16 +301,7 @@ public final class ClojureFormatter extends Formatter {
                 pending = new Prefix(kind, kind == METADATA, pending);
                 return READER;
             }
-            int format = switch (role) {
-                case STRING, REGEX -> STRING;
-                case CHARACTER -> CHARACTER;
-                case KEYWORD -> KEYWORD;
-                case NUMBER -> NUMBER;
-                case BOOLEAN, NIL -> CONSTANT;
-                case ARG -> READER;
-                case INVALID -> ERROR;
-                default -> TEXT;
-            };
+            int format = lexicalFormat(role, false);
             boolean symbol = role == ClojureTokenRole.SYMBOL || role == ClojureTokenRole.QUALIFIED_SYMBOL;
             if (opener == '(' && target()) {
                 if (values == 0 && symbol) {
@@ -354,7 +381,7 @@ public final class ClojureFormatter extends Formatter {
     @Override
     public FormatTable getFormatTable() {
         if (formatTable == null) {
-            formatTable = new FormatTable("ClojureMode");
+            formatTable = new FormatTable(dataOnly ? "EdnMode" : "ClojureMode");
             formatTable.addEntryFromPrefs(TEXT, "text");
             formatTable.addEntryFromPrefs(COMMENT, "comment");
             formatTable.addEntryFromPrefs(STRING, "string");

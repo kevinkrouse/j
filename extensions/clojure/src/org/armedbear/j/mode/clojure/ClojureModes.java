@@ -28,6 +28,16 @@ public final class ClojureModes implements ModeProvider {
                 ".+\\.clj[sc]?$",
                 List.of("clj", "cljs", "cljc"),
                 List.of("clojure", "clj", "cljs", "cljc")
+            ),
+            new ModeDescriptor(
+                0,
+                EdnMode.NAME,
+                EdnMode.class,
+                EdnMode::create,
+                true,
+                ".+\\.edn$",
+                List.of(),
+                List.of("edn")
             )
         );
     }

@@ -51,13 +51,29 @@ final class ClojureIndentationModel {
     private final boolean[] unmatched;
     private final ClojureNamespaceEnvironment environment;
     private final ClojureIndentSpec spec;
-    private final Map<String, boolean[]> selectorMatches = new HashMap<>();
+    private final Map<String, boolean[]> selectorMatches;
     private int nextContext = 1;
 
-    ClojureIndentationModel(ClojureIndex index, ClojureIndentSpec spec, String dialect) {
+    private final boolean dataOnly;
+
+    ClojureIndentationModel(ClojureIndex index, ClojureIndentSpec spec, String dialect, boolean dataOnly) {
         this.index = index;
         this.spec = spec;
+        this.dataOnly = dataOnly;
+        if (dataOnly) {
+            // Data alignment needs only opener columns: no namespace environment, plans or rule tables.
+            forms = null;
+            plans = null;
+            formContexts = depths = slots = null;
+            ancestors = null;
+            contextMatches = null;
+            unmatched = null;
+            environment = null;
+            selectorMatches = null;
+            return;
+        }
         forms = index.logicalForms();
+        selectorMatches = new HashMap<>();
         environment = spec.entries().isEmpty() ? null : ClojureNamespaceEnvironment.from(forms, dialect);
         List<ClojureForm> all = index.forms();
         plans = new Plan[all.size()];
@@ -126,6 +142,8 @@ final class ClojureIndentationModel {
 
     int indentation(ClojureForm form, int sourceOffset, Columns columns) {
         int opener = columns.column(form.open().index());
+        if (dataOnly)
+            return opener + 1;
         Plan plan = plans[form.formIndex()];
         if (plan.collection)
             return opener + 1;

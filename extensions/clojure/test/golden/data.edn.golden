@@ -1,0 +1,66 @@
+mode EDN
+
+## format
+1: comment"; data, never operators or definitions"
+2: constant"nil" text" " constant"true" text" " constant"false" text" " number"42" text" " number"-7" text" " number"3.5M" text" " number"6.02e23"
+3: text"plain" text" " text"app/name" text" " keyword":key" text" " keyword":app/key"
+4: text"(" text"when" text" " text"ready"
+5: text" " text"ordinary-data"
+6: text" " text"(" text"defn" text" " text"value" text" " text"[" text"x" text"]"
+7: text"  " text"x" text")" text")"
+8: text"{" keyword":paths" text" " text"[" string""src"" text" " string""test"" text"]" text", " keyword":nested" text" " punctuation"#" text"{" keyword":a" text" " keyword":b" text"}"
+9: text" " keyword":list" text" " text"(" text"with-open" text" " text"[" text"x" text" " text"resource" text"]"
+10: text"        " text"body" text")" text"}"
+11: punctuation"#inst" text" " string""2026-01-01T00:00:00Z""
+12: punctuation"#uuid" text" " string""00000000-0000-0000-0000-000000000000""
+13: punctuation"#demo/payload" text" " text"{" keyword":name" text" " string""unknown tag"" text" " keyword":items" text" " text"[" text"one" text" " text"two" text"]" text"}"
+14: punctuation"#_" punctuation"#demo/ignored" text" " text"(" text"defn" text" " text"hidden" text" " text"[" text"]" text")"
+15: text"[" string"\(" text" " string"\]" text" " string"\newline" text" " string"\u00e9" text" " string"\o101" text" " string""quote: \" and slash: \\"" text"]"
+16: string""multiline"
+17: string"  literal []{}() ; data"
+18: string"end""
+
+## indent
+1: 0
+2: 0
+3: 0
+4: 0
+5: 1
+6: 1
+7: 2
+8: 0
+9: 1
+10: 8
+11: 0
+12: 0
+13: 0
+14: 0
+15: 0
+16: 0
+17: 2
+18: 0
+
+## tags
+
+## comment
+; ; data, never operators or definitions
+; nil true false 42 -7 3.5M 6.02e23
+; plain app/name :key :app/key
+; (when ready
+;  ordinary-data
+;  (defn value [x]
+;   x))
+; {:paths ["src" "test"], :nested #{:a :b}
+;  :list (with-open [x resource]
+;         body)}
+; #inst "2026-01-01T00:00:00Z"
+; #uuid "00000000-0000-0000-0000-000000000000"
+; #demo/payload {:name "unknown tag" :items [one two]}
+; #_#demo/ignored (defn hidden [])
+; [\( \] \newline \u00e9 \o101 "quote: \" and slash: \\"]
+; "multiline
+;   literal []{}() ; data
+; end"
+
+## uncomment
+(restored)

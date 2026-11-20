@@ -25,7 +25,7 @@ public class ClojureIndentationResolutionTest {
                 for (int i = 0; i < row; ++i)
                     line = line.next();
                 try (ClojureIndentation scope = new ClojureIndentation(mode, harness.buffer(),
-                        ClojureIndentSpec.parse(configuration))) {
+                        ClojureIndentSpec.parse(configuration), false)) {
                     result[0] = scope.getCorrectIndentation(line, harness.buffer());
                 }
             });

@@ -36,7 +36,7 @@ public class ClojureIndentationLifecycleTest {
     private static int configured(Buffer buffer, int row, ClojureIndentSpec spec) {
         int[] result = new int[1];
         buffer.withWriteLock(() -> {
-            try (ClojureIndentation scope = new ClojureIndentation((ClojureMode) buffer.getMode(), buffer, spec)) {
+            try (ClojureIndentation scope = new ClojureIndentation(buffer.getMode(), buffer, spec, false)) {
                 result[0] = scope.getCorrectIndentation(line(buffer, row), buffer);
             }
         });

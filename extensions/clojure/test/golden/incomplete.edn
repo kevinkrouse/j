@@ -1,0 +1,7 @@
+; malformed data stays editable
+[one ) two]
+{:odd}
+\u00e
+#demo/pending
+["unfinished
+ literal ( ]

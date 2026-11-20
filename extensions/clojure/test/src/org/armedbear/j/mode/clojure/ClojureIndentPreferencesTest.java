@@ -36,7 +36,7 @@ public class ClojureIndentPreferencesTest {
             int[] result = new int[1];
             harness.buffer().withWriteLock(() -> {
                 Line line = harness.buffer().getFirstLine().next();
-                try (ClojureIndentation scope = new ClojureIndentation(mode, harness.buffer(), spec)) {
+                try (ClojureIndentation scope = new ClojureIndentation(mode, harness.buffer(), spec, false)) {
                     result[0] = scope.getCorrectIndentation(line, harness.buffer());
                 }
             });

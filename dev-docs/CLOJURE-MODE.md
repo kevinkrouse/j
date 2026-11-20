@@ -24,7 +24,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | Order | Phase | Progress | Evidence / remaining work |
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
-| 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | In progress — slices 1–3 accepted; slice 3 config migration in progress; slices 4–5 pending | Previous checks pass core 3,319, Clojure 703 and other extensions 72; 1,206 core classes are isolated. Replace the custom indentation schema and evaluator with cljfmt-compatible configuration and native rule semantics before accepting the follow-up. EDN mode remains planned as slice 5, after shared editing. |
+| 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Not started | Requires Phase 1; includes protected input/source view and protocol acceptance. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
@@ -557,9 +557,57 @@ merely narrate the code, restate names or duplicate nearby documentation.
     per-keystroke work. A wrap may repair an existing parent arity defect;
     preserving unrelated defects does not require retaining a repaired one.
     Phase 1 remains in progress pending slice 5 and phase-level acceptance.
-- **Phase 1, slice 5 — planned:** separate EDN file mode over the shared
+- **Phase 1, slice 5 — accepted:** separate EDN file mode over the shared
   reader infrastructure, with data-only formatting, indentation and editing.
-  Follows slice 4; no EDN mode implementation has started.
+  Shared formatter/layout policy and the EDN adapter/routing are independent
+  implementation steps. Both reuse the same tolerant incremental reader;
+  neither initializes a runtime, custom data readers or Clojure preferences.
+  - Acceptance follows the seven EDN checks below: separate file/name/fence
+    routing, lexical goldens, real data-only editing/indentation paths,
+    formatter lifecycle and stale-publication guards, prepared-region cost,
+    negative code capabilities and actual editor/fence smoke.
+  - Three sequential paired antagonistic review rounds follow each delivered
+    implementation step. Fix P1/P2, record P3, keep only short WHY/invariant
+    comments, then commit the accepted slice before starting another.
+  - Both implementation steps are delivered. EDN has an independent
+    descriptor and `AbstractMode` adapter; its formatter and prepared layout
+    share reader ownership with Clojure but use an explicit data policy.
+    All 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass.
+    The umbrella `bb test-extensions` attempt timed out after 300 seconds in
+    its core-suite prerequisite; the extension suites were then run directly.
+  - Actual editor smoke opens `deps.edn` as EDN, indents a code-looking list
+    at the data column (Col 12), inserts a newline and undoes it, deletes and
+    restores a character literal, marks nested data and renders an EDN
+    Markdown fence. Screenshots confirm ordinary symbol faces and data layout.
+    A separate smoke invokes six direct Lisp source commands on tagged EDN
+    data and confirms ABCL remains uninitialized.
+  - Round 1: both independent reviewers accept both steps, with no P1/P2.
+    Minor repairs remove code-only semantic cursor/frame work from EDN
+    rendering, make the fixed-settings comment and test name precise, compare
+    embedded font style as well as color, and cover deletion/undo in an
+    unclosed collection. Data cache reuse now depends only on lexical state.
+  - Follow-up smoke confirms all 4,999 unchanged EDN lines reuse their
+    styled-line cache after a top-level nesting edit. Core isolation remains
+    clean at 1,231 classes. The EDN guide renders without horizontal overflow,
+    is linked from Modes and Contents, and all three native help anchors load.
+  - Round 2: both independent reviewers accept both steps with no P1/P2.
+    Its carried-string coverage gap is closed by a passing regression:
+    opening a quote repaints later data as string content; closing it repaints
+    ordinary data faces again. The final module run passes 1,357 tests.
+    Actual editor JVM initialization logs show `ClojureModes` and `EdnMode`
+    initialize, but neither `ClojureMode` nor `ClojureIndentPreferences` does.
+    The packaged editor/fence smoke passes again after the cache repair.
+  - Round 3: both independent reviewers accept both implementation steps,
+    slice 5's seven acceptance checks and Phase 1 integration, with no P1/P2.
+    The EDN guide now states that comment-only lines retain their indentation.
+    Recorded P3: the separate adapters duplicate motion bindings, identifier
+    predicates and lock-scoped indentation entry points; keeping EDN free of
+    inherited code behavior is the deliberate tradeoff. The current full core
+    suite is unverified because of the recorded timeout; core implementation
+    is unchanged, the prior 3,321-test run passed, and all 163 affected core
+    tests pass now. Earlier accepted P3s remain recorded in their slice entries.
+    Phase 1 is accepted; Phase 3 is next. Phase 1p electric pairing and Phase 2
+    structural commands remain separate, unstarted phases.
 
 ### Phase 1 work slices
 
@@ -1395,7 +1443,7 @@ load time. Test the same shared command in Lisp, Scheme and Clojure,
 with the extension absent/present and in both extension load orders.
 Core commands continue to use the active mode's implementation.
 
-**EDN mode — Phase 1, slice 5 (planned).** Implement `EdnMode` as a separate
+**EDN mode — Phase 1, slice 5 (accepted).** Implement `EdnMode` as a separate
 `AbstractMode` adapter in this extension. Reuse the tolerant incremental
 reader/index, lexical scanning, syntax iteration and shared motion/editing
 helpers with a mode-owned data policy; do not fork the parser or inherit
@@ -1499,8 +1547,8 @@ and balanced source selections; partial `(foo` is refused by both paths.
 
 ### Phase 2: structural editing
 
-j's Vim `(` and `)` are sentence motions, not sexp motions. Keep their
-existing meaning. `%` and bracket text objects remain distinct from
+j's Vim `(` and `)` are overridden to be sexp motions similar to `vim-sexp`.
+`%` and bracket text objects remain distinct from
 Phase 1's shared Clojure-aware sexp commands through `ClojureForms`.
 What Clojure users expect on top, from paredit/Cursive/vim-sexp:
 

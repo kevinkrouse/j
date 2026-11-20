@@ -1,0 +1,33 @@
+mode EDN
+
+## format
+1: comment"; malformed data stays editable"
+2: text"[" text"one" text" " text")" text" " text"two" text"]"
+3: text"{" keyword":odd" text"}"
+4: string"\u00e"
+5: punctuation"#demo/pending"
+6: text"[" string""unfinished"
+7: string" literal ( ]"
+
+## indent
+1: 0
+2: 0
+3: 0
+4: 0
+5: 0
+6: 0
+7: 1
+
+## tags
+
+## comment
+; ; malformed data stays editable
+; [one ) two]
+; {:odd}
+; \u00e
+; #demo/pending
+; ["unfinished
+;  literal ( ]
+
+## uncomment
+(restored)

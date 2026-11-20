@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>J User's Guide - EDN Mode</title>
+<LINK REL="stylesheet" HREF="j.css" TYPE="text/css">
+</head>
+<body>
+<a href="contents.html">Top</a>
+<hr>
+<h1>EDN Mode</h1>
+<hr>
+<p>
+EDN mode comes from the Clojure <a href="extensions.html">extension</a> that
+ships with j. Files ending in <code>.edn</code>, including
+<code>deps.edn</code>, <code>bb.edn</code> and <code>shadow-cljs.edn</code>,
+open in this separate mode. Markdown fences named <code>edn</code> use the same
+data highlighting. General mode selection is described in
+<a href="modes.html">Modes</a>.
+
+<h2><a name="data">Data, Not Source Code</a></h2>
+<p>
+Symbols remain ordinary data, even in lists headed by <code>defn</code>,
+<code>when</code> or <code>with-open</code>. There are no operator or definition
+faces, definition tags, namespace inference or code completion. Source
+expression lookup and Lisp source-evaluation commands do not interpret an EDN
+buffer as executable code. Ordinary text editing, search and word expansion
+remain available.
+<p>
+Known and unknown tagged values retain their source spelling. The editor does
+not invoke tag readers, load project reader functions or initialize a Clojure
+runtime. Its tolerant reader supports incomplete editing input; EDN mode is
+not a strict whole-file EDN validator.
+
+<h2><a name="indentation">Indentation</a></h2>
+<p>
+Tab, Enter, Indent Region and indented paste align every collection as data,
+including lists and tagged payloads. Continuation values start one column
+after the collection's opening delimiter:
+<pre>
+(when ready
+ body)
+</pre>
+<p>
+Clojure macro indentation preferences, including
+<code>ClojureMode.indentSpec</code>, do not affect EDN layout. Indentation
+preserves the contents of multiline literals. Comment-only lines retain their
+existing indentation, including with Tab and Indent Region; their whitespace
+can still be edited manually. Switching between Clojure and EDN replaces the
+previous mode's layout policy and clears its definition tags.
+
+<h2><a name="editing">Navigation and Safe Editing</a></h2>
+<p>
+The shared expression commands use reader boundaries, including tagged values
+and nested collections. Commas and discarded data are skipped between motion
+targets; incomplete or malformed forms are not complete targets.
+<table>
+<tr><th>Key</th><th>Command</th></tr>
+<tr><td>Ctrl Alt F</td><td><a href="commands.html#forwardSexp">forwardSexp</a></td></tr>
+<tr><td>Ctrl Alt B</td><td><a href="commands.html#backwardSexp">backwardSexp</a></td></tr>
+<tr><td>Ctrl Alt Space</td><td><a href="commands.html#markSexp">markSexp</a></td></tr>
+<tr><td>Ctrl Alt D</td><td><a href="commands.html#downList">downList</a></td></tr>
+<tr><td>Ctrl Alt U</td><td><a href="commands.html#backwardUpList">backwardUpList</a></td></tr>
+</table>
+<p>
+Backspace and Delete use the same
+<a href="mode-clojure.html#character-deletion">character-literal boundaries</a>
+as Clojure mode. Removing the backslash from <code>\(</code> removes the whole
+literal rather than exposing its parenthesis. Partial-token selection endpoints
+expand on deletion, with one undo step. Nonempty column-selection deletion and
+replacement are refused; unavailable reader context also refuses deletion.
+<p>
+<a href="commands.html#insertParentheses">insertParentheses</a> wraps a
+selection only when its reader and surrounding collection boundaries permit
+it, preserving selection direction and one-step undo. Comment and string-body
+selections follow their literal boundaries. Automatic electric pairing remains
+disabled; delimiter matching and rainbow highlighting are available.
+</body>
+</html>
