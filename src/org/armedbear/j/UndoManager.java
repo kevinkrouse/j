@@ -62,4 +62,38 @@ public final class UndoManager extends javax.swing.undo.UndoManager {
             edits.add(compoundEdit);
         }
     }
+
+    /**
+     * Shift every pending record's saved line geometry for an insertion of
+     * {@code delta} lines before line {@code fromLine}, recursing into compound
+     * edits. A protected buffer inserts asynchronous transcript output above
+     * its live input without an undo record; the records describing that input
+     * must move down so their saved line numbers and saved whole-buffer line
+     * counts stay correct when undo or redo later runs.
+     *
+     * @return the number of records that could not be rebased (fold snapshots
+     *         or unknown kinds), so the caller can avoid leaving them pending
+     *         across the transcript write
+     */
+    public synchronized int rebasePending(int fromLine, int delta) {
+        int unrebased = 0;
+        for (UndoableEdit edit : edits)
+            unrebased += rebaseEdit(edit, fromLine, delta);
+        return unrebased;
+    }
+
+    private static int rebaseEdit(UndoableEdit edit, int fromLine, int delta) {
+        if (edit instanceof RebaseableCompoundEdit compound) {
+            int unrebased = 0;
+            for (UndoableEdit child : compound.children())
+                unrebased += rebaseEdit(child, fromLine, delta);
+            return unrebased;
+        }
+        if (edit instanceof RebasableUndoEdit rebasable)
+            return rebasable.rebaseLines(fromLine, delta) ? 0 : 1;
+        // A record kind that cannot be rebased (a fold snapshot whose saved
+        // geometry encodes whole-buffer layout) or a foreign compound edit
+        // whose children cannot be enumerated.
+        return 1;
+    }
 }

@@ -185,8 +185,15 @@ public final class VimActions {
      * the caret is pulled back onto a character: after A, u rests on the last
      * one and CTRL-R just past it. Weak keys, so a change that falls off the
      * undo list takes its entry with it.
+     *
+     * <p>The owning buffer is stored with the position so a protected buffer's
+     * transcript write can rebase just its own entries: inserting output lines
+     * above the live input moves the caret's line, and a stale number would
+     * pull CTRL-R's caret onto the wrong line.
      */
-    private static final Map<UndoableEdit, int[]> undonePlaces =
+    private record UndonePlace(java.lang.ref.WeakReference<Buffer> buffer, int line, int offset) {}
+
+    private static final Map<UndoableEdit, UndonePlace> undonePlaces =
         new WeakHashMap<>();
 
     private static void noteUndoneAt(Editor editor) {
@@ -199,7 +206,25 @@ public final class VimActions {
         if (edit == null || edit instanceof UndoBoundary)
             return;
         editor.getBuffer().renumber();
-        undonePlaces.put(edit, new int[] { dot.lineNumber(), dot.getOffset() });
+        undonePlaces.put(edit, new UndonePlace(
+                new java.lang.ref.WeakReference<>(editor.getBuffer()), dot.lineNumber(), dot.getOffset()));
+    }
+
+    /**
+     * Shift the cached CTRL-R caret for {@code buffer} down by {@code delta}
+     * lines when {@code delta} lines are inserted before line {@code fromLine}.
+     * A protected buffer calls this alongside its undo rebase so a transcript
+     * write above the live input does not leave CTRL-R pointing at a stale
+     * line.
+     */
+    public static void rebaseUndonePlaces(Buffer buffer, int fromLine, int delta) {
+        if (buffer == null || delta == 0)
+            return;
+        for (Map.Entry<UndoableEdit, UndonePlace> entry : undonePlaces.entrySet()) {
+            UndonePlace place = entry.getValue();
+            if (place.buffer().get() == buffer && place.line() >= fromLine)
+                entry.setValue(new UndonePlace(place.buffer(), place.line() + delta, place.offset()));
+        }
     }
 
     private static void moveToUndonePlace(Editor editor) {
@@ -207,13 +232,13 @@ public final class VimActions {
         if (undo == null)
             return;
         final UndoableEdit edit = undo.lastRedone();
-        final int[] at = edit == null ? null : undonePlaces.get(edit);
-        if (at == null)
+        final UndonePlace place = edit == null ? null : undonePlaces.get(edit);
+        if (place == null)
             return;
-        final Line line = editor.getBuffer().getLine(at[0]);
+        final Line line = editor.getBuffer().getLine(place.line());
         if (line == null)
             return;
-        editor.setDot(line, Math.min(at[1], line.length()));
+        editor.setDot(line, Math.min(place.offset(), line.length()));
         editor.moveCaretToDotCol();
     }
 
@@ -248,6 +273,15 @@ public final class VimActions {
         boolean keepSpaces
     ) {
         final Position dot = editor.getDot();
+        if (dot == null)
+            return;
+        // The join reaches down `joins` lines; refuse before mutating if any
+        // of them is protected transcript.
+        Line last = dot.getLine();
+        for (int i = 0; i < joins && last.next() != null; i++)
+            last = last.next();
+        if (!VimInputHandler.editAllowed(editor, dot.getLine(), 0, last, last.length()))
+            return;
         final int joinedAt = dot != null ? dot.getLineLength() : 0;
         final int modCount = editor.getBuffer().getModCount();
         Lines.join(editor, joins, keepSpaces);
@@ -281,6 +315,10 @@ public final class VimActions {
             return;
         final Line line = dot.getLine();
         final int offset = dot.getOffset();
+        // The shift rewrites the line's indentation, so the whole line is
+        // the footprint: refuse it on protected text.
+        if (!VimInputHandler.editAllowed(editor, line, 0, line, line.length()))
+            return;
         final int delta = Lines.shiftToMultiple(
             editor,
             line,
@@ -462,6 +500,11 @@ public final class VimActions {
         // when the line is too short.
         final Line line = dot.getLine();
         final int start = dot.getOffset();
+        int replaceEnd = start;
+        for (int i = 0; i < ctx.count; i++)
+            replaceEnd = CodePoints.next(line, replaceEnd);
+        if (!VimInputHandler.editAllowed(editor, line, start, line, replaceEnd))
+            return;
         if (
             !CaretCommands.replaceChars(
                 editor,
@@ -568,6 +611,17 @@ public final class VimActions {
             return;
 
         final boolean after = ctx.arg("after");
+        // The insertion point must be editable. A charwise put after the caret
+        // lands on the next code point; a linewise or blockwise put lands at
+        // the caret's line (or the line below, which for a contiguous live
+        // input is still inside it). Refuse before the compound edit opens.
+        Position insertAt = dot;
+        if (after && register.type() == VimRegisters.Type.CHARWISE
+                && dot.getOffset() < dot.getLineLength())
+            insertAt = new Position(dot.getLine(), CodePoints.next(dot.getLine(), dot.getOffset()));
+        if (!VimInputHandler.editAllowed(editor, insertAt, insertAt))
+            return;
+
         final StringBuilder text = new StringBuilder();
         for (int i = 0; i < ctx.count; i++)
             text.append(register.text());
@@ -861,11 +915,15 @@ public final class VimActions {
         final Line line = dot.getLine();
         final int offset = dot.getOffset();
         if (offset >= line.length()) {
+            if (!VimInputHandler.editAllowed(editor, line, line.length(), line, line.length()))
+                return;
             editor.insertString(String.valueOf(c));
             noteReplaced(editor, state, VimState.APPENDED);
             return;
         }
         final int was = line.getText().codePointAt(offset);
+        if (!VimInputHandler.editAllowed(editor, line, offset, line, CodePoints.next(line, offset)))
+            return;
         final CompoundEdit edit = editor.getBuffer().beginCompoundEdit();
         try {
             final int next = CodePoints.next(line, offset);
@@ -909,6 +967,8 @@ public final class VimActions {
             editor.moveCaretToDotCol();
             return;
         }
+        if (!VimInputHandler.editAllowed(editor, line, offset, line, dot.getOffset()))
+            return;
         final CompoundEdit edit = editor.getBuffer().beginCompoundEdit();
         try {
             editor.deleteRegion(
@@ -1063,6 +1123,8 @@ public final class VimActions {
         final VimRange range = VimVisual.take(editor, ctx.state);
         if (range == null || replacement == 0)
             return;
+        if (!VimInputHandler.editAllowed(editor, range))
+            return;
         if (range.block != null) {
             final String with = new String(Character.toChars(replacement));
             range.block.transform(
@@ -1146,6 +1208,10 @@ public final class VimActions {
         final Line first = block.getFirstLine();
         final Line last = block.getLastLine();
         final int col = block.getStartCol();
+        // The block delete and put rewrite the covered lines in full, so the
+        // footprint is those lines, not just the column span.
+        if (!VimInputHandler.editAllowed(editor, first, 0, last, last.length()))
+            return;
         final CompoundEdit edit = editor.getBuffer().beginCompoundEdit();
         try {
             VimOperators.recordCaret(editor);

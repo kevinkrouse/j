@@ -143,7 +143,7 @@ public final class ClojureCommands {
      * window (which has no file). Otherwise the key comes from the buffer's
      * local file. Remote files have no local project.
      */
-    private static Optional<String> projectKeyFor(Editor editor) {
+    public static Optional<String> projectKeyFor(Editor editor) {
         Buffer buffer = editor.getBuffer();
         if (buffer instanceof ClojureConsole) {
             String key = ((ClojureConsole) buffer).projectKey();

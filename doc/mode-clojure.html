@@ -88,6 +88,35 @@ is not evaluated.
 Automatic electric pairing is currently disabled in Clojure mode; delimiter
 matching and rainbow highlighting remain available.
 
+<h2><a name="repl">Interactive REPL</a></h2>
+<p>
+<code>cljShowRepl</code> opens the current project's interactive REPL in the
+panel. It runs on the project's nREPL connection; see
+<a href="extensions.html">Extensions</a> for connecting. The REPL is a
+protected buffer: the transcript above the prompt is immutable, and edits are
+confined to the live input below it. Commands that would reach the transcript
+(comment, wrap, replace, renumber, sort, kill across the boundary) are refused
+rather than corrupting the session.
+<p>
+Keys in the live input:
+<ul>
+<li>Enter: submit the input for evaluation.</li>
+<li>Ctrl Enter or Ctrl J: insert a newline for a multi-line form.</li>
+<li>Tab: reindent the current line from the reader context.</li>
+<li>Ctrl P / Ctrl N: recall the previous / next submitted input.</li>
+<li>Ctrl D: send end-of-input (EOF) when the input is empty.</li>
+<li>Ctrl Alt C: interrupt the running evaluation.</li>
+<li>Escape: clear the typed input back to the prompt. It does not close the
+REPL.</li>
+</ul>
+<p>
+Unlike help and output buffers, the REPL does not close on <code>q</code>: the
+letter is typed into the input. Closing the panel retires the REPL; reopening
+it with <code>cljShowRepl</code> restores the transcript and a fresh prompt.
+While the runtime awaits raw stdin, the prompt switches to a raw input area
+that accepts text without pairing, indentation or completion.
+<p>
+
 <h2><a name="configuration">Indentation Configuration</a></h2>
 <p>
 To configure macro indentation, set <code>ClojureMode.indentSpec</code> in your

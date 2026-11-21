@@ -362,7 +362,8 @@ public final class ReplaceDialog extends AbstractDialog implements TextListener 
                 editor.getDot().moveTo(pos);
                 if (replacement.isMultilinePattern())
                     SearchCommands.markFoundPattern(editor, replacement);
-                replacement.replaceOccurrence();
+                if (!replacement.replaceOccurrence())
+                    break;
             }
             if (replacement.restrictToSelection() && replacement.getRegion() != null) {
                 editor.addUndo(SimpleEdit.MOVE);

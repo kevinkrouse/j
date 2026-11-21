@@ -26,10 +26,18 @@ import static org.armedbear.j.Constants.*;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
 
-public final class UndoRemoveLine extends AbstractUndoableEdit implements UndoableEdit {
+public final class UndoRemoveLine extends AbstractUndoableEdit implements UndoableEdit, RebasableUndoEdit {
     private final boolean insertBefore;
     private final PreState preState;
     private PostState postState;
+
+    @Override
+    public boolean rebaseLines(int fromLine, int delta) {
+        preState.rebaseLines(fromLine, delta);
+        if (postState != null)
+            postState.rebaseLines(fromLine, delta);
+        return true;
+    }
 
     public UndoRemoveLine(Editor editor, boolean insertBefore) {
         this.insertBefore = insertBefore;
@@ -84,12 +92,17 @@ public final class UndoRemoveLine extends AbstractUndoableEdit implements Undoab
     }
 
     private class PreState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
         final Line line;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+        }
 
         PreState(Editor editor) {
             final Line dotLine = editor.getDotLine();
@@ -147,11 +160,16 @@ public final class UndoRemoveLine extends AbstractUndoableEdit implements Undoab
     }
 
     private class PostState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+        }
 
         PostState(Editor editor) {
             final Line dotLine = editor.getDotLine();

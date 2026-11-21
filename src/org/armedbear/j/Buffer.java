@@ -772,6 +772,29 @@ public class Buffer extends SystemBuffer {
         return readOnly || forceReadOnly;
     }
 
+    /**
+     * Whether the transient close shortcuts ({@code q}, Escape) close this
+     * buffer. Transient buffers — help, output, results — close on those
+     * keys. A protected interactive buffer the user types into overrides
+     * this to stay open, so a {@code q} in the input or an Escape does not
+     * kill the session.
+     */
+    public boolean closesOnTransientShortcuts() {
+        return isTransient();
+    }
+
+    /**
+     * The buffer-owned edit-boundary policy consulted by the core mutation
+     * coordinators before any partial edit or undo record. Ordinary buffers
+     * return {@link EditInputPolicy#ORDINARY}; a protected buffer such as an
+     * interactive REPL confines edits to its live input area and switches it
+     * between code and raw-stdin behavior. The returned policy must be a
+     * stable, thread-safe snapshot of the current input state.
+     */
+    public EditInputPolicy getEditInputPolicy() {
+        return EditInputPolicy.ORDINARY;
+    }
+
     private boolean busy;
 
     public synchronized final boolean isBusy() {
@@ -2460,6 +2483,23 @@ public class Buffer extends SystemBuffer {
         return undoManager;
     }
 
+    /**
+     * Shift every pending undo record's saved line geometry for an insertion
+     * of {@code delta} lines before line {@code fromLine}, recursing into
+     * compound edits. A protected buffer uses this to keep pending input edits
+     * valid when asynchronous transcript output is inserted above the live
+     * input without an undo record.
+     *
+     * @return the number of records that could not be rebased
+     */
+    public final int rebaseUndo(int fromLine, int delta) {
+        if (undoManager == null)
+            return 0;
+        if (needsRenumbering)
+            renumber();
+        return undoManager.rebasePending(fromLine, delta);
+    }
+
     public final void addEdit(UndoableEdit edit) {
         if (undoManager != null)
             undoManager.addEdit(edit);
@@ -2513,7 +2553,7 @@ public class Buffer extends SystemBuffer {
 
     public CompoundEdit beginCompoundEdit() {
         if (supportsUndo) {
-            CompoundEdit compoundEdit = new CompoundEdit();
+            CompoundEdit compoundEdit = new RebaseableCompoundEdit();
             undoManager.addEdit(compoundEdit);
             return compoundEdit;
         } else

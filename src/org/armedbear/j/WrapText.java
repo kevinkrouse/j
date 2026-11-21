@@ -190,6 +190,12 @@ public final class WrapText {
     }
 
     private void processRegion(Region r, String prefix, boolean wrap) {
+        // A protected buffer confines edits to its live input: refuse a wrap
+        // whose region reaches the transcript or the prompt text. The region
+        // is computed here (paragraph/quoted-text span), so the check must
+        // be here too, not at the command entry.
+        if (!editor.checkEditAllowed(r.getBegin(), r.getEnd()))
+            return;
         // Remember original contents of region.
         final String before = r.toString();
 
@@ -202,7 +208,7 @@ public final class WrapText {
 
         // Save undo information before detabbing region (which may also move
         // dot).
-        CompoundEdit compoundEdit = new CompoundEdit();
+        CompoundEdit compoundEdit = new RebaseableCompoundEdit();
         compoundEdit.addEdit(new UndoMove(editor));
         editor.setMark(null);
 

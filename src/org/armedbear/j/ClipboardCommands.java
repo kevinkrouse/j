@@ -121,6 +121,8 @@ public final class ClipboardCommands {
                 // A hard update is only necessary if the region spans a line
                 // boundary.
                 boolean hard = editor.getDotLine() != editor.getMarkLine();
+                if (!editor.checkEditAllowed())
+                    return;
                 if (editor.isColumnSelection()) {
                     Region r = new Region(editor);
                     killedColumn = r.toString();
@@ -158,6 +160,9 @@ public final class ClipboardCommands {
             // No selection.  Use current line.
             final Line dotLine = editor.getDotLine();
             final Line nextLine = dotLine.next();
+            if (!editor.checkEditAllowed(dotLine, 0,
+                    nextLine != null ? nextLine : dotLine, nextLine != null ? 0 : dotLine.length()))
+                return;
 
             // Last line is a special case.
             if (nextLine == null) {
@@ -409,6 +414,8 @@ public final class ClipboardCommands {
     }
 
     private static void pasteInternal(Editor editor, String toBeInserted, boolean leavePasteSelected) {
+        if (!editor.checkEditAllowed())
+            return;
         final Display display = editor.getDisplay();
         final Mode mode = editor.getBuffer().getMode();
         CompoundEdit compoundEdit = editor.beginCompoundEdit();
@@ -509,10 +516,19 @@ public final class ClipboardCommands {
     // A block at the caret's column, one piece a line, as Block.put does it;
     // the caret ends after the last piece.
     private static void pasteColumnInternal(Editor editor, String toBeInserted) {
+        if (!editor.checkEditAllowed())
+            return;
         final int col = editor.getDisplay().getAbsoluteCaretCol();
         final List<String> pieces =
             Arrays.asList(toBeInserted.split("\n", -1));
         final Line top = editor.getDotLine();
+        // The block reaches down pieces.size() lines; refuse before any row
+        // changes if it would touch protected text.
+        Line bottom = top;
+        for (int i = 1; i < pieces.size() && bottom.next() != null; i++)
+            bottom = bottom.next();
+        if (!editor.checkEditAllowed(top, 0, bottom, bottom.length()))
+            return;
         Block.put(editor, top, col, pieces);
         Line last = top;
         for (int i = 1; i < pieces.size() && last.next() != null; i++)

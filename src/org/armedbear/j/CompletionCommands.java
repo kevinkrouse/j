@@ -42,6 +42,9 @@ public final class CompletionCommands {
                     || editor.getDotOffset() + suffixLength > editor.getDotLine().length())
                 return;
             editor.getBuffer().withWriteLock(() -> {
+                if (!editor.checkEditAllowed(editor.getDotLine(), editor.getDotOffset() - prefixLength,
+                        editor.getDotLine(), editor.getDotOffset() + suffixLength))
+                    return;
                 CompoundEdit edit = editor.beginCompoundEdit();
                 try {
                     editor.deleteRegion(
@@ -99,7 +102,8 @@ public final class CompletionCommands {
     /** For mode overrides that add immutable language/project/namespace context. */
     public static CompletionRequest capture(Editor editor, Map<String, String> context) {
         Buffer buffer = editor.getBuffer();
-        if (editor.getDot() == null || editor.getMark() != null || buffer.isBusy() || buffer.isReadOnly())
+        if (editor.getDot() == null || editor.getMark() != null || buffer.isBusy() || buffer.isReadOnly()
+                || !buffer.getEditInputPolicy().allowsCompletion())
             return null;
         CompletionRequest[] captured = new CompletionRequest[1];
         buffer.withReadLock(() -> {
@@ -147,6 +151,10 @@ public final class CompletionCommands {
     public static void completeAtPoint(Editor editor) {
         if (!SwingUtilities.isEventDispatchThread()) {
             SwingUtilities.invokeLater(() -> completeAtPoint(editor));
+            return;
+        }
+        if (!editor.getBuffer().getEditInputPolicy().allowsCompletion()) {
+            editor.status("No completion here");
             return;
         }
         editor.closeCaretPopup();

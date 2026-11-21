@@ -1430,7 +1430,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             mapping = buffer.getKeyMapForMode().lookup(keyChar, keyCode, modifiers);
             if (mapping != null)
                 local = true;
-            else if (event.getID() == JEvent.KEY_TYPED && keyChar == 'q' && modifiers == 0 && buffer.isTransient()) {
+            else if (event.getID() == JEvent.KEY_TYPED && keyChar == 'q' && modifiers == 0
+                    && buffer.isTransient() && buffer.closesOnTransientShortcuts()) {
                 // q closes help, results and output, in whatever mode, as
                 // the status bar says.
                 closeTransient();
@@ -1895,6 +1896,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             dot.setOffset(dotLine.length());
         }
         if (!buffer.withWriteLock(() -> {
+            if (!checkEditAllowed(dot, dot))
+                return;
             addUndo(SimpleEdit.LINE_EDIT);
             fillToCaret();
             StringBuilder sb = new StringBuilder(dotLine.substring(0, getDotOffset()));
@@ -2678,6 +2681,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             return;
         if (getMarkLine() != getDotLine() || getMarkOffset() != getDotOffset()) {
             if (!buffer.withWriteLock(() -> {
+                if (!checkEditAllowed())
+                    return;
                 Region r = new Region(this);
                 if (isColumnSelection()) {
                     deleteColumn(r);
@@ -2720,6 +2725,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     public void insertString(String toBeInserted) {
         if (toBeInserted == null || toBeInserted.length() == 0)
+            return;
+        final boolean[] allowed = {true};
+        if (!buffer.withWriteLock(() -> allowed[0] = checkEditAllowed()) || !allowed[0])
             return;
         CompoundEdit compoundEdit = beginCompoundEdit();
         try {
@@ -3416,6 +3424,56 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         if (dot == null)
             return false;
         return true;
+    }
+
+    /**
+     * Whether a user edit whose effective footprint spans {@code [start, end)}
+     * is permitted by the buffer's edit-boundary policy. Ordinary buffers
+     * always allow it. A protected buffer (an interactive REPL) confines edits
+     * to its live input area; a span touching protected transcript is refused
+     * before any mutation or undo record. Callers must invoke this under the
+     * buffer write lock, before opening a compound edit.
+     */
+    public boolean checkEditAllowed(Position start, Position end) {
+        // The policy compares line numbers; a line created earlier in this
+        // event may still carry a stale -1. Renumber when we already hold
+        // the write lock so the comparison is against current numbers.
+        if (buffer.isWriteLocked() && buffer.needsRenumbering())
+            buffer.renumber();
+        if (buffer.getEditInputPolicy().allowsEdit(start, end))
+            return true;
+        status("Cannot edit protected transcript");
+        return false;
+    }
+
+    /**
+     * Whether a user edit spanning the given line/offset endpoints is permitted.
+     * Convenience for callers that hold lines rather than positions.
+     */
+    public boolean checkEditAllowed(Line startLine, int startOffset, Line endLine, int endOffset) {
+        return checkEditAllowed(new Position(startLine, startOffset), new Position(endLine, endOffset));
+    }
+
+    /**
+     * Whether the current edit footprint is permitted. With a selection, the
+     * footprint is the whole selection span (a typed character or paste
+     * replaces it); without one, the caret. A pure insertion passes the caret.
+     */
+    public boolean checkEditAllowed() {
+        if (mark == null)
+            return checkEditAllowed(dot, dot);
+        if (isColumnSelection()) {
+            // A column selection deletes the column span on every line it
+            // covers, so the footprint is those lines in full, not just the
+            // two corner positions.
+            Line top = mark.getLine().lineNumber() <= dot.getLine().lineNumber()
+                    ? mark.getLine() : dot.getLine();
+            Line bottom = top == mark.getLine() ? dot.getLine() : mark.getLine();
+            return checkEditAllowed(top, 0, bottom, bottom.length());
+        }
+        if (mark.isBefore(dot))
+            return checkEditAllowed(mark, dot);
+        return checkEditAllowed(dot, mark);
     }
 
     public static boolean checkExperimental() {

@@ -26,11 +26,19 @@ import static org.armedbear.j.Constants.*;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
 
-public class UndoInsertString extends AbstractUndoableEdit implements UndoableEdit {
+public class UndoInsertString extends AbstractUndoableEdit implements UndoableEdit, RebasableUndoEdit {
     private final Buffer buffer;
     private final PreState preState;
     private PostState postState;
     private LineSequence lines;
+
+    @Override
+    public boolean rebaseLines(int fromLine, int delta) {
+        preState.rebaseLines(fromLine, delta);
+        if (postState != null)
+            postState.rebaseLines(fromLine, delta);
+        return true;
+    }
 
     public UndoInsertString(Editor editor) {
         buffer = editor.getBuffer();
@@ -77,16 +85,27 @@ public class UndoInsertString extends AbstractUndoableEdit implements UndoableEd
     }
 
     private class PreState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
-        final int markLineNumber;
+        int markLineNumber;
         final int markOffset;
         final int absCaretCol;
         final boolean isColumnSelection;
         final int modificationCount;
         final boolean modified;
         final Line line;
-        final int lineCount;
+        int lineCount;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+            if (markLineNumber >= fromLine)
+                markLineNumber += delta;
+            // lineCount is a whole-buffer total: the transcript insertion grew
+            // the buffer, so the total grows too, keeping the
+            // currentCount - savedCount span of the insert unchanged.
+            lineCount += delta;
+        }
 
         PreState(Editor editor) {
             dotLineNumber = editor.getDotLine().lineNumber();
@@ -149,14 +168,21 @@ public class UndoInsertString extends AbstractUndoableEdit implements UndoableEd
     }
 
     private class PostState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
-        final int markLineNumber;
+        int markLineNumber;
         final int markOffset;
         final int absCaretCol;
         final boolean isColumnSelection;
         final int modificationCount;
         final boolean modified;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+            if (markLineNumber >= fromLine)
+                markLineNumber += delta;
+        }
 
         PostState(Editor editor) {
             dotLineNumber = editor.getDotLine().lineNumber();

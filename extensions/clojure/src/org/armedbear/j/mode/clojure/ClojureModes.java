@@ -38,6 +38,16 @@ public final class ClojureModes implements ModeProvider {
                 ".+\\.edn$",
                 List.of(),
                 List.of("edn")
+            ),
+            new ModeDescriptor(
+                0,
+                ClojureReplMode.NAME,
+                ClojureReplMode.class,
+                ClojureReplMode::create,
+                false,
+                null,
+                List.of(),
+                List.of()
             )
         );
     }

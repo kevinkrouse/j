@@ -112,6 +112,8 @@ public final class IndentCommands {
             return;
 
         editor.getBuffer().withWriteLock(() -> {
+            if (!editor.checkEditAllowed(editor.getDot(), editor.getDot()))
+                return;
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
             if (editor.getMark() != null)
                 editor.deleteRegion();
@@ -161,6 +163,8 @@ public final class IndentCommands {
             editor.notSupportedForColumnSelections();
             return;
         }
+        if (!editor.getBuffer().getEditInputPolicy().allowsIndentation())
+            return; // Raw stdin: no indentation.
         if (editor.getMode().canIndent() && editor.getMark() != null) {
             Region r = new Region(editor);
             if (r.getBeginLine() == r.getEndLine())
@@ -267,6 +271,12 @@ public final class IndentCommands {
         }
         if (endLine == beginLine)
             endLine = beginLine.next();
+        // A protected buffer confines edits to its live input: refuse a
+        // comment toggle that reaches the transcript or the prompt text.
+        Position gateEndPos = editor.getBuffer().getEnd();
+        if (gateEndPos != null
+                && !editor.checkEditAllowed(beginLine, 0, gateEndPos.getLine(), gateEndPos.getOffset()))
+            return;
         // What uncomment also accepts: the comment start without its padding.
         final String bareStart = commentStart.trim();
 
@@ -356,6 +366,8 @@ public final class IndentCommands {
             return;
         if (!editor.getMode().canIndent())
             return; // No change.
+        if (!editor.getBuffer().getEditInputPolicy().allowsIndentation())
+            return; // Raw stdin: no indentation.
         if (!editor.getBuffer().withWriteLock(() -> {
             if (editor.getBuffer().needsParsing()) {
                 if (editor.getFormatter().parseBuffer())
@@ -472,11 +484,16 @@ public final class IndentCommands {
         final Display display = editor.getDisplay();
         if (!editor.checkReadOnly())
             return;
+        if (!editor.getBuffer().getEditInputPolicy().allowsIndentation())
+            return; // Raw stdin: no indentation.
         Region r = editor.getMark() != null ? new Region(editor) : null;
         if (r != null && (r.getBeginOffset() != 0 || r.getEndOffset() != 0))
             return; // If a block is marked, it must be a block of full lines.
         editor.getBuffer().withWriteLock(() -> {
             if (r == null) {
+                if (!editor.checkEditAllowed(editor.getDotLine(), 0,
+                        editor.getDotLine(), editor.getDotLine().length()))
+                    return;
                 CompoundEdit compoundEdit = editor.beginCompoundEdit();
                 int dotCol = editor.getDotCol();
                 int oldIndent = editor.getBuffer().getIndentation(editor.getDotLine());
@@ -498,6 +515,9 @@ public final class IndentCommands {
                 editor.getBuffer().modified();
             } else {
                 // If a block is marked, it must be a block of full lines.
+                if (!editor.checkEditAllowed(r.getBeginLine(), 0,
+                        r.getEndLine(), r.getEndLine().length()))
+                    return;
                 CompoundEdit compoundEdit = editor.beginCompoundEdit();
                 Position saved = new Position(editor.getDot());
                 Line line = r.getBeginLine();
@@ -551,6 +571,12 @@ public final class IndentCommands {
     }
 
     public static void justOneSpace(Editor editor) {
+        // The whitespace it collapses is on the caret line; refuse it when
+        // that line is protected, so the insert after the (refused) delete
+        // cannot land on the prompt or transcript.
+        if (!editor.checkEditAllowed(editor.getDotLine(), 0,
+                editor.getDotLine(), editor.getDotLine().length()))
+            return;
         try {
             editor.getBuffer().lockWrite();
         }

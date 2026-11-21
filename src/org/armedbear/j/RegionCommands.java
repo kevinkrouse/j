@@ -65,6 +65,8 @@ public final class RegionCommands {
         final Region r = new Region(editor);
         final int tabWidth = buffer.getTabWidth();
         if (!buffer.withWriteLock(() -> {
+            if (!editor.checkEditAllowed(r.getBegin(), r.getEnd()))
+                return;
             detabOrEntabRegion(editor, buffer, r, entab, tabWidth);
         }))
             return;
@@ -87,7 +89,7 @@ public final class RegionCommands {
         boolean entab,
         int tabWidth
     ) {
-        CompoundEdit compoundEdit = new CompoundEdit();
+        CompoundEdit compoundEdit = new RebaseableCompoundEdit();
         compoundEdit.addEdit(new UndoMove(editor));
         boolean changed = false;
         final Line beginLine = r.getBeginLine();
@@ -235,6 +237,9 @@ public final class RegionCommands {
         boolean hard = editor.getDotLine() != editor.getMarkLine();
 
         buffer.withWriteLock(() -> {
+            final Region check = new Region(editor);
+            if (!editor.checkEditAllowed(check.getBegin(), check.getEnd()))
+                return;
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
             editor.addUndo(SimpleEdit.MOVE);
             final Region r = new Region(editor);
@@ -361,6 +366,9 @@ public final class RegionCommands {
             return;
         }
         try {
+            if (!editor.checkEditAllowed(region.getBeginLine(), 0,
+                    region.getEndLine().previous(), region.getEndLine().previous().length()))
+                return;
             _renumberRegion(editor, buffer, region, start);
         }
         finally {
@@ -414,7 +422,7 @@ public final class RegionCommands {
             String newText = sb.toString();
             if (!newText.equals(text)) {
                 if (compoundEdit == null) {
-                    compoundEdit = new CompoundEdit();
+                    compoundEdit = new RebaseableCompoundEdit();
                     compoundEdit.addEdit(new UndoMove(editor));
                 }
                 compoundEdit.addEdit(new UndoLineEdit(buffer, line));

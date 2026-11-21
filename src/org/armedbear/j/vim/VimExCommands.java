@@ -77,6 +77,20 @@ public final class VimExCommands {
                 || matches(name, "co", "copy")
                 || name.equals("t")) && !editor.checkReadOnly())
             throw new VimEx.BadCommand("E21: Cannot make changes");
+        // A protected buffer confines edits to its live input. A mutating Ex
+        // command whose addressed line range reaches protected transcript is
+        // refused before any change. The live input is the trailing editable
+        // range, so a range whose endpoints are both inside it is allowed;
+        // one that includes a transcript line is not.
+        if ((matches(name, "d", "delete")
+                || matches(name, "sor", "sort")
+                || matches(name, "s", "substitute")
+                || matches(name, "j", "join")
+                || matches(name, "m", "move")
+                || matches(name, "co", "copy")
+                || name.equals("t"))
+                && !exRangeAllowed(editor, command.range))
+            throw new VimEx.BadCommand("E21: Cannot make changes");
         if (name.isEmpty()) {
             // A bare range means "go to that line", which is what :42 is.
             if (command.range.given)
@@ -232,6 +246,13 @@ public final class VimExCommands {
         final int target = where.equals("0") ? 0 : VimEx.parse(editor, state, where).range.last;
         if (VimEx.lineAt(editor, command.range.first) == null || VimEx.lineAt(editor, command.range.last) == null)
             throw new VimEx.BadCommand("E16: Invalid range");
+        // The destination must be editable too: a move or copy into the
+        // protected transcript is refused, not just one from it. Target 0
+        // inserts above the first line.
+        final int destLine = target == 0 ? 1 : target;
+        final Line dest = VimEx.lineAt(editor, destLine);
+        if (dest != null && !VimInputHandler.editAllowed(editor, dest, 0, dest, dest.length()))
+            throw new VimEx.BadCommand("E21: Cannot make changes");
 
         final boolean done = move
                 ? Lines.moveLines(editor, command.range.first, command.range.last, target)
@@ -525,6 +546,29 @@ public final class VimExCommands {
      */
     private static boolean matches(String typed, String required, String full) {
         return typed.length() >= required.length() && full.startsWith(typed) && typed.startsWith(required);
+    }
+
+    /**
+     * Whether a mutating Ex command's addressed line range is allowed by the
+     * buffer's edit-boundary policy. The range is 1-based; the policy works
+     * on positions. A range whose endpoints both fall inside the live input
+     * is allowed; one that reaches a protected transcript line is refused.
+     * An ordinary buffer always allows it.
+     */
+    private static boolean exRangeAllowed(Editor editor, VimEx.Range range) {
+        // An ordinary buffer always allows it: its own range validation
+        // reports E16 for a range past the end. A protected REPL buffer
+        // reports CODE or RAW_STDIN even with no live input, so it never
+        // takes this shortcut.
+        if (editor.getBuffer().getEditInputPolicy().mode() == org.armedbear.j.EditInputPolicy.Mode.ORDINARY)
+            return true;
+        int first = Math.max(1, range.first);
+        int last = Math.max(first, range.last);
+        Line firstLine = VimEx.lineAt(editor, first);
+        Line lastLine = VimEx.lineAt(editor, last);
+        if (firstLine == null || lastLine == null)
+            return false;
+        return VimInputHandler.editAllowed(editor, firstLine, 0, lastLine, lastLine.length());
     }
 
     // --------------------------------------------------------------- go to

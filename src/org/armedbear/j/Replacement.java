@@ -66,11 +66,26 @@ public class Replacement extends Search {
         return replacementCount;
     }
 
-    public void replaceOccurrence() {
+    public boolean replaceOccurrence() {
         final Buffer buffer = editor.getBuffer();
+        final boolean[] replaced = {false};
         buffer.withWriteLock(() -> {
             final Line dotLine = editor.getDotLine();
             final int dotOffset = editor.getDotOffset();
+            // A protected buffer confines edits to its live input: refuse a
+            // replacement whose match reaches the transcript or the prompt
+            // text. The match span is checked before any undo record.
+            if (isMultilinePattern()) {
+                Region match = new Region(editor);
+                if (!editor.checkEditAllowed(match.getBegin(), match.getEnd()))
+                    return;
+            } else {
+                int matchLen = isRegularExpression()
+                        ? getMatch().group().length()
+                        : getPatternLength();
+                if (!editor.checkEditAllowed(dotLine, dotOffset, dotLine, dotOffset + matchLen))
+                    return;
+            }
             if (isMultilinePattern()) {
                 Debug.assertTrue(isRegularExpression());
                 Debug.assertTrue(editor.getMark() != null);
@@ -129,7 +144,9 @@ public class Replacement extends Search {
                 buffer.modified();
             }
             ++replacementCount;
+            replaced[0] = true;
         });
+        return replaced[0];
     }
 
     // No editor, no region, no undo, does not set buffer's modified flag.

@@ -82,7 +82,12 @@ public final class ConfirmReplacementDialog extends AbstractDialog {
     }
 
     private void yes() {
-        replacement.replaceOccurrence();
+        if (!replacement.replaceOccurrence()) {
+            // The match is in protected text: stop rather than re-offer it.
+            editor.status("Replacement refused: protected text");
+            dispose();
+            return;
+        }
         replacement.getEditor().updateDisplay();
         Position pos = replacement.find(editor.getBuffer(), editor.getDot());
         if (pos == null) {
@@ -169,7 +174,10 @@ public final class ConfirmReplacementDialog extends AbstractDialog {
             }
             if (replacement.isMultilinePattern())
                 SearchCommands.markFoundPattern(editor, replacement);
-            replacement.replaceOccurrence();
+            // A refused match (protected text) leaves the caret unmoved, so
+            // the search would return the same position forever: stop.
+            if (!replacement.replaceOccurrence())
+                break;
         }
         editor.addUndo(SimpleEdit.MOVE);
         editor.getDot().moveTo(saved);

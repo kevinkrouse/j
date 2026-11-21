@@ -155,6 +155,44 @@ public class ClojureRuntimeTest {
         }
     }
 
+    @Test
+    void replBufferReceivesRoutedEventsAndIsRetiredOnDisconnect() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplClient.Handle handle = d.runtime.connect("proj", server.endpoint());
+                handle.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                ClojureReplBuffer repl = d.runtime.replConsole("proj").orElseThrow();
+                repl.showPrompt("user");
+                NreplSession.Request eval = handle.session().eval(NreplSession.Role.USER,
+                        new NreplSession.Evaluation("(println \"hi\")"));
+                server.send(FakeNreplServer.reply(server.next("eval"),
+                        Map.of("out", "hi\n", "value", "nil", "status", List.of("done"))));
+                eval.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                d.drainAll();
+                String rendered = text(repl);
+                assertTrue(rendered.contains("hi"), "stdout routed to repl: " + rendered);
+                assertTrue(rendered.contains("nil"), "value routed to repl: " + rendered);
+                // The done event cleared evaluating and re-showed the prompt.
+                assertFalse(repl.isEvaluating());
+                assertTrue(repl.hasLiveInput());
+                // Disconnect retires the repl buffer.
+                repl.relink();
+                d.runtime.disconnect("proj");
+                handle.session().closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+                d.drainAll();
+                assertFalse(Editor.getBufferList().contains(repl),
+                        "the repl buffer is retired on disconnect");
+                repl.transcriptWrite("late\n");
+                assertFalse(text(repl).contains("late"),
+                        "the retired repl drops late writes");
+            }
+            finally {
+                d.runtime.close();
+            }
+        }
+    }
+
     private static int occurrences(String haystack, String needle) {
         int count = 0;
         for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length()))

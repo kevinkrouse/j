@@ -26,11 +26,21 @@ import static org.armedbear.j.Constants.*;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
 
-public class UndoLineEdit extends AbstractUndoableEdit implements UndoableEdit {
+public class UndoLineEdit extends AbstractUndoableEdit implements UndoableEdit, RebasableUndoEdit {
     private final Buffer buffer;
-    private final int changeLineNumber;
+    private int changeLineNumber;
     private final State preState;
     private State postState;
+
+    @Override
+    public boolean rebaseLines(int fromLine, int delta) {
+        if (changeLineNumber >= fromLine)
+            changeLineNumber += delta;
+        preState.rebaseLines(fromLine, delta);
+        if (postState != null)
+            postState.rebaseLines(fromLine, delta);
+        return true;
+    }
 
     public UndoLineEdit(Editor editor) {
         buffer = editor.getBuffer();
@@ -98,15 +108,22 @@ public class UndoLineEdit extends AbstractUndoableEdit implements UndoableEdit {
     }
 
     private class State {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
-        final int markLineNumber;
+        int markLineNumber;
         final int markOffset;
         final int absCaretCol;
         final boolean isColumnSelection;
         final int modificationCount;
         final boolean modified;
         final Line line;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+            if (markLineNumber >= fromLine)
+                markLineNumber += delta;
+        }
 
         State(Editor editor) {
             final Line dotLine = editor.getDotLine();

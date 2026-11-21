@@ -26,9 +26,17 @@ import static org.armedbear.j.Constants.*;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
 
-public final class UndoInsertLineSeparator extends AbstractUndoableEdit implements UndoableEdit {
+public final class UndoInsertLineSeparator extends AbstractUndoableEdit implements UndoableEdit, RebasableUndoEdit {
     private PreState preState;
     private PostState postState;
+
+    @Override
+    public boolean rebaseLines(int fromLine, int delta) {
+        preState.rebaseLines(fromLine, delta);
+        if (postState != null)
+            postState.rebaseLines(fromLine, delta);
+        return true;
+    }
 
     public UndoInsertLineSeparator(Editor editor) {
         preState = new PreState(editor);
@@ -76,12 +84,17 @@ public final class UndoInsertLineSeparator extends AbstractUndoableEdit implemen
     }
 
     private static class PreState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
         final Line line;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+        }
 
         PreState(Editor editor) {
             dotLineNumber = editor.getDotLine().lineNumber();
@@ -136,7 +149,14 @@ public final class UndoInsertLineSeparator extends AbstractUndoableEdit implemen
         // The line that was split, found by number rather than from where
         // the caret is when undo or redo runs: something may have moved it
         // without an undo record of its own (vim motions are not undo steps).
-        final int splitLineNumber;
+        int splitLineNumber;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+            if (splitLineNumber >= fromLine)
+                splitLineNumber += delta;
+        }
 
         PostState(Editor editor, int splitLineNumber) {
             this.splitLineNumber = splitLineNumber;

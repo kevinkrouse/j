@@ -221,9 +221,13 @@ public final class ElectricCommands {
         if (!editor.checkReadOnly())
             return;
         if (editor.getMark() != null) {
+            if (!editor.checkEditAllowed())
+                return;
             editor.getBuffer().withWriteLock(() -> EditCommands.wrapSelection(editor, '(', ')'));
             return;
         }
+        if (!editor.checkEditAllowed(editor.getDot(), editor.getDot()))
+            return;
         boolean parensRequireSpaces = editor.getBuffer().getBooleanProperty(Property.PARENS_REQUIRE_SPACES);
         CompoundEdit compoundEdit = editor.beginCompoundEdit();
         editor.fillToCaret();
@@ -253,6 +257,8 @@ public final class ElectricCommands {
         }
         if (count == 0) {
             editor.getBuffer().withWriteLock(() -> {
+                if (!editor.checkEditAllowed(editor.getDot(), pos))
+                    return;
                 CompoundEdit compoundEdit = editor.beginCompoundEdit();
                 editor.beginMotion();
                 editor.getDot().moveTo(pos);
@@ -271,6 +277,8 @@ public final class ElectricCommands {
     }
 
     public static void electricQuote(Editor editor) {
+        if (!editor.checkEditAllowed(editor.getDot(), editor.getDot()))
+            return;
         CompoundEdit compoundEdit = editor.beginCompoundEdit();
         if (editor.getDotChar() == '"') {
             editor.addUndo(SimpleEdit.MOVE);

@@ -23,6 +23,7 @@ package org.armedbear.j.mode.clojure;
 import static org.armedbear.j.Constants.*;
 
 import java.awt.event.KeyEvent;
+import java.util.List;
 import org.armedbear.j.AbstractMode;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
@@ -62,6 +63,18 @@ public final class ClojureMode extends AbstractMode implements Mode {
 
     public static ClojureMode getMode() {
         return Editor.getModeList().getModeFromModeName(NAME) instanceof ClojureMode mode ? mode : null;
+    }
+
+    /**
+     * Build a prompt-free source view of the REPL's editable input. The
+     * indentation spec is supplied here so the package-private
+     * {@link ClojureIndentSpec} stays internal; the caller passes the source
+     * lines, the display column where the first line's code begins, the
+     * source revision, the dialect and the tab width.
+     */
+    public static ClojureReplSourceView buildReplSourceView(List<String> lines, int origin,
+            long revision, String dialect, int tabWidth) {
+        return ClojureReplSourceView.build(lines, origin, revision, INDENTS.current(), dialect, tabWidth);
     }
 
     @Override

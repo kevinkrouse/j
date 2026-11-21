@@ -209,6 +209,9 @@ public final class Sort {
         }
         final Buffer buffer = editor.getBuffer();
         buffer.withWriteLock(() -> {
+            if (!editor.checkEditAllowed(region.getBeginLine(), 0,
+                    region.getEndLine().previous(), region.getEndLine().previous().length()))
+                return;
             // getEndLine() is the line after the last one selected, so the
             // last line to sort is the one before it.
             sortLines(
@@ -276,7 +279,7 @@ public final class Sort {
         final CompoundEdit outer =
             removed > 0 ? buffer.beginCompoundEdit() : null;
         try {
-            CompoundEdit compoundEdit = new CompoundEdit();
+            CompoundEdit compoundEdit = new RebaseableCompoundEdit();
             compoundEdit.addEdit(new UndoMove(editor));
             boolean changed = false;
             Line line = first;

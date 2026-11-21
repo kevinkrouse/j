@@ -122,9 +122,13 @@ public final class EditCommands {
                 final int dotOffset = editor.getDotOffset();
                 final int length = dotLine.length();
                 if (dotOffset < length) {
+                    if (!editor.checkEditAllowed(dotLine, dotOffset, dotLine, dotOffset + 1))
+                        return;
                     deleteNormalChar(editor);
                 } else if (dotOffset == length) {
                     if (dotLine.next() != null) {
+                        if (!editor.checkEditAllowed(dotLine, dotOffset, dotLine.next(), 0))
+                            return;
                         CompoundEdit compoundEdit = editor.beginCompoundEdit();
                         editor.fillToCaret();
                         editor.addUndo(SimpleEdit.DELETE_LINE_SEP);
@@ -157,6 +161,7 @@ public final class EditCommands {
             } else if (editor.getMark() != null) {
                 editor.deleteRegion();
             } else if (!editor.isPairingSuppressed()
+                    && editor.getBuffer().getEditInputPolicy().allowsPairing()
                     && ElectricPairs.deleteBoth(
                         editor.getMode(),
                         editor.getBuffer(),
@@ -165,6 +170,9 @@ public final class EditCommands {
                 // The caret sits between an empty pair: delete both as
                 // one undo step — closer first, step onto the opener,
                 // delete it.
+                if (!editor.checkEditAllowed(editor.getDotLine(), editor.getDotOffset() - 1,
+                        editor.getDotLine(), editor.getDotOffset() + 1))
+                    return;
                 CompoundEdit compoundEdit = editor.beginCompoundEdit();
                 deleteNormalChar(editor);
                 editor.getDot().moveLeft();
@@ -172,11 +180,18 @@ public final class EditCommands {
                 editor.endCompoundEdit(compoundEdit);
                 editor.moveCaretToDotCol();
             } else if (editor.getDot().getOffset() > 0) {
+                if (!editor.checkEditAllowed(editor.getDotLine(), editor.getDotOffset() - 1,
+                        editor.getDotLine(), editor.getDotOffset()))
+                    return;
                 editor.addUndo(SimpleEdit.LINE_EDIT);
                 editor.getDot().moveLeft();
                 deleteNormalChar(editor);
                 editor.moveCaretToDotCol();
             } else if (editor.getDotLine().previous() != null) {
+                if (!editor.checkEditAllowed(editor.getDotLine().previous(),
+                        editor.getDotLine().previous().length(),
+                        editor.getDotLine(), 0))
+                    return;
                 CompoundEdit compoundEdit = editor.beginCompoundEdit();
                 editor.addUndo(SimpleEdit.MOVE);
                 editor.getDot().moveTo(editor.getDotLine().previous(), editor.getDotLine().previous().length());
@@ -206,6 +221,8 @@ public final class EditCommands {
     public static void newline(Editor editor) {
         if (!editor.checkReadOnly())
             return;
+        if (!editor.checkEditAllowed())
+            return;
         CompoundEdit compoundEdit = editor.beginCompoundEdit();
         if (editor.getMark() != null)
             editor.deleteRegion();
@@ -224,6 +241,8 @@ public final class EditCommands {
         if (!editor.checkReadOnly())
             return;
         if (!editor.getBuffer().withWriteLock(() -> {
+            if (!editor.checkEditAllowed())
+                return;
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
             // The decision must see the selection the user had, not the
             // caret left after deleting it: Enter with a selection
@@ -377,6 +396,15 @@ public final class EditCommands {
             return;
         }
         try {
+            final EditInputPolicy policy = editor.getBuffer().getEditInputPolicy();
+            if (!editor.checkEditAllowed())
+                return;
+            // Raw stdin accepts the literal character only: no pairing,
+            // electric override, brace reindent or auto-newline.
+            if (!policy.allowsPairing()) {
+                plainInsert(editor, c);
+                return;
+            }
             c = editor.getMode().fixCase(editor, c);
             final Mode mode = editor.getMode();
             // The mode's own electric rule runs before the generic

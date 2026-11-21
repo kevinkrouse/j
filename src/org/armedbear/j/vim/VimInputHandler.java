@@ -1702,6 +1702,11 @@ public final class VimInputHandler implements InputHandler {
         }
         if (isEdit(operator) && !editor.checkReadOnly())
             return;
+        // The buffer's edit-boundary policy: a protected span is refused
+        // here, before the operator opens a compound edit or touches a
+        // line, so a refusal leaves no partial mutation and no undo record.
+        if (isEdit(operator) && !operatorEditAllowed(editor, operator, range))
+            return;
         if (isEdit(operator) && !replaying)
             edited = true;
         op.apply(new MotionContext(this, editor, state, count, countGiven, operator, character), range);
@@ -1853,6 +1858,43 @@ public final class VimInputHandler implements InputHandler {
     private boolean builtInOnly;
 
     // ------------------------------------------------------------ helpers
+
+    /**
+     * The buffer's edit-boundary policy for a span: false when the span
+     * touches protected text, with the reason already on the status line.
+     * A pure insertion passes the same position twice. Asked under the
+     * write lock (reentrant, so a caller holding it is fine), before any
+     * compound edit, undo record or mutation; an interrupted lock refuses.
+     */
+    static boolean editAllowed(Editor editor, Line s, int so, Line e, int eo) {
+        return editAllowed(editor, new Position(s, so), new Position(e, eo));
+    }
+
+    static boolean editAllowed(Editor editor, Position start, Position end) {
+        final boolean[] ok = { false };
+        return editor.getBuffer().withWriteLock(() -> ok[0] = editor.checkEditAllowed(start, end)) && ok[0];
+    }
+
+    /** {@link #editAllowed} for a whole range; a block takes its full lines. */
+    static boolean editAllowed(Editor editor, VimRange range) {
+        if (range.block != null) {
+            final Line first = range.block.getFirstLine();
+            final Line last = range.block.getLastLine();
+            return editAllowed(editor, first, 0, last, last.length());
+        }
+        return editAllowed(editor, range.start, range.end);
+    }
+
+    /**
+     * Whether an operator may touch {@code range}. A delete reaches the
+     * newline before a linewise range that ends the buffer, so its footprint
+     * is the delete's own; every other operator takes the range as it is.
+     */
+    private static boolean operatorEditAllowed(Editor editor, VimCommand operator, VimRange range) {
+        if (operator.getCommand().equals("delete"))
+            return VimOperators.deleteAllowed(editor, range);
+        return editAllowed(editor, range);
+    }
 
     /**
      * Escape, and the chord that has always meant it.

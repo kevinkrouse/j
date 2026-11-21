@@ -26,7 +26,7 @@ import static org.armedbear.j.Constants.*;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
 
-public class UndoDeleteRegion extends AbstractUndoableEdit implements UndoableEdit {
+public class UndoDeleteRegion extends AbstractUndoableEdit implements UndoableEdit, RebasableUndoEdit {
     private final PreState preState;
     private PostState postState;
     private final LineSequence lines;
@@ -35,7 +35,17 @@ public class UndoDeleteRegion extends AbstractUndoableEdit implements UndoableEd
     // undo and redo find by number rather than from where the caret is when
     // they run. Something may have moved it since without an undo record of
     // its own (vim motions are not undo steps).
-    private final int beginLineNumber;
+    private int beginLineNumber;
+
+    @Override
+    public boolean rebaseLines(int fromLine, int delta) {
+        if (beginLineNumber >= fromLine)
+            beginLineNumber += delta;
+        preState.rebaseLines(fromLine, delta);
+        if (postState != null)
+            postState.rebaseLines(fromLine, delta);
+        return true;
+    }
 
     public UndoDeleteRegion(Editor editor, Region r) {
         Debug.assertTrue(!editor.isColumnSelection());
@@ -93,13 +103,20 @@ public class UndoDeleteRegion extends AbstractUndoableEdit implements UndoableEd
     }
 
     private class PreState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
-        final int markLineNumber;
+        int markLineNumber;
         final int markOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+            if (markLineNumber >= fromLine)
+                markLineNumber += delta;
+        }
 
         PreState(Editor editor) {
             final Line dotLine = editor.getDotLine();
@@ -154,12 +171,17 @@ public class UndoDeleteRegion extends AbstractUndoableEdit implements UndoableEd
     }
 
     private class PostState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
         final Line line;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+        }
 
         PostState(Editor editor) {
             final Line dotLine = editor.getDotLine();

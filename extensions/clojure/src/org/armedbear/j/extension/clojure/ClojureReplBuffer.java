@@ -1,0 +1,780 @@
+/*
+ * ClojureReplBuffer.java
+ *
+ * Copyright (C) 2026 Kevin Krouse
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ */
+package org.armedbear.j.extension.clojure;
+
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.Icon;
+import org.armedbear.j.Buffer;
+import org.armedbear.j.CommandInterpreterBuffer;
+import org.armedbear.j.EditInputPolicy;
+import org.armedbear.j.Editor;
+import org.armedbear.j.Line;
+import org.armedbear.j.Position;
+import org.armedbear.j.Property;
+import org.armedbear.j.mode.clojure.ClojureReplSourceView;
+
+/**
+ * The interactive Clojure REPL buffer. It extends
+ * {@link CommandInterpreterBuffer} directly — never {@code LispShellBuffer},
+ * which Common Lisp commands find by {@code instanceof} and send to directly.
+ *
+ * <p>The buffer owns its protected input boundary, the separate language
+ * source view, the CODE/RAW_STDIN edit policy, and the transcript-write path
+ * that inserts asynchronous output above the live input while rebasing the
+ * pending undo records that describe that input. Eval activity and input-wait
+ * state live here, not in {@code Buffer.isBusy}: the dispatcher drops ordinary
+ * typed characters while that flag is set, including during {@code need-input}.
+ *
+ * <p>The live input is the trailing editable region: the prompt line (prompt
+ * text plus the first line of user code) followed by any continuation lines.
+ * Everything above the prompt line is protected transcript. The prompt line's
+ * code begins at {@code promptOrigin} display columns; its leading text is the
+ * protected prompt and is never reindented.
+ */
+public final class ClojureReplBuffer extends CommandInterpreterBuffer {
+    /** The behavior of the live input area. */
+    public enum InputMode {
+        /** Ordinary code input: pairing, indentation and completion apply. */
+        CODE,
+        /** Raw stdin: the runtime is awaiting input; no language behavior. */
+        RAW_STDIN
+    }
+
+    private final String projectKey;
+    private volatile InputMode inputMode = InputMode.CODE;
+    private volatile boolean evaluating;
+    /** The request id of the in-flight eval; DONE only finishes on a match. */
+    private volatile String pendingEvalId;
+
+    /** The prompt line: prompt text plus the first line of user input. Null when no live input. */
+    private Line promptLine;
+    /** The display column where the first input line's code begins (the prompt width). */
+    private int promptOrigin;
+    /** The versioned source view of the editable input, rebuilt on change. */
+    private volatile ClojureReplSourceView sourceView;
+
+    /** Submitted inputs, oldest first, for Ctrl-P/Ctrl-N recall. */
+    private final java.util.List<String> history = new java.util.ArrayList<>();
+    /** Recall cursor: history.size() means "at the live input, nothing recalled". */
+    private int historyIndex;
+    /** The live input stashed when recall began, restored when recall ends. */
+    private String pendingInput;
+
+    /** The recalled inputs, oldest first. */
+    public java.util.List<String> history() {
+        return java.util.Collections.unmodifiableList(history);
+    }
+
+    /** Record a submitted input for recall, resetting the recall cursor. */
+    public void addHistory(String source) {
+        if (source == null || source.isEmpty())
+            return;
+        // Collapse consecutive duplicates the way a shell does.
+        if (!history.isEmpty() && history.get(history.size() - 1).equals(source)) {
+            historyIndex = history.size();
+            return;
+        }
+        history.add(source);
+        historyIndex = history.size();
+    }
+
+    /**
+     * Recall the previous input (Ctrl-P). Returns the text to show, or null
+     * when already at the oldest entry. Stashes the live input the first
+     * time recall begins so Ctrl-N can restore it.
+     */
+    public String recallPrevious() {
+        if (history.isEmpty())
+            return null;
+        if (historyIndex == history.size())
+            pendingInput = currentInputSource();
+        if (historyIndex == 0)
+            return null;
+        historyIndex--;
+        return history.get(historyIndex);
+    }
+
+    /**
+     * Recall the next input (Ctrl-N). Returns the text to show, or null when
+     * already at the newest position. At the newest position the stashed
+     * live input is restored.
+     */
+    public String recallNext() {
+        if (historyIndex >= history.size())
+            return null;
+        historyIndex++;
+        if (historyIndex == history.size())
+            return pendingInput == null ? "" : pendingInput;
+        return history.get(historyIndex);
+    }
+
+    /** Forget the recall cursor and stash; the live input is current again. */
+    public void resetRecall() {
+        historyIndex = history.size();
+        pendingInput = null;
+    }
+
+    public ClojureReplBuffer(String projectKey) {
+        this.projectKey = projectKey;
+        type = TYPE_OUTPUT;
+        setTitle("Clojure REPL [" + projectKey + "]");
+        setTransient(true);
+        supportsUndo = true;
+        setProperty(Property.VERTICAL_RULE, 0);
+        setProperty(Property.SHOW_LINE_NUMBERS, false);
+        setProperty(Property.HIGHLIGHT_MATCHING_BRACKET, false);
+        setProperty(Property.AUTO_PASTE_LINES, false);
+        setProperty(Property.ELECTRIC_PAIRS, false);
+        org.armedbear.j.mode.clojure.ClojureReplMode replMode =
+                org.armedbear.j.mode.clojure.ClojureReplMode.getMode();
+        if (replMode != null)
+            mode = replMode;
+        setFormatterFactory(() -> new org.armedbear.j.mode.clojure.ClojureReplFormatter(this));
+    }
+
+    /**
+     * Folding is disabled: a fold snapshot's saved geometry encodes
+     * whole-buffer layout that a transcript insertion cannot rebase, so a fold
+     * must never be left pending across a transcript write. A no-op {@link
+     * org.armedbear.j.Folds} reports nothing foldable, so no line is ever
+     * hidden and {@code UndoFold} never goes pending.
+     */
+    @Override
+    public org.armedbear.j.Folds getFolds() {
+        return NO_FOLDS;
+    }
+
+    private static final org.armedbear.j.Folds NO_FOLDS = new org.armedbear.j.Folds() {
+        @Override
+        public Line[] getFoldRange(Editor editor, Line line) {
+            return null;
+        }
+
+        @Override
+        public boolean isFoldStart(Buffer buffer, Line line) {
+            return false;
+        }
+
+        @Override
+        public void foldAll(Editor editor) {
+        }
+    };
+
+    /** The last line of the buffer, or null when empty. */
+    public Line lastLine() {
+        Line line = getFirstLine();
+        if (line == null)
+            return null;
+        while (line.next() != null)
+            line = line.next();
+        return line;
+    }
+
+    public String projectKey() {
+        return projectKey;
+    }
+
+    @Override
+    public Icon getIcon() {
+        return org.armedbear.j.util.Icons.getIconFromFile("clojure");
+    }
+
+    // The mode is installed by the mode list; the buffer reports its own.
+    @Override
+    public boolean isLisp() {
+        return false;
+    }
+
+    // ------------------------------------------------------------------
+    // Edit policy
+    // ------------------------------------------------------------------
+
+    @Override
+    public EditInputPolicy getEditInputPolicy() {
+        // A stable snapshot of the current boundary and mode. The policy is
+        // consulted by the core coordinators under the write lock.
+        final Line boundary = promptLine;
+        final int origin = promptOrigin;
+        final InputMode mode = inputMode;
+        return new EditInputPolicy() {
+            @Override
+            public Mode mode() {
+                // Report the real input mode even with no live input, so a
+                // protected buffer is never mistaken for an ordinary one.
+                // allowsEdit and the allows* overrides still refuse everything
+                // while boundary is null.
+                return mode == InputMode.CODE ? Mode.CODE : Mode.RAW_STDIN;
+            }
+
+            @Override
+            public boolean allowsEdit(Position start, Position end) {
+                if (boundary == null)
+                    return false; // No live input: the transcript is all protected.
+                return withinInput(boundary, origin, start) && withinInput(boundary, origin, end);
+            }
+
+            @Override
+            public boolean allowsCompletion() {
+                return mode == InputMode.CODE && boundary != null;
+            }
+
+            @Override
+            public boolean allowsIndentation() {
+                return mode == InputMode.CODE && boundary != null;
+            }
+
+            @Override
+            public boolean allowsPairing() {
+                return mode == InputMode.CODE && boundary != null;
+            }
+
+            @Override
+            public boolean allowsStructuralEditing() {
+                return mode == InputMode.CODE && boundary != null;
+            }
+        };
+    }
+
+    /** Whether a position is at or after the editable input start. */
+    private static boolean withinInput(Line boundary, int origin, Position pos) {
+        if (pos == null)
+            return false;
+        Line line = pos.getLine();
+        if (line == boundary)
+            return pos.getOffset() >= origin;
+        // The boundary line is the first editable line; anything before it is
+        // protected transcript.
+        return line.lineNumber() > boundary.lineNumber();
+    }
+
+    // ------------------------------------------------------------------
+    // Source view
+    // ------------------------------------------------------------------
+
+    /** Rebuild the source view from the current editable input lines. */
+    public void rebuildSourceView() {
+        if (promptLine == null) {
+            sourceView = null;
+            return;
+        }
+        List<String> lines = new ArrayList<>();
+        String promptText = promptLine.getText();
+        lines.add(promptText.substring(Math.min(promptOrigin, promptText.length())));
+        for (Line line = promptLine.next(); line != null; line = line.next())
+            lines.add(line.getText());
+        String dialect = "clj";
+        sourceView = org.armedbear.j.mode.clojure.ClojureMode
+                .buildReplSourceView(lines, promptOrigin, getTextRevision(), dialect, getTabWidth());
+    }
+
+    public ClojureReplSourceView sourceView() {
+        // Rebuild lazily when the text has changed since the view was built,
+        // so typing, paste, undo and redo keep the view in step without a
+        // rebuild at every edit site. The revision is bumped by every
+        // modified(), so a mismatch means the view is stale.
+        ClojureReplSourceView v = sourceView;
+        if (v == null || v.revision() != getTextRevision() || (v == null) != (promptLine == null))
+            rebuildSourceView();
+        return sourceView;
+    }
+
+    /** The prompt line, or null when there is no live input. */
+    public Line promptLine() {
+        return promptLine;
+    }
+
+    /** The display column where the first input line's code begins. */
+    public int promptOrigin() {
+        return promptOrigin;
+    }
+
+    /**
+     * The source line index (0-based) for a physical buffer line, or -1 when
+     * the line is transcript (output, or above the live input). The prompt
+     * line is source line 0; its following lines are source lines 1..n.
+     */
+    public int sourceLineIndexOf(Line physical) {
+        if (promptLine == null || physical == null)
+            return -1;
+        if (physical == promptLine)
+            return 0;
+        int index = 1;
+        for (Line line = promptLine.next(); line != null; line = line.next(), index++)
+            if (line == physical)
+                return index;
+        return -1;
+    }
+
+    // ------------------------------------------------------------------
+    // Input mode
+    // ------------------------------------------------------------------
+
+    public InputMode inputMode() {
+        return inputMode;
+    }
+
+    public void setInputMode(InputMode mode) {
+        this.inputMode = mode;
+    }
+
+    public boolean isEvaluating() {
+        return evaluating;
+    }
+
+    /**
+     * The REPL is transient (it opens in the panel) but the user types into
+     * it, so the {@code q} close shortcut must not kill the session.
+     */
+    @Override
+    public boolean closesOnTransientShortcuts() {
+        return false;
+    }
+
+    /**
+     * Handle one session event on the EDT. Output appends as transcript above
+     * the live input; {@code need-input} switches the input area to raw stdin;
+     * {@code done} clears the evaluating state and shows the next prompt. The
+     * event carries the namespace observation for the user session.
+     */
+    public void handleEvent(NreplSession.Event event) {
+        if (killed)
+            return;
+        switch (event.kind()) {
+            case OUT:
+            case ERR:
+                transcriptWrite(event.text());
+                break;
+            case VALUE:
+                transcriptWrite(event.text() + "\n");
+                break;
+            case ERROR:
+                transcriptWrite("ERROR: " + event.text() + "\n");
+                break;
+            case NEED_INPUT:
+                inputMode = InputMode.RAW_STDIN;
+                // The runtime awaits raw stdin: make the prompt the live
+                // editable input so typed characters are accepted.
+                showLiveInput(event.text() == null || event.text().isEmpty()
+                        ? "input> " : event.text());
+                break;
+            case NAMESPACE:
+                if (event.persistentNamespace())
+                    currentNamespace = event.text();
+                break;
+            case DONE:
+                // Only the in-flight eval's DONE ends the evaluation. A DONE
+                // from a stdin or interrupt reply carries a different id and
+                // must not finish the eval early. When no eval is tracked, a
+                // DONE is stray (an idle interrupt's reply, say) and must be
+                // ignored: committing live input on it would freeze half-typed
+                // code into the transcript.
+                if (pendingEvalId != null && pendingEvalId.equals(event.requestId())) {
+                    pendingEvalId = null;
+                    evaluating = false;
+                    inputMode = InputMode.CODE;
+                    // A raw-stdin prompt left open (interrupt or EOF during a
+                    // read) must be retired before the code prompt shows, or
+                    // it becomes the code prompt.
+                    if (hasLiveInput())
+                        commitInputAsTranscript();
+                    showPrompt(currentNamespace);
+                }
+                break;
+            case DISCONNECTED:
+                evaluating = false;
+                // The abandoned eval's DONE must not match a later tracked
+                // id; clear it. A live raw-stdin prompt left open would
+                // otherwise linger as a CODE-mode input; retire it to the
+                // transcript. No new prompt: there is no session to eval.
+                pendingEvalId = null;
+                if (hasLiveInput())
+                    commitInputAsTranscript();
+                inputMode = InputMode.CODE;
+                transcriptWrite("(disconnected: " + event.text() + ")\n");
+                break;
+            default:
+                break;
+        }
+    }
+
+    private String currentNamespace = "user";
+
+    public String currentNamespace() {
+        return currentNamespace;
+    }
+
+    private volatile boolean killed;
+
+    /** The runtime's teardown: drop late events and remove the buffer from the list. */
+    public synchronized void retire() {
+        killed = true;
+        if (Editor.getBufferList().contains(this))
+            super.kill();
+    }
+
+    /** Bring a retired REPL back: clear the dead flag and re-add it to the buffer list. */
+    @Override
+    public synchronized void relink() {
+        killed = false;
+        super.relink();
+        // A REPL killed while evaluating has no live input and its eval is
+        // abandoned; give it a prompt so it is editable again. Deferred to
+        // the EDT: relink holds the monitor, and showLiveInput takes the
+        // write lock.
+        if (!hasLiveInput()) {
+            evaluating = false;
+            // The abandoned eval's DONE must not match the fresh prompt's
+            // tracked id; clear it so the strict gate ignores the late reply.
+            pendingEvalId = null;
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                if (!killed && !hasLiveInput())
+                    showPrompt(currentNamespace);
+            });
+        }
+    }
+
+    /**
+     * Escape in the REPL clears the typed live input back to the prompt; it
+     * never closes the session. The inherited {@code escape} would route to
+     * {@code escapeInternal}, which closes a transient buffer — wrong for a
+     * buffer the user is typing into.
+     */
+    @Override
+    protected void escape() {
+        Editor editor = Editor.currentEditor();
+        if (editor.getMark() != null) {
+            // A marked block: just drop the mark.
+            editor.setMark(null);
+            editor.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
+            return;
+        }
+        Line prompt = promptLine;
+        if (prompt == null)
+            return;
+        Position inputStart = new Position(prompt, promptOrigin);
+        Position dot = editor.getDot();
+        if (dot == null || !dot.isAfter(inputStart))
+            return; // Caret on the prompt or the transcript: nothing to clear.
+        Line last = lastLine();
+        if (last == null)
+            return;
+        // Clear the typed live input back to the prompt; the session stays
+        // open. deleteRegion is gated on the live-input footprint.
+        withWriteLock(() -> {
+            editor.setMark(inputStart);
+            editor.setDot(last, last.length());
+            editor.deleteRegion();
+            editor.setMark(null);
+            editor.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Prompt and transcript
+    // ------------------------------------------------------------------
+
+    /**
+     * Show a fresh prompt line for the given namespace and make it the live
+     * editable input. Any previous live input has already been committed to
+     * the transcript by the caller.
+     */
+    public void showPrompt(String namespace) {
+        // A live prompt already open: don't stack another.
+        if (hasLiveInput())
+            return;
+        showLiveInput((namespace == null ? "user" : namespace) + "=> ");
+    }
+
+    /**
+     * Append {@code promptText} as a new line and make it the live editable
+     * input, with the code area starting at the prompt's width. Used for the
+     * code prompt and for the raw-stdin prompt alike.
+     */
+    public void showLiveInput(String promptText) {
+        withWriteLock(() -> {
+            ensureNewLineAtEnd();
+            promptOrigin = promptText.length();
+            appendTranscript(promptText);
+            promptLine = lastLine();
+            promptLine.setFlags(org.armedbear.j.Constants.STATE_PROMPT);
+            // Give the prompt line a real number now: a queued key handled
+            // before the next repaint would otherwise compare against -1 and
+            // treat every transcript line as inside the input.
+            renumber();
+            rebuildSourceView();
+        });
+    }
+
+    /** End the last line if it is not already terminated, so the next append starts fresh. */
+    private void ensureNewLineAtEnd() {
+        Line last = lastLine();
+        if (last != null && last.length() > 0)
+            insertString(new Position(last, last.length()), "\n");
+    }
+
+    /**
+     * Insert asynchronous transcript output above the live input without an
+     * undo record, rebasing the pending undo records that describe the input
+     * so their saved line numbers and saved whole-buffer line counts stay
+     * correct. The live prompt, typed code, caret and selection move down
+     * unchanged and stay editable.
+     *
+     * <p>When there is no live input (during evaluation, or before the first
+     * prompt), the output simply appends at the end.
+     */
+    public void transcriptWrite(String text) {
+        if (text == null || text.isEmpty() || killed)
+            return;
+        withWriteLock(() -> {
+            if (promptLine == null) {
+                appendTranscript(text);
+                return;
+            }
+            List<String> lines = splitTranscriptLines(text);
+            if (lines.isEmpty())
+                return;
+            // The prompt line's number before the splice: the saved undo
+            // records describe the input at this index, so the rebase must
+            // compare against it, not the post-splice number. Renumber
+            // first so the number is current, not a stale -1 from a line
+            // created earlier in this event.
+            if (needsRenumbering())
+                renumber();
+            int boundary = promptLine.lineNumber();
+            // Splice whole lines above the prompt. The prompt line's own text
+            // is never touched, so the promptLine reference keeps naming the
+            // prompt and the live input stays intact below it.
+            spliceLinesBefore(promptLine, lines);
+            if (needsRenumbering())
+                renumber();
+            // The splice moved the prompt (and the input) down by the number
+            // of lines added; the records still name the pre-splice index,
+            // so shift those at or below `boundary`.
+            rebaseUndo(boundary, lines.size());
+            // Vim's remembered caret places must move with the input too.
+            org.armedbear.j.vim.VimActions.rebaseUndonePlaces(this, boundary, lines.size());
+            // The input text did not change, so the source view is rebuilt
+            // only to refresh its revision stamp.
+            rebuildSourceView();
+            repaint();
+        });
+    }
+
+    /**
+     * Split transcript text into lines. A trailing newline terminates the
+     * last line and adds no empty line; a trailing segment without one is
+     * still a line of output.
+     */
+    private static List<String> splitTranscriptLines(String text) {
+        List<String> lines = new ArrayList<>();
+        int start = 0;
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == '\r' || c == '\n') {
+                lines.add(text.substring(start, i));
+                if (c == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n')
+                    i++;
+                start = i + 1;
+            }
+            i++;
+        }
+        if (start < text.length())
+            lines.add(text.substring(start));
+        return lines;
+    }
+
+    /** Insert whole new lines immediately before {@code anchor}, leaving it untouched. */
+    private void spliceLinesBefore(Line anchor, List<String> lines) {
+        Line prev = anchor.previous();
+        Line first = null;
+        Line last = null;
+        for (String s : lines) {
+            Line l = new org.armedbear.j.TextLine(s);
+            l.setNew(true);
+            if (first == null)
+                first = l;
+            if (last != null) {
+                last.setNext(l);
+                l.setPrevious(last);
+            }
+            last = l;
+        }
+        if (first == null)
+            return;
+        first.setPrevious(prev);
+        if (prev != null)
+            prev.setNext(first);
+        else
+            setFirstLine(first);
+        last.setNext(anchor);
+        anchor.setPrevious(last);
+        needsRenumbering(true);
+        modified();
+    }
+
+    /** Append text at the end of the buffer as transcript (no live input). */
+    private void appendTranscript(String text) {
+        Position end = getEnd();
+        if (end == null) {
+            setText(text);
+            return;
+        }
+        insertString(end, text);
+    }
+
+    // ------------------------------------------------------------------
+    // Submit
+    // ------------------------------------------------------------------
+
+    /**
+     * Commit the current live input to the transcript as entered code and
+     * return the prompt-free source, or null when there is no live input.
+     * The caller sends the source to the session and then shows the next
+     * prompt when the evaluation completes.
+     */
+    public String commitInputAsTranscript() {
+        if (promptLine == null)
+            return null;
+        final List<String> lines = new ArrayList<>();
+        withWriteLock(() -> {
+            String promptText = promptLine.getText();
+            lines.add(promptText.substring(Math.min(promptOrigin, promptText.length())));
+            for (Line line = promptLine.next(); line != null; line = line.next())
+                lines.add(line.getText());
+            // Mark the entered lines as input transcript.
+            promptLine.setFlags(org.armedbear.j.Constants.STATE_INPUT);
+            for (Line line = promptLine.next(); line != null; line = line.next())
+                line.setFlags(org.armedbear.j.Constants.STATE_INPUT);
+            // Terminate the last input line so output appended while there is
+            // no live input starts on its own line, not glued to the input.
+            ensureNewLineAtEnd();
+            // The submitted input is now permanent transcript: its undo
+            // records must not survive, or an undo during evaluation (when
+            // there is no live input) would edit committed text.
+            if (getUndoManager() != null)
+                getUndoManager().discardAllEdits();
+            // The live input is now transcript; there is no editable area
+            // until the next prompt.
+            promptLine = null;
+            sourceView = null;
+        });
+        return String.join("\n", lines);
+    }
+
+    public void setEvaluating(boolean evaluating) {
+        this.evaluating = evaluating;
+    }
+
+    /**
+     * Undo, then re-anchor the prompt line. Core undo paths replace a line
+     * with a copy rather than editing it in place, so after an undo that
+     * touched the prompt line, the {@code promptLine} field would point at a
+     * detached line. The transcript above the prompt is immutable (its undo
+     * records were discarded on commit), so the prompt line keeps its number
+     * across an undo of the live input; re-anchor by that number.
+     */
+    @Override
+    public void undo() {
+        if (promptLine == null) {
+            super.undo();
+            return;
+        }
+        withWriteLock(() -> {
+            if (needsRenumbering())
+                renumber();
+            int n = promptLine.lineNumber();
+            super.undo();
+            reanchorPrompt(n);
+        });
+    }
+
+    /** Redo, then re-anchor the prompt line, as {@link #undo} does. */
+    @Override
+    public void redo() {
+        if (promptLine == null) {
+            super.redo();
+            return;
+        }
+        withWriteLock(() -> {
+            if (needsRenumbering())
+                renumber();
+            int n = promptLine.lineNumber();
+            super.redo();
+            reanchorPrompt(n);
+        });
+    }
+
+    /** Point the prompt at the line now occupying {@code lineNumber}, if any. */
+    private void reanchorPrompt(int lineNumber) {
+        Line l = getLine(lineNumber);
+        if (l != null) {
+            promptLine = l;
+            promptLine.setFlags(org.armedbear.j.Constants.STATE_PROMPT);
+        }
+        rebuildSourceView();
+    }
+
+    /** Record the in-flight eval's request id so DONE can match it. */
+    public void setPendingEvalId(String requestId) {
+        this.pendingEvalId = requestId;
+    }
+
+    /** The in-flight eval's request id, or null. */
+    public String pendingEvalId() {
+        return pendingEvalId;
+    }
+
+    /** The current live input source, or null. */
+    public String currentInputSource() {
+        if (promptLine == null)
+            return null;
+        List<String> lines = new ArrayList<>();
+        String promptText = promptLine.getText();
+        lines.add(promptText.substring(Math.min(promptOrigin, promptText.length())));
+        for (Line line = promptLine.next(); line != null; line = line.next())
+            lines.add(line.getText());
+        return String.join("\n", lines);
+    }
+
+    /** Whether the caret is at the end of the editable input. */
+    public boolean caretAtEndOfInput(Editor editor) {
+        if (promptLine == null)
+            return false;
+        Position dot = editor.getDot();
+        Line last = lastLine();
+        return dot.getLine() == last && dot.getOffset() == last.length();
+    }
+
+    /** Whether there is a live editable input. */
+    public boolean hasLiveInput() {
+        return promptLine != null;
+    }
+
+    @Override
+    public void dispose() {
+        // The text lines survive a kill, so the prompt reference stays valid
+        // for a later relink. Dropping it here would leave a re-shown REPL
+        // with no live input and no way to get one back.
+        sourceView = null;
+        super.dispose();
+    }
+}

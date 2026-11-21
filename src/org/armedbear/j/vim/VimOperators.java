@@ -503,6 +503,24 @@ public final class VimOperators {
     }
 
     /**
+     * Whether deleting {@code range} is allowed by the buffer's edit-boundary
+     * policy, over what {@link #deleteRange} really takes: a linewise range
+     * that ends the buffer takes the newline before it, so the footprint
+     * starts at the end of the line above. Asked before any mutation.
+     */
+    static boolean deleteAllowed(Editor editor, VimRange range) {
+        if (range.block != null)
+            return VimInputHandler.editAllowed(editor, range);
+        Line startLine = range.start.getLine();
+        int startOffset = range.start.getOffset();
+        if (range.linewise && range.last.next() == null && startLine.previous() != null) {
+            startLine = startLine.previous();
+            startOffset = startLine.length();
+        }
+        return VimInputHandler.editAllowed(editor, startLine, startOffset, range.end.getLine(), range.end.getOffset());
+    }
+
+    /**
      * Deletes a span through j's own region delete, which already handles the
      * undo record, the modified flag and every marker that pointed into it.
      */

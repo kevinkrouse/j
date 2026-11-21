@@ -26,9 +26,17 @@ import static org.armedbear.j.Constants.*;
 import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
 
-public final class UndoDeleteLineSeparator extends AbstractUndoableEdit implements UndoableEdit {
+public final class UndoDeleteLineSeparator extends AbstractUndoableEdit implements UndoableEdit, RebasableUndoEdit {
     private PreState preState;
     private PostState postState;
+
+    @Override
+    public boolean rebaseLines(int fromLine, int delta) {
+        preState.rebaseLines(fromLine, delta);
+        if (postState != null)
+            postState.rebaseLines(fromLine, delta);
+        return true;
+    }
 
     public UndoDeleteLineSeparator(Editor editor) {
         preState = new PreState(editor);
@@ -80,13 +88,18 @@ public final class UndoDeleteLineSeparator extends AbstractUndoableEdit implemen
     }
 
     private static class PreState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
         final Line first;
         final Line second;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+        }
 
         PreState(Editor editor) {
             final Line dotLine = editor.getDotLine();
@@ -135,13 +148,20 @@ public final class UndoDeleteLineSeparator extends AbstractUndoableEdit implemen
     }
 
     private static class PostState {
-        final int dotLineNumber;
+        int dotLineNumber;
         final int dotOffset;
         final int absCaretCol;
         final int modificationCount;
         final boolean modified;
         final Line line;
-        final int joinedLineNumber;
+        int joinedLineNumber;
+
+        void rebaseLines(int fromLine, int delta) {
+            if (dotLineNumber >= fromLine)
+                dotLineNumber += delta;
+            if (joinedLineNumber >= fromLine)
+                joinedLineNumber += delta;
+        }
 
         PostState(Editor editor, int joinedLineNumber) {
             this.joinedLineNumber = joinedLineNumber;

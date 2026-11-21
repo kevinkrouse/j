@@ -28,13 +28,16 @@ public final class ClojureRuntime implements AutoCloseable {
         final NreplJournal journal;
         final ClojureConsole output;
         final ClojureConsole messages;
+        final ClojureReplBuffer repl;
         volatile long messagesCursor;
 
-        Connection(NreplClient.Handle handle, NreplJournal journal, ClojureConsole output, ClojureConsole messages) {
+        Connection(NreplClient.Handle handle, NreplJournal journal, ClojureConsole output, ClojureConsole messages,
+                ClojureReplBuffer repl) {
             this.handle = handle;
             this.journal = journal;
             this.output = output;
             this.messages = messages;
+            this.repl = repl;
         }
     }
 
@@ -58,13 +61,40 @@ public final class ClojureRuntime implements AutoCloseable {
         NreplJournal journal = new NreplJournal();
         ClojureConsole output = new ClojureConsole("Clojure Output [" + projectKey + "]", lineCap, consoleScheduler);
         ClojureConsole messages = new ClojureConsole("Clojure Messages [" + projectKey + "]", lineCap, consoleScheduler);
+        ClojureReplBuffer repl = new ClojureReplBuffer(projectKey);
         output.setProjectKey(projectKey);
         messages.setProjectKey(projectKey);
-        NreplClient.Handle handle = client.connect(projectKey, endpoint, journal, event -> route(output, event));
-        Connection previous = connections.put(projectKey, new Connection(handle, journal, output, messages));
+        NreplClient.Handle handle = client.connect(projectKey, endpoint, journal,
+                event -> {
+                    route(output, event);
+                    routeRepl(repl, event);
+                });
+        // Once the user session is ready, open the live input so the REPL is
+        // usable without waiting for a first evaluation's DONE.
+        handle.session().ready().whenComplete((s, failure) -> {
+            if (failure == null)
+                consoleScheduler.accept(() -> {
+                    if (!repl.hasLiveInput() && !repl.isEvaluating())
+                        repl.showPrompt("user");
+                });
+        });
+        Connection previous = connections.put(projectKey, new Connection(handle, journal, output, messages, repl));
         if (previous != null)
             kill(previous);
         return handle;
+    }
+
+    /**
+     * Route a session event to the interactive REPL buffer on the EDT. The
+     * buffer owns its eval activity and input-wait state: output appends as
+     * transcript above the live input, {@code need-input} switches the input
+     * area to raw stdin, and {@code done} clears the evaluating state and
+     * shows the next prompt. Tooling-session traffic never reaches the REPL.
+     */
+    private void routeRepl(ClojureReplBuffer repl, NreplSession.Event event) {
+        if (event.role() == NreplSession.Role.TOOLING)
+            return;
+        consoleScheduler.accept(() -> repl.handleEvent(event));
     }
 
     /** Whether {@code handle} is still the live connection for {@code projectKey}. */
@@ -79,6 +109,16 @@ public final class ClojureRuntime implements AutoCloseable {
 
     public Optional<ClojureConsole> messagesConsole(String projectKey) {
         return Optional.ofNullable(connections.get(projectKey)).map(c -> c.messages);
+    }
+
+    /** The interactive REPL buffer for {@code projectKey}, if connected. */
+    public Optional<ClojureReplBuffer> replConsole(String projectKey) {
+        return Optional.ofNullable(connections.get(projectKey)).map(c -> c.repl);
+    }
+
+    /** The nREPL session for {@code projectKey}, if connected. */
+    public Optional<NreplSession> session(String projectKey) {
+        return Optional.ofNullable(connections.get(projectKey)).map(c -> c.handle.session());
     }
 
     public boolean isConnected(String projectKey) {
@@ -185,6 +225,7 @@ public final class ClojureRuntime implements AutoCloseable {
     private void dispose(Connection connection) {
         connection.output.dispose();
         connection.messages.dispose();
+        connection.repl.dispose();
     }
 
     /**
@@ -197,6 +238,7 @@ public final class ClojureRuntime implements AutoCloseable {
         consoleScheduler.accept(() -> {
             connection.output.retire();
             connection.messages.retire();
+            connection.repl.retire();
         });
     }
 
