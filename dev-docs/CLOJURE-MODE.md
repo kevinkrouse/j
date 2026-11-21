@@ -25,7 +25,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
-| 3 | 3 — nREPL client and REPL buffer | In progress — slice 1 accepted; slice 2 next | 1,426 module tests pass. Language-neutral nREPL connection and Clojure session policy, bounded framing/journal, three paired review rounds and packaged real-server checks are complete. Project connections/consoles, protected REPL editing and source/dialect routing remain in slices 2–4. |
+| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–2 accepted; slice 3 next | 1,500 Clojure module tests pass (143 new slice-2 extension tests), 3,321 core and 115 other-extension tests pass; 1,231 core classes are isolated. Language-neutral nREPL connection and Clojure session policy, bounded framing/journal, project-keyed connections, discovery/endpoint hints, bounded output/messages consoles with batched EDT delivery, the `ClojureExtension`/`clj*` command wiring and ABCL coexistence are complete. Protected REPL editing and source/dialect routing remain in slices 3–4. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
@@ -727,6 +727,76 @@ merely narrate the code, restate names or duplicate nearby documentation.
     exit, including the harness's own `disconnect`, so it can pass without
     the client closing. None changes delivered behavior; all are harness or
     coverage gaps.
+- **Phase 3, slice 2 — accepted:** project-keyed connections, discovery
+  and endpoint hints, bounded output and protocol-message consoles with
+  batched EDT delivery, the `ClojureExtension`/`clj*` command wiring, and
+  ABCL coexistence.
+  - Acceptance: `NreplClient` keys sessions by project and replaces a
+    same-key connection without leaking; `ProjectDiscovery` finds the
+    nearest `deps.edn`/`project.clj`/`shadow-cljs.edn`/`bb.edn` marker
+    and keys stably across symlinks and normalization; `EndpointHints`
+    reads a `.nrepl-port`/shadow-cljs port with explicit host/port
+    winning; `ClojureConnect.parseEndpoint` accepts `host:port` and a
+    bare port (loopback default) and rejects out-of-range, blank and
+    non-numeric input. The output console receives session events and the
+    messages console receives journal trace and diagnostics, both bounded
+    in lines and per-line length, coalesced onto the EDT with an explicit
+    drop marker. `ClojureExtension` owns one runtime, registers
+    `cljConnect`/`cljDisconnect`/`cljShowOutput`/`cljShowMessages`, and
+    a JVM shutdown hook (since `Extension.shutdown()` is not called on the
+    normal exit path). It never calls `registerLanguageClient` or
+    `registerHooks`, so the global client stays ABCL's.
+  - Coexistence proof: loading the built extension tree leaves
+    `Extensions.languageClient()` as `AbclClient` and all four `clj*`
+    commands registered to `ClojureCommands`; the extension's runtime is
+    a separate instance, never the global slot.
+  - Round 1 (two independent reviewers): two P1s and seven P2s. The
+    console lifecycle was broken — disposed consoles stayed in the buffer
+    list and a console on screen crashed the next repaint with a null
+    formatter, and once core killed a console the show commands failed for
+    the rest of the connection. Repaired with core's `FindInFiles`
+    pattern: `relink()` before show, `kill()` on live teardown. The
+    messages cursor could move backwards when the pump thread and a show
+    raced; `pumpMessages` is now `synchronized(connection)` and drains
+    `dropped`/`hasMore`. `NreplClient.connect` returned the map value
+    after the put (a racing disconnect returned null) and raced `close()`
+    (a session leaked); all three methods are now `synchronized` and
+    `connect` returns its local handle. The connect status callback ran
+    off the EDT; it is wrapped in `invokeLater`. A single unbounded line
+    could grow forever; a per-line cap breaks it. The endpoint dialog
+    connected on cancel; cancel is now distinct from a blank answer.
+  - Round 2 (two fresh reviewers): two P2s. The user's close (Esc/q) set
+    the dead flag, so output routed while a console was hidden was lost.
+    Repaired by separating the user's `kill()` (no dead flag) from the
+    runtime's `retire()` (sets the flag, kills if listed); `relink()`
+    clears the flag and re-adds to the buffer list. The per-line-cap test
+    could not fail (5000 chars under a 10000 cap); it now appends 25000
+    and asserts the exact break. `trimToCap` left line numbers stale after
+    `deleteLines`; it renumbers now.
+  - Round 3 (two fresh reviewers): zero P1/P2. Fixed three P3s: an
+    exactly-full line followed by its own newline gained a spurious blank
+    line (a line terminator now closes the line without forcing a break,
+    and a CRLF pair is never split); `startPump` could schedule the pump
+    twice (the schedule moved inside the null guard); the no-marker
+    fallback and `discover` returned normalized rather than canonical
+    paths (both now use the shared `canonical`). The concurrent
+    connect/disconnect/close stress test was rewritten to record worker
+    failures in an `AtomicReference` and rethrow them, so a dead worker
+    thread can no longer satisfy the liveness check.
+  - Accepted P3: the stress test's race window is narrow and did not
+    reproduce without `synchronized` in a 300 ms run; it guards against
+    gross regressions (null handle, never-closed session) rather than
+    deterministically catching the race. The coalescer's pending queue is
+    bounded by chunk count, not total characters, so a flood of very
+    large chunks can spike memory before the EDT drains; the journal's own
+    byte cap bounds the steady state.
+  - Verification: 143 slice-2 extension tests pass (connect/disconnect/
+    close races, project discovery, endpoint parsing, console coalescing
+    and bounds, runtime routing and pump, retire/relink lifecycle). The
+    full `bb test-extensions` passes 3,321 core, 1,500 Clojure and 115
+    other-extension tests; `bb check-core` isolates 1,231 core classes
+    with no extension code. Slice 2 is accepted; Phase 3 remains open,
+    with slice 3 next.
 
 ### Phase 1 work slices
 

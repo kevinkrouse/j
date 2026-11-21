@@ -1,0 +1,59 @@
+/* Copyright (C) 2026 Kevin Krouse
+ * Licensed under the GNU General Public License, version 2 or later. */
+package org.armedbear.j.extension.clojure;
+
+import org.armedbear.j.Log;
+import org.armedbear.j.extension.Extension;
+import org.armedbear.j.extension.ExtensionContext;
+
+/**
+ * The Clojure extension. It owns one {@link ClojureRuntime} and exposes it to
+ * its own commands.
+ *
+ * <p>It deliberately does <em>not</em> call {@code registerLanguageClient} or
+ * {@code registerHooks}: core keeps a single global slot for each, and taking it
+ * would redirect existing Common Lisp evaluation, SLIME and runtime-classpath
+ * lookup away from ABCL. Every {@code clj*} command reaches its project's
+ * session through this extension's own client instead.
+ */
+public final class ClojureExtension implements Extension {
+    private static volatile ClojureRuntime runtime;
+
+    static ClojureRuntime runtime() {
+        return runtime;
+    }
+
+    @Override
+    public String getName() {
+        return "clojure";
+    }
+
+    @Override
+    public String getVersion() {
+        return "0.1.0";
+    }
+
+    @Override
+    public void initialize(ExtensionContext context) {
+        ClojureRuntime instance = new ClojureRuntime();
+        instance.startPump();
+        runtime = instance;
+        context.registerCommand("cljConnect", ClojureCommands.class, "connect");
+        context.registerCommand("cljDisconnect", ClojureCommands.class, "disconnect");
+        context.registerCommand("cljShowOutput", ClojureCommands.class, "showOutput");
+        context.registerCommand("cljShowMessages", ClojureCommands.class, "showMessages");
+        // Extension.shutdown() is not invoked on the normal editor exit path, so
+        // the sockets and pump are closed by a JVM hook the extension owns.
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(instance::close, "clojure-extension-shutdown"));
+    }
+
+    @Override
+    public void shutdown() {
+        ClojureRuntime instance = runtime;
+        if (instance != null) {
+            instance.close();
+            Log.debug("clojure extension shut down");
+        }
+    }
+}
