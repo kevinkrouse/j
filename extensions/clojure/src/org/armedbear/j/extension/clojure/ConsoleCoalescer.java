@@ -22,17 +22,22 @@ public final class ConsoleCoalescer {
 
     private final Consumer<Runnable> scheduler;
     private final int maxPending;
+    private final long maxPendingChars;
     private final Sink sink;
     private final ArrayDeque<String> pending = new ArrayDeque<>();
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private long dropped;
+    private long pendingChars;
 
-    public ConsoleCoalescer(Consumer<Runnable> scheduler, int maxPending, Sink sink) {
+    public ConsoleCoalescer(Consumer<Runnable> scheduler, int maxPending, long maxPendingChars, Sink sink) {
         this.scheduler = Objects.requireNonNull(scheduler);
         this.sink = Objects.requireNonNull(sink);
         if (maxPending < 1)
             throw new IllegalArgumentException("Pending cap must be positive");
+        if (maxPendingChars < 1)
+            throw new IllegalArgumentException("Pending character cap must be positive");
         this.maxPending = maxPending;
+        this.maxPendingChars = maxPendingChars;
     }
 
     /** Thread-safe: buffers a chunk and schedules at most one drain. */
@@ -41,11 +46,16 @@ public final class ConsoleCoalescer {
             return;
         boolean shouldSchedule;
         synchronized (this) {
-            while (pending.size() >= maxPending) {
-                pending.poll();
+            // Bound by both chunk count and total characters: a flood of large
+            // frames must not queue gigabytes while the EDT lags. Stop once the
+            // queue is empty so the incoming chunk is never dropped alone.
+            while ((pending.size() >= maxPending || pendingChars + chunk.length() > maxPendingChars)
+                    && pending.size() >= 1) {
+                pendingChars -= pending.poll().length();
                 ++dropped;
             }
             pending.add(chunk);
+            pendingChars += chunk.length();
             shouldSchedule = scheduled.compareAndSet(false, true);
         }
         if (shouldSchedule)
@@ -58,6 +68,7 @@ public final class ConsoleCoalescer {
         synchronized (this) {
             batch = new ArrayList<>(pending);
             pending.clear();
+            pendingChars = 0;
             lost = dropped;
             dropped = 0;
             scheduled.set(false);

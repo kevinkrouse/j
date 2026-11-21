@@ -21,6 +21,7 @@ import javax.swing.SwingUtilities;
 public final class ClojureRuntime implements AutoCloseable {
     static final int DEFAULT_LINE_CAP = 5000;
     private static final long PUMP_INTERVAL_MILLIS = 250;
+    private static final long CLOSE_DEADLINE_MILLIS = 1000;
 
     private static final class Connection {
         final NreplClient.Handle handle;
@@ -57,11 +58,19 @@ public final class ClojureRuntime implements AutoCloseable {
         NreplJournal journal = new NreplJournal();
         ClojureConsole output = new ClojureConsole("Clojure Output [" + projectKey + "]", lineCap, consoleScheduler);
         ClojureConsole messages = new ClojureConsole("Clojure Messages [" + projectKey + "]", lineCap, consoleScheduler);
+        output.setProjectKey(projectKey);
+        messages.setProjectKey(projectKey);
         NreplClient.Handle handle = client.connect(projectKey, endpoint, journal, event -> route(output, event));
         Connection previous = connections.put(projectKey, new Connection(handle, journal, output, messages));
         if (previous != null)
             kill(previous);
         return handle;
+    }
+
+    /** Whether {@code handle} is still the live connection for {@code projectKey}. */
+    public boolean isCurrent(String projectKey, NreplClient.Handle handle) {
+        Connection connection = connections.get(projectKey);
+        return connection != null && connection.handle == handle;
     }
 
     public Optional<ClojureConsole> outputConsole(String projectKey) {
@@ -136,6 +145,11 @@ public final class ClojureRuntime implements AutoCloseable {
     }
 
     private void route(ClojureConsole output, NreplSession.Event event) {
+        // The output console is the user-facing stream. Tooling-session traffic
+        // (the handshake's describe/clone, and any later tooling eval) must not
+        // appear here. DISCONNECTED carries a null role and still gets through.
+        if (event.role() == NreplSession.Role.TOOLING)
+            return;
         switch (event.kind()) {
             case OUT:
                 output.append(event.text());
@@ -194,6 +208,25 @@ public final class ClojureRuntime implements AutoCloseable {
         List<Connection> all = new java.util.ArrayList<>(connections.values());
         connections.clear();
         client.close();
+        // client.close() only queues the nREPL close ops on the writer thread;
+        // the JVM can halt before they flush, leaving sessions behind on a
+        // long-running server. Give them a bounded window to settle cleanly.
+        long deadline = System.currentTimeMillis() + CLOSE_DEADLINE_MILLIS;
+        for (Connection connection : all) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0)
+                break;
+            try {
+                connection.handle.session().closed().toCompletableFuture().get(remaining, TimeUnit.MILLISECONDS);
+            }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException settled) {
+                // Settled or timed out; nothing left to do.
+            }
+        }
         for (Connection connection : all)
             dispose(connection);
     }

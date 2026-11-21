@@ -71,6 +71,19 @@ public class ClojureConnectTest {
     }
 
     @Test
+    void aDirectoryBufferKeysToItsOwnMarker(@TempDir Path root) throws IOException {
+        // A directory buffer's file is the directory itself; the walk must start
+        // there, not at its parent, so a marker in that directory is found.
+        Files.createFile(root.resolve("deps.edn"));
+        assertEquals(Optional.of(root.toRealPath()), ClojureConnect.projectDirectory(root.toString()));
+    }
+
+    @Test
+    void aDirectoryBufferWithoutAMarkerFallsBackToItself(@TempDir Path root) throws IOException {
+        assertEquals(Optional.of(root.toRealPath()), ClojureConnect.projectDirectory(root.toString()));
+    }
+
+    @Test
     void nullOrFilelessBufferHasNoProjectDirectory() {
         assertTrue(ClojureConnect.projectDirectory(null).isEmpty());
         assertTrue(ClojureConnect.projectDirectory("noDir").isEmpty());

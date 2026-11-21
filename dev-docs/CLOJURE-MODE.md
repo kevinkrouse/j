@@ -25,7 +25,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
-| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–2 accepted; slice 3 next | 1,500 Clojure module tests pass (143 new slice-2 extension tests), 3,321 core and 115 other-extension tests pass; 1,231 core classes are isolated. Language-neutral nREPL connection and Clojure session policy, bounded framing/journal, project-keyed connections, discovery/endpoint hints, bounded output/messages consoles with batched EDT delivery, the `ClojureExtension`/`clj*` command wiring and ABCL coexistence are complete. Protected REPL editing and source/dialect routing remain in slices 3–4. |
+| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–2 accepted; slice 3 next | 1,507 Clojure module tests pass (81 new slice-2 extension tests), 3,321 core and 115 other-extension tests pass; 1,231 core classes are isolated. Language-neutral nREPL connection and Clojure session policy, bounded framing/journal, project-keyed connections, discovery/endpoint hints, bounded output/messages consoles with batched EDT delivery, the `ClojureExtension`/`clj*` command wiring and ABCL coexistence are complete. Protected REPL editing and source/dialect routing remain in slices 3–4. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
@@ -786,17 +786,35 @@ merely narrate the code, restate names or duplicate nearby documentation.
   - Accepted P3: the stress test's race window is narrow and did not
     reproduce without `synchronized` in a 300 ms run; it guards against
     gross regressions (null handle, never-closed session) rather than
-    deterministically catching the race. The coalescer's pending queue is
-    bounded by chunk count, not total characters, so a flood of very
-    large chunks can spike memory before the EDT drains; the journal's own
-    byte cap bounds the steady state.
-  - Verification: 143 slice-2 extension tests pass (connect/disconnect/
+    deterministically catching the race.
+  - Post-commit four-reviewer pass over `0bbad6073`: one P2 and several
+    P3s. The P2 was real — the coalescer's pending queue was bounded by
+    chunk count, not total characters, and session output bypasses the
+    journal, so a flood of large frames could queue gigabytes while the
+    EDT lagged (the earlier "journal cap bounds the steady state" claim
+    was wrong for the output console). Fixed: the coalescer now caps
+    pending characters as well as chunks, and `deliver` trims mid-batch
+    once the batch alone has added a full window. P3 repairs: a directory
+    buffer now keys from the directory itself (a marker in that directory
+    is found); tooling-session events no longer print in the user's
+    output console; the drop marker no longer glues onto a partial line
+    and is routed through the bounded insert; a CRLF split across two
+    chunks no longer adds a blank line; a stale connect callback can no
+    longer overwrite a newer status (`isCurrent` guard); remote (SSH/FTP/
+    HTTP) buffers no longer resolve to a local project; the show and
+    disconnect commands work when run from a console window (the console
+    carries its project key); the shutdown hook now waits up to one
+    second for each session to close cleanly. Test hygiene: the bounded
+    and trim tests now assert the exact line count and walk the line list
+    independently, and cover a full line followed by its terminator, a
+    CRLF straddling the cap, and a CRLF across chunks.
+  - Verification: 81 new slice-2 extension tests pass (connect/disconnect/
     close races, project discovery, endpoint parsing, console coalescing
-    and bounds, runtime routing and pump, retire/relink lifecycle). The
-    full `bb test-extensions` passes 3,321 core, 1,500 Clojure and 115
-    other-extension tests; `bb check-core` isolates 1,231 core classes
-    with no extension code. Slice 2 is accepted; Phase 3 remains open,
-    with slice 3 next.
+    and bounds, runtime routing and pump, retire/relink lifecycle); the
+    whole Clojure extension package is 150. The full `bb test-extensions`
+    passes 3,321 core, 1,507 Clojure and 115 other-extension tests;
+    `bb check-core` isolates 1,231 core classes with no extension code.
+    Slice 2 is accepted; Phase 3 remains open, with slice 3 next.
 
 ### Phase 1 work slices
 

@@ -32,6 +32,17 @@ public final class ClojureConsole extends Buffer {
     private final int lineCap;
     private final ConsoleCoalescer coalescer;
     private volatile boolean killed;
+    private boolean lastWasCR;
+    private volatile String projectKey;
+
+    /** The project this console belongs to, so commands run from it resolve correctly. */
+    public String projectKey() {
+        return projectKey;
+    }
+
+    void setProjectKey(String projectKey) {
+        this.projectKey = projectKey;
+    }
 
     public ClojureConsole(String title, int lineCap) {
         this(title, lineCap, SwingUtilities::invokeLater);
@@ -62,8 +73,11 @@ public final class ClojureConsole extends Buffer {
         end = new Position(getFirstLine(), 0);
         setInitialized(true);
         // The transient burst buffer is smaller than the retained window so an
-        // overflow marker still fits within the lines we keep.
-        coalescer = new ConsoleCoalescer(scheduler, Math.max(1, lineCap / 2), this::deliver);
+        // overflow marker still fits within the lines we keep. The character cap
+        // bounds the queued bytes independently of chunk count, so a flood of
+        // large frames cannot queue gigabytes while the EDT lags.
+        coalescer = new ConsoleCoalescer(scheduler, Math.max(1, lineCap / 2),
+                (long) lineCap * MAX_LINE_LENGTH, this::deliver);
     }
 
     /** Thread-safe entry from protocol threads; coalesced onto the EDT. */
@@ -75,10 +89,25 @@ public final class ClojureConsole extends Buffer {
         if (killed)
             return;
         withWriteLock(() -> {
-            if (droppedChunks > 0)
-                insertString(end, "[" + droppedChunks + " chunks dropped]\n");
-            for (String chunk : batch)
-                insertBounded(chunk);
+            if (droppedChunks > 0) {
+                // Don't glue the marker onto a partial line, and route it
+                // through the bounded insert so it can't overrun the line cap.
+                if (end.getOffset() > 0)
+                    insertString(end, "\n");
+                insertBounded("[" + droppedChunks + " chunks dropped]\n");
+            }
+            long addedLines = 0;
+            for (String chunk : batch) {
+                addedLines += insertBounded(chunk);
+                // Bound the transient: once the batch alone has added a full
+                // window, trim before inserting more so the buffer never holds
+                // more than about twice the cap at once.
+                if (addedLines >= lineCap) {
+                    renumber();
+                    trimToCap();
+                    addedLines = 0;
+                }
+            }
             if (needsRenumbering())
                 renumber();
             trimToCap();
@@ -87,9 +116,19 @@ public final class ClojureConsole extends Buffer {
             scrollToEnd();
     }
 
-    /** Inserts a chunk, breaking any line that would exceed {@link #MAX_LINE_LENGTH}. */
-    private void insertBounded(String chunk) {
+    /**
+     * Inserts a chunk, breaking any line that would exceed {@link #MAX_LINE_LENGTH},
+     * and returns the number of line breaks added.
+     */
+    private int insertBounded(String chunk) {
         int offset = 0;
+        int added = 0;
+        // A CRLF split across two chunks: the previous chunk ended in \r and this
+        // one starts with \n. Skip the lone \n so it does not add a blank line.
+        if (lastWasCR && !chunk.isEmpty() && chunk.charAt(0) == '\n') {
+            offset = 1;
+            lastWasCR = false;
+        }
         while (offset < chunk.length()) {
             char c = chunk.charAt(offset);
             // A line terminator closes the current line without forcing a break,
@@ -97,18 +136,21 @@ public final class ClojureConsole extends Buffer {
             // gain a spurious blank line.
             if (c == '\n') {
                 insertString(end, "\n");
+                ++added;
                 offset += 1;
                 continue;
             }
             if (c == '\r') {
                 int take = offset + 1 < chunk.length() && chunk.charAt(offset + 1) == '\n' ? 2 : 1;
                 insertString(end, chunk.substring(offset, offset + take));
+                ++added;
                 offset += take;
                 continue;
             }
             int room = MAX_LINE_LENGTH - end.getLineLength();
             if (room <= 0) {
                 insertString(end, "\n");
+                ++added;
                 continue;
             }
             int take = Math.min(room, chunk.length() - offset);
@@ -120,6 +162,8 @@ public final class ClojureConsole extends Buffer {
             insertString(end, chunk.substring(offset, offset + take));
             offset += take;
         }
+        lastWasCR = !chunk.isEmpty() && chunk.charAt(chunk.length() - 1) == '\r';
+        return added;
     }
 
     private void trimToCap() {

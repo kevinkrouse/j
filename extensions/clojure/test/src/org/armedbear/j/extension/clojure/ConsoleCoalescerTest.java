@@ -18,7 +18,12 @@ public class ConsoleCoalescerTest {
     };
 
     private ConsoleCoalescer coalescer(int cap) {
-        return new ConsoleCoalescer(scheduled::add, cap, sink);
+        // A generous character cap so these tests exercise the chunk-count bound.
+        return new ConsoleCoalescer(scheduled::add, cap, Long.MAX_VALUE, sink);
+    }
+
+    private ConsoleCoalescer coalescer(int cap, long charCap) {
+        return new ConsoleCoalescer(scheduled::add, cap, charCap, sink);
     }
 
     @Test
@@ -99,8 +104,34 @@ public class ConsoleCoalescerTest {
     }
 
     @Test
+    void aCharacterCapDropsOldestChunksRegardlessOfCount() {
+        // Chunk-count cap is high; the character cap is what bites. Each chunk is
+        // 100 chars, so only ~3 fit under a 300-char cap.
+        ConsoleCoalescer c = coalescer(1000, 300);
+        for (int i = 0; i < 10; ++i)
+            c.append("x".repeat(100));
+        scheduled.get(0).run();
+        long delivered = batches.get(0).size();
+        long lost = dropped.get(0);
+        assertEquals(10L, delivered + lost, "every chunk is delivered or dropped");
+        assertTrue(delivered <= 3, "the character cap bounds the batch: " + delivered);
+        assertTrue(lost >= 7, "the overflow is dropped: " + lost);
+    }
+
+    @Test
+    void aSingleOversizedChunkIsStillDelivered() {
+        // One chunk larger than the cap must not be dropped into oblivion.
+        ConsoleCoalescer c = coalescer(1000, 100);
+        c.append("y".repeat(500));
+        scheduled.get(0).run();
+        assertEquals(1, batches.get(0).size(), "the oversized chunk is delivered");
+        assertEquals(0L, dropped.get(0));
+    }
+
+    @Test
     void nonPositiveCapIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> coalescer(0));
         assertThrows(IllegalArgumentException.class, () -> coalescer(-1));
+        assertThrows(IllegalArgumentException.class, () -> coalescer(10, 0));
     }
 }

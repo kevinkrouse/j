@@ -87,12 +87,14 @@ public class ClojureConsoleTest {
 
     @Test
     void aBurstStaysBoundedUnderTheLineCap() {
-        Deferred d = new Deferred("Clojure Output", 100);
+        // Immediate drains so trimToCap, not the coalescer, is what bounds it.
+        Immediate d = new Immediate("Clojure Output", 100);
         try {
             for (int i = 0; i < 5000; ++i)
                 d.console.append("x" + i + "\n");
-            d.drainAll();
-            assertTrue(d.console.getLineCount() <= 101, "bounded under cap: " + d.console.getLineCount());
+            // 99 content lines + the trailing empty line = exactly the cap.
+            assertEquals(100, d.console.getLineCount(), "trimToCap holds the exact cap");
+            assertEquals(100, countLines(d.console), "walking the lines agrees with the count");
             String rendered = text(d.console);
             assertTrue(rendered.contains("x4999"), "newest survives: " + rendered);
             assertFalse(rendered.contains("x0\n"), "oldest dropped");
@@ -134,9 +136,10 @@ public class ClojureConsoleTest {
         try {
             for (int i = 0; i < 50; ++i)
                 d.console.append("line" + i + "\n");
-            // Synchronous drains mean the coalescer never drops; trimToCap bounds it.
-            assertTrue(d.console.getLineCount() <= 5,
-                    "trimToCap keeps the line count at the cap: " + d.console.getLineCount());
+            // 3 content lines + the trailing empty line = exactly the cap of 4.
+            assertEquals(4, d.console.getLineCount(),
+                    "trimToCap holds the exact cap: " + d.console.getLineCount());
+            assertEquals(4, countLines(d.console), "walking the lines agrees with the count");
             String rendered = text(d.console);
             assertTrue(rendered.contains("line49"), "newest survives: " + rendered);
             assertFalse(rendered.contains("line0\n"), "oldest trimmed: " + rendered);
@@ -146,6 +149,14 @@ public class ClojureConsoleTest {
         finally {
             d.console.dispose();
         }
+    }
+
+    /** Counts lines by walking the line list, independent of the cached count. */
+    private static int countLines(Buffer buffer) {
+        int n = 0;
+        for (var line = buffer.getFirstLine(); line != null; line = line.next())
+            ++n;
+        return n;
     }
 
     @Test
@@ -171,6 +182,55 @@ public class ClojureConsoleTest {
         finally {
             d.console.dispose();
         }
+    }
+
+    @Test
+    void aFullLineFollowedByItsNewlineAddsNoBlankLine() {
+        Immediate d = new Immediate("Clojure Output", 100);
+        try {
+            d.console.append("z".repeat(10000));
+            d.console.append("\n");
+            // The line closes at the cap; the terminator must not force a blank.
+            String rendered = text(d.console);
+            assertFalse(rendered.endsWith("\n\n"), "no blank line after a full line: " + tail(rendered));
+            assertEquals(2, countLines(d.console), "one full line plus the trailing empty line");
+        }
+        finally {
+            d.console.dispose();
+        }
+    }
+
+    @Test
+    void aCrlfStraddlingTheCapStaysTogether() {
+        Immediate d = new Immediate("Clojure Output", 100);
+        try {
+            // 9999 chars then CRLF: the \r fills the line, the \n closes it.
+            d.console.append("z".repeat(9999) + "\r\n");
+            String rendered = text(d.console);
+            assertFalse(rendered.contains("\n\n"), "no blank line from a straddling CRLF: " + tail(rendered));
+        }
+        finally {
+            d.console.dispose();
+        }
+    }
+
+    @Test
+    void aCrlfSplitAcrossChunksAddsNoBlankLine() {
+        Immediate d = new Immediate("Clojure Output", 100);
+        try {
+            d.console.append("hello\r");
+            d.console.append("\nworld\n");
+            String rendered = text(d.console);
+            assertFalse(rendered.contains("\n\n"), "a CRLF split across chunks stays one break: " + tail(rendered));
+            assertTrue(rendered.contains("hello") && rendered.contains("world"), "both parts present: " + rendered);
+        }
+        finally {
+            d.console.dispose();
+        }
+    }
+
+    private static String tail(String s) {
+        return s.length() <= 12 ? s : "…" + s.substring(s.length() - 12);
     }
 
     @Test

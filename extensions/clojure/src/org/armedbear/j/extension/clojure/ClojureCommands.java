@@ -49,30 +49,34 @@ public final class ClojureCommands {
         String key = ProjectDiscovery.key(directory.get());
         NreplClient.Handle handle = runtime.connect(key, endpoint);
         editor.status("Connecting to " + endpoint.host() + ":" + endpoint.port() + " [" + key + "]");
-        handle.session().ready().whenComplete((session, failure) ->
-                SwingUtilities.invokeLater(() -> editor.status(failure == null
-                        ? "Connected to " + endpoint.host() + ":" + endpoint.port()
-                        : "Connect failed: " + cause(failure))));
+        handle.session().ready().whenComplete((session, failure) -> SwingUtilities.invokeLater(() -> {
+            // A later connect or disconnect for the same key supersedes this
+            // one; don't let its terminal status overwrite the newer state.
+            if (!runtime.isCurrent(key, handle))
+                return;
+            editor.status(failure == null
+                    ? "Connected to " + endpoint.host() + ":" + endpoint.port()
+                    : "Connect failed: " + cause(failure));
+        }));
     }
 
     public static void disconnect() {
         Editor editor = Editor.currentEditor();
         ClojureRuntime runtime = ClojureExtension.runtime();
-        Optional<Path> directory = projectDirectory(editor);
-        if (runtime == null || directory.isEmpty()) {
+        Optional<String> key = projectKeyFor(editor);
+        if (runtime == null || key.isEmpty()) {
             editor.status("No Clojure project for this buffer");
             return;
         }
-        String key = ProjectDiscovery.key(directory.get());
         // Clean up whenever the runtime still holds the connection, even if the
         // session already dropped: otherwise its consoles and journal leak until
         // a reconnect.
-        if (runtime.outputConsole(key).isEmpty()) {
-            editor.status("Not connected: " + key);
+        if (runtime.outputConsole(key.get()).isEmpty()) {
+            editor.status("Not connected: " + key.get());
             return;
         }
-        runtime.disconnect(key);
-        editor.status("Disconnected: " + key);
+        runtime.disconnect(key.get());
+        editor.status("Disconnected: " + key.get());
     }
 
     public static void showOutput() {
@@ -86,21 +90,20 @@ public final class ClojureCommands {
     private static void showConsole(boolean output) {
         Editor editor = Editor.currentEditor();
         ClojureRuntime runtime = ClojureExtension.runtime();
-        Optional<Path> directory = projectDirectory(editor);
-        if (runtime == null || directory.isEmpty()) {
+        Optional<String> key = projectKeyFor(editor);
+        if (runtime == null || key.isEmpty()) {
             editor.status("No Clojure project for this buffer");
             return;
         }
-        String key = ProjectDiscovery.key(directory.get());
         Optional<ClojureConsole> found = output
-                ? runtime.outputConsole(key)
-                : runtime.messagesConsole(key);
+                ? runtime.outputConsole(key.get())
+                : runtime.messagesConsole(key.get());
         if (found.isEmpty()) {
-            editor.status((output ? "No output console" : "No messages console") + ": " + key);
+            editor.status((output ? "No output console" : "No messages console") + ": " + key.get());
             return;
         }
         if (!output)
-            runtime.pumpMessages(key);
+            runtime.pumpMessages(key.get());
         ClojureConsole console = found.get();
         // Escape closes a transient console by killing it; the runtime still
         // holds it, so bring it back before showing it again.
@@ -129,9 +132,25 @@ public final class ClojureCommands {
 
     private static Optional<Path> projectDirectory(Editor editor) {
         Buffer buffer = editor.getBuffer();
-        if (buffer == null || buffer.getFile() == null)
+        if (buffer == null || buffer.getFile() == null || buffer.getFile().isRemote())
             return Optional.empty();
         return ClojureConnect.projectDirectory(buffer.getFile().canonicalPath());
+    }
+
+    /**
+     * The project key for the active buffer. A Clojure console carries its own
+     * key, so the show and disconnect commands work when run from a console
+     * window (which has no file). Otherwise the key comes from the buffer's
+     * local file. Remote files have no local project.
+     */
+    private static Optional<String> projectKeyFor(Editor editor) {
+        Buffer buffer = editor.getBuffer();
+        if (buffer instanceof ClojureConsole) {
+            String key = ((ClojureConsole) buffer).projectKey();
+            return Optional.ofNullable(key);
+        }
+        Optional<Path> directory = projectDirectory(editor);
+        return directory.map(ProjectDiscovery::key);
     }
 
     private static String cause(Throwable failure) {
