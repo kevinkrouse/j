@@ -708,6 +708,25 @@ merely narrate the code, restate names or duplicate nearby documentation.
     The other recorded P3s remain nonblocking. Final module, packaging,
     isolation and real-server checks above pass after the final repair.
     Slice 1 is accepted; Phase 3 remains open, with slice 2 next.
+  - Post-acceptance six-reviewer pass over the commit: zero P1/P2, six
+    new P3s recorded. `NreplJournal.trim` evicts the oldest entry of any
+    kind, so tracing on shrinks output/diagnostic history faster than the
+    entry cap alone implies (a trace-first eviction policy would better
+    match the trace-on-must-not-hide-output rule). `BencodeTest` checks the
+    reader's byte/depth limits at the boundary but not `validate`/`write`
+    agreement at exactly 32 MiB or depth 128/129, which the connection's
+    preflight depends on. `NreplSessionTest` never asserts that nothing
+    reaches the listener after `DISCONNECTED`, nor that it arrives exactly
+    once; both hold today only via the delivery monitor plus the CLOSED
+    check. No test has USER and TOOLING waiting at once with a USER stdin
+    rejection that must leave the TOOLING wait untouched. `FakeNreplServer`
+    swallows every `IOException`, including its own queue overflow and
+    `Bencode.read` rejections from the client, so `assertHealthy` stays
+    clean while the reader exits with the socket open and tests fail later
+    as bare timeouts. Its `awaitDisconnected` latch fires on any reader
+    exit, including the harness's own `disconnect`, so it can pass without
+    the client closing. None changes delivered behavior; all are harness or
+    coverage gaps.
 
 ### Phase 1 work slices
 
@@ -1925,7 +1944,7 @@ message arrives. Session routing lasts for the live connection, with no
 unbounded retention of request callbacks; superseded sockets cannot
 deliver output or results into a replacement connection's REPL.
 
-**Bencode.** Written by hand in `Bencode.java` (~150 lines: ints, byte
+**Bencode.** Written by hand in `Bencode.java` (~340 lines: ints, byte
 strings, lists, dicts — the whole grammar). No dependency: the extension
 stays deps-free like scheme, and bencode is small enough that a library
 would cost more to shade and classload than to write. Decode ordinary
