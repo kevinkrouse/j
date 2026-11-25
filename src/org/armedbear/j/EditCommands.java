@@ -161,7 +161,7 @@ public final class EditCommands {
             } else if (editor.getMark() != null) {
                 editor.deleteRegion();
             } else if (!editor.isPairingSuppressed()
-                    && editor.getBuffer().getEditInputPolicy().allowsPairing()
+                    && editor.getBuffer().getEditInputPolicy().allowsAssists()
                     && ElectricPairs.deleteBoth(
                         editor.getMode(),
                         editor.getBuffer(),
@@ -401,7 +401,7 @@ public final class EditCommands {
                 return;
             // Raw stdin accepts the literal character only: no pairing,
             // electric override, brace reindent or auto-newline.
-            if (!policy.allowsPairing()) {
+            if (!policy.allowsAssists()) {
                 plainInsert(editor, c);
                 return;
             }
@@ -616,6 +616,8 @@ public final class EditCommands {
             return;
         }
         try {
+            if (!editor.checkEditAllowed())
+                return;
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
             if (editor.getMark() != null)
                 delete(editor);
@@ -692,6 +694,8 @@ public final class EditCommands {
         editor.setInsertingKeyText(false);
 
         editor.getBuffer().withWriteLock(() -> {
+            if (!editor.checkEditAllowed())
+                return;
             KeyMapping km;
             if (keyCode != 0)
                 km = new KeyMapping(keyCode, modifiers, null);

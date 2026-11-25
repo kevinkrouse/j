@@ -32,101 +32,59 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
- * A tolerant Clojure source reader: it indexes what is written, never
- * evaluates it. Malformed and incomplete editing input is ordinary
- * data — a bad escape, a mismatched closer, a character literal that
- * ran out of characters — recorded as a diagnostic on the token or
- * form that owns it, and indexing continues. Nothing here throws for
- * bad input.
+ * A tolerant Clojure source reader: it indexes what is written and never
+ * evaluates it. Malformed and incomplete editing input is ordinary data —
+ * a bad escape, a mismatched closer, a truncated literal — recorded as a
+ * diagnostic on the token or form that owns it. Nothing throws for bad input.
  *
- * <p>It recognizes the full Phase 1 lexical grammar: whitespace and
- * comments, the four delimiter kinds with unmatched, mismatched and
- * missing delimiters retained diagnostically, strings and regexes,
- * symbols/keywords/numbers, character literals (named, Unicode and
- * octal; a supplementary character is one INVALID token, as the JVM
- * reader rejects it), and every reader prefix with chained
- * operands. The governing rule throughout: locating the span and
- * judging the value are separate. The span is always exact and always
- * stops at the lexical boundary; the state says what is wrong.
+ * <p>The governing rule: locating the span and judging the value are separate.
+ * The span is always exact and always stops at the lexical boundary; the state
+ * says what is wrong.
  *
  * <h2>Prefix chains</h2>
- * A run of prefixes in front of a value is a chain: {@code #_'foo}
- * is {@code QUOTE} inside {@code DISCARD}. The chain is structural,
- * not decorative: the decorated token or form lists it in
- * {@link ClojureToken#prefixes()} / {@link ClojureForm#prefixes()},
- * outermost first, and each prefix records its operand as a span
- * ({@link ClojureToken#operandKind()}, {@link ClojureToken#operandStart()},
- * {@link ClojureToken#operandEnd()}) — the inner prefix plus the
- * value it decorates. A prefix with no operand because the input ended
- * is PROVISIONAL with {@link ClojureToken.OperandKind#NONE}; one
- * terminated by a closer is INVALID — the boundary already exists,
- * so nothing more can arrive to satisfy the prefix.
+ * A run of prefixes before a value is a chain ({@code #_'foo} is {@code QUOTE}
+ * inside {@code DISCARD}), listed outermost first on the decorated token or form.
+ * Each prefix records its operand as the inner prefix plus the value it decorates.
+ * A prefix left operand-less by end of input is PROVISIONAL; one closed off by a
+ * closer is INVALID — the boundary exists, so nothing more can satisfy it.
  *
- * <h2>Metadata constructs</h2>
- * {@code ^} is a two-operand prefix: {@code ^descriptor target}.
- * The descriptor is the metadata value ({@code :private},
- * {@code String}, {@code {:tag T}}) and the target is the value the
- * metadata decorates — {@code ^:private f} decorates {@code f}, not
- * {@code :private}. The metadata token records both spans
- * ({@link ClojureToken#descriptorStart()} /
- * {@link ClojureToken#descriptorEnd()} and
- * {@link ClojureToken#targetStart()} / {@link ClojureToken#targetEnd()});
- * its single-operand span mirrors the target span so single-operand
- * consumers still see the decorated value. Chained metadata
- * ({@code ^:private ^String f}) nests. A descriptor that is a form
- * ({@code ^{:tag T} f}) is the metadata's own value: it is not
- * decorated by the {@code ^} and it does not count toward the
- * enclosing map's entry parity — the whole construct is one value.
- * A missing descriptor or target leaves the metadata token PROVISIONAL
- * with the missing span {@code -1}; recovery at a closer or end of
- * input never lets a later unrelated form steal the prefix.
+ * <h2>Metadata</h2>
+ * {@code ^} takes two operands, {@code ^descriptor target}, and decorates the
+ * target: {@code ^:private f} decorates {@code f}, not {@code :private}. A
+ * descriptor that is itself a form ({@code ^{:tag T} f}) is the metadata's own
+ * value — not decorated by the {@code ^}, and not counted toward the enclosing
+ * map's entry parity, since the whole construct is one value. A missing
+ * descriptor or target leaves the token PROVISIONAL with that span {@code -1};
+ * recovery never lets a later unrelated form steal the prefix.
  *
  * <h2>Discards</h2>
- * A {@code #_} makes its operand discarded data: the decorated form
- * (or token) and everything inside it carry
- * {@link ClojureForm#isDiscarded()} / {@link ClojureToken#isDiscarded()}.
- * Discarded data is never a value: it does not satisfy a prefix outside
- * the discard, so {@code '#_x y} quotes {@code y}, {@code ^:m #_x y}
- * decorates {@code y} and {@code #_#_a b c} discards {@code a} and
- * {@code b}. Ownership propagates forward in O(1) amortized work per token: a
- * frame inherits discarded-ness from its prefix chain or its parent
- * frame, and every token is marked as it is emitted. No region is
- * ever rescanned, so nested and repeated discards stay linear.
- * Discarded data stays in the token stream and the form tree; the
- * motion queries ({@link ClojureIndex#formBefore},
- * {@link ClojureIndex#formAfter}, {@link ClojureIndex#topLevelForms})
- * skip it. The JVM reader still reads discarded data, so it is still
- * validated: {@code #_{:a}} is an odd map and {@code #_#?(x 1)} a bad
- * feature.
- *
- * <h2>Linearity</h2>
- * One pass over the source. {@link ClojureIndex#operationCount()}
- * counts the real work of that pass — every token emitted and every
- * code unit it consumed, every form opened or closed, every prefix-chain entry resolved, and
- * every discard mark propagated — and grows linearly with the
- * source. {@link ClojureIndex#charsConsumed()} and
- * {@link ClojureIndex#visitCount()} are consistency facts, not the
- * linearity witness. The reader never rescans a suffix; queries on
- * the published index are binary searches over pre-sorted arrays.
+ * {@code #_} makes its operand discarded data, inherited by everything inside
+ * it. Discarded data is never a value, so it cannot satisfy a prefix outside the
+ * discard: {@code #_#_a b c} discards {@code a} and {@code b}. Ownership
+ * propagates forward in O(1) amortized work per token — a frame inherits it from
+ * its prefix chain or parent — so nothing is ever rescanned. Discards stay in the
+ * token stream and form tree but motion queries skip them, and they are still
+ * validated: {@code #_{:a}} is an odd map.
  *
  * <h2>Reader conditionals</h2>
- * {@code #?} and {@code #?@} require a list after optional whitespace.
- * Branches are never evaluated or selected, and every branch is
- * validated statically as a keyword feature plus a form, whatever the
- * dialect. That deliberately differs from the JVM reader, which stops
- * at the first matching feature and never inspects the tail after it:
- * {@code #?(:clj 1 x)} is accepted by Clojure but INVALID here. A
- * {@code #?@} branch value must be a list or vector. A {@code #?@}
- * landing in a collection splices an unknown number of values, so that
- * collection's map or branch parity is not judged.
+ * {@code #?} and {@code #?@} require a list. Branches are never selected, and
+ * every branch is validated statically as a keyword feature plus a form. This
+ * deliberately differs from the JVM reader, which stops at the first matching
+ * feature: {@code #?(:clj 1 x)} is valid Clojure but INVALID here. A {@code #?@}
+ * splices an unknown number of values, so the enclosing collection's parity goes
+ * unchecked from that point.
  *
  * <h2>Token boundaries</h2>
- * One predicate, the JVM reader's whitespace-or-terminating-macro test,
- * ends every symbol, keyword, tag, namespace, arg and character-literal
- * tail: {@code [a@b]} is {@code a} then {@code @b}, while {@code a'b} is
- * one symbol. Numbers also stop at the non-terminating macros
- * {@code '}, {@code #} and {@code %}: {@code [1'x]} is {@code 1} then
- * {@code 'x}.
+ * The JVM reader's whitespace-or-terminating-macro test ends every symbol,
+ * keyword, tag, namespace, arg and character-literal tail: {@code [a@b]} is
+ * {@code a} then {@code @b}, while {@code a'b} is one symbol. Numbers also stop
+ * at the non-terminating macros {@code '}, {@code #} and {@code %}.
+ *
+ * <h2>Linearity</h2>
+ * One pass, no suffix ever rescanned; queries on the published index are binary
+ * searches over pre-sorted arrays. {@link ClojureIndex#operationCount()} is the
+ * linearity witness; {@code charsConsumed} and {@code visitCount} are consistency
+ * facts, not complexity measures.
  */
 public final class ClojureReader {
     private ClojureReader() {
@@ -757,8 +715,10 @@ public final class ClojureReader {
          * then extends through the terminating-character run. The whole
          * run is judged as one literal: a single character, a name, a
          * {@code \\u}/{@code \o} escape, or INVALID ({@code \a1},
-         * {@code \(a} and {@code \ x} are one bad token each). Only a
-         * backslash that ends the input still awaits its character.
+         * {@code \(a} and {@code \ x} are one bad token each). A
+         * supplementary character is INVALID — the JVM reader rejects it —
+         * so it is one bad token, never two. Only a backslash that ends
+         * the input still awaits its character.
          */
         private void character() {
             int start = pos;

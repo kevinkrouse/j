@@ -2043,7 +2043,7 @@ public class Buffer extends SystemBuffer {
                 if (length != originalLength) {
                     if (!bufferChanged) {
                         // First change.
-                        compoundEdit = new CompoundEdit();
+                        compoundEdit = new RebaseableCompoundEdit();
                         bufferChanged = true;
                     }
                     compoundEdit.addEdit(new UndoLineEdit(this, line));

@@ -268,6 +268,9 @@ public final class ChangeMarks {
         }
         if (!modified)
             return; // Nothing to revert.
+        Line first = before == null ? editor.getBuffer().getFirstLine() : before.next();
+        if (!editor.checkEditAllowed(first, 0, last, last.length()))
+            return;
         CompoundEdit compoundEdit = editor.beginCompoundEdit();
         editor.addUndo(SimpleEdit.MOVE);
         if (mark != null) {

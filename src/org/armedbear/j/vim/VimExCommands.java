@@ -557,10 +557,9 @@ public final class VimExCommands {
      */
     private static boolean exRangeAllowed(Editor editor, VimEx.Range range) {
         // An ordinary buffer always allows it: its own range validation
-        // reports E16 for a range past the end. A protected REPL buffer
-        // reports CODE or RAW_STDIN even with no live input, so it never
-        // takes this shortcut.
-        if (editor.getBuffer().getEditInputPolicy().mode() == org.armedbear.j.EditInputPolicy.Mode.ORDINARY)
+        // reports E16 for a range past the end. A protected buffer's policy is
+        // never ORDINARY, even with no live input.
+        if (editor.getBuffer().getEditInputPolicy() == org.armedbear.j.EditInputPolicy.ORDINARY)
             return true;
         int first = Math.max(1, range.first);
         int last = Math.max(first, range.last);

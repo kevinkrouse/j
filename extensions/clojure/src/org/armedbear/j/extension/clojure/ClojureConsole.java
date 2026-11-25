@@ -27,10 +27,10 @@ import org.armedbear.j.mode.text.PlainTextMode;
  */
 public final class ClojureConsole extends Buffer {
     /** A single line never grows past this; unbounded output is broken into lines. */
-    private static final int MAX_LINE_LENGTH = 10000;
+    static final int MAX_LINE_LENGTH = 10000;
     private final Position end;
     private final int lineCap;
-    private final ConsoleCoalescer coalescer;
+    private final BoundedCoalescer<String> coalescer;
     private volatile boolean killed;
     private boolean lastWasCR;
     private volatile String projectKey;
@@ -76,13 +76,14 @@ public final class ClojureConsole extends Buffer {
         // overflow marker still fits within the lines we keep. The character cap
         // bounds the queued bytes independently of chunk count, so a flood of
         // large frames cannot queue gigabytes while the EDT lags.
-        coalescer = new ConsoleCoalescer(scheduler, Math.max(1, lineCap / 2),
-                (long) lineCap * MAX_LINE_LENGTH, this::deliver);
+        coalescer = new BoundedCoalescer<>(scheduler, Math.max(1, lineCap / 2),
+                (long) lineCap * MAX_LINE_LENGTH, String::length, chunk -> true, this::deliver);
     }
 
     /** Thread-safe entry from protocol threads; coalesced onto the EDT. */
     public void append(String text) {
-        coalescer.append(text);
+        if (text != null && !text.isEmpty())
+            coalescer.accept(text);
     }
 
     private void deliver(long droppedChunks, List<String> batch) {

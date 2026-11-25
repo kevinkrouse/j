@@ -28,5 +28,16 @@ Common Lisp retains its own reader algorithms; <a href="mode-scheme.html">Scheme
 and <a href="mode-clojure.html">Clojure</a> supply independent backends.
 Lisp API marks are resolved against the buffer owning their positions, even
 when another language buffer is active.
+<h2>Lisp shell input</h2>
+<p>
+Ctrl A and Ctrl E move to the start and end of the current line; Ctrl A stops
+after the prompt. Ctrl K kills to the end of the line, and Ctrl W kills the
+preceding whitespace-delimited word and any whitespace immediately before the
+caret. Kills stay within the live input line and enter the kill ring. These
+shortcuts also work in Vim insert mode; Vim normal-mode bindings are unchanged.
+<p>
+In the embedded <code>jlisp</code> shell, <code>:exit</code> ends the
+interpreter session and leaves the shell buffer open with a process-exited
+message; it does not exit J.
 </body>
 </html>

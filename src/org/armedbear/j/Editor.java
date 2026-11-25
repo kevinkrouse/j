@@ -1431,7 +1431,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             if (mapping != null)
                 local = true;
             else if (event.getID() == JEvent.KEY_TYPED && keyChar == 'q' && modifiers == 0
-                    && buffer.isTransient() && buffer.closesOnTransientShortcuts()) {
+                    && buffer.closesOnTransientShortcuts()) {
                 // q closes help, results and output, in whatever mode, as
                 // the status bar says.
                 closeTransient();
@@ -1841,6 +1841,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         String s = getFillString(dotLine, where);
         if (s != null) {
             buffer.withWriteLock(() -> {
+                Position end = new Position(dotLine, dotLine.length());
+                if (!checkEditAllowed(end, end))
+                    return;
                 addUndo(SimpleEdit.LINE_EDIT);
                 dotLine.setText(dotLine.getText().concat(s));
                 buffer.modified();
@@ -1880,6 +1883,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     // Insert string at dot, put dot at end of inserted string.
     // No undo.
     public void insertStringInternal(String s) {
+        if (!checkEditAllowed(dot, dot))
+            return;
         updateInAllEditors(getDotLine());
         buffer.insertString(dot, s);
     }

@@ -153,76 +153,45 @@ final class ClojureFlatIndex extends ClojureIndex {
         return 2L * counts.length - 1 + 2L * input.length;
     }
 
-    /** The snapshot this index was built from. */
     public ClojureSource source() {
         return source;
     }
 
-    /** The text revision the snapshot was taken at; 0 when not buffer-backed. */
     public long revision() {
         return source.revision();
     }
 
-    /** Number of UTF-16 code units indexed. */
     public int length() {
         return source.length();
     }
 
-    /** The whole token stream, in source order. Unmodifiable. */
     public List<ClojureToken> tokens() {
         return tokens;
     }
 
-    /** The synthetic root form whose children are the top-level forms. */
     public ClojureForm root() {
         return root;
     }
 
-    /**
-     * A form by its position in the index's form list. The root is at
-     * index 0; {@link ClojureForm#formIndex()} round-trips through
-     * this. Unmodifiable.
-     */
     public ClojureForm formByIndex(int formIndex) {
         return forms.get(formIndex);
     }
 
-    /**
-     * Every form in the tree, root first, in {@code formIndex} order:
-     * the order forms were opened (preorder), so a parent always
-     * precedes its children. Not close order — the reader closes
-     * children first, but the published list is indexed by
-     * formIndex so {@link #formByIndex} is a direct lookup and
-     * {@link ClojureForm#formIndex()} round-trips. Unmodifiable.
-     */
+    /** Published in open (preorder) order so {@link #formByIndex} is a direct lookup; not close order. */
     public List<ClojureForm> forms() {
         return forms;
     }
 
-    /**
-     * The top-level forms: the root's children that are neither
-     * discarded nor metadata descriptors. Cached at construction;
-     * every call returns the same unmodifiable list.
-     */
     public List<ClojureForm> topLevelForms() {
         return topLevelForms;
     }
 
     /**
-     * The innermost form whose span contains {@code offset}, including
-     * discarded forms and metadata descriptors. Null when
-     * {@code offset} is outside every form (top-level trivia) or out
-     * of range.
-     *
-     * <p>O(log n) span comparisons: the innermost containing form is
-     * the one with the greatest {@code start} among the forms that
-     * contain the offset, so this binary-searches for the rightmost
-     * entry with {@code start <= offset} and then walks the segment
-     * tree of maximum ends for the rightmost of those with
-     * {@code end > offset}. A level holding thousands of siblings
-     * costs the same as one holding two, and the overlapping
-     * descriptor/target spans of metadata constructs resolve to the
-     * innermost form without any per-sibling inspection.
+     * O(log n): binary-search the rightmost {@code start <= offset}, then walk
+     * the max-end segment tree for the rightmost of those with {@code end >
+     * offset}. A level of thousands of siblings costs the same as two, and
+     * overlapping metadata descriptor/target spans resolve without
+     * per-sibling inspection.
      */
     public ClojureForm formAt(int offset) {
         return lookup(offset, null);
@@ -309,12 +278,7 @@ final class ClojureFlatIndex extends ClojureIndex {
         return best;
     }
 
-    /**
-     * The nearest motion form starting at or after {@code offset}:
-     * the one with the least {@code start} that is {@code >= offset}.
-     * Null when none. Discarded data and metadata descriptors are not
-     * motion forms.
-     */
+    /** Discarded data and metadata descriptors are not motion forms. */
     public ClojureForm formAfter(int offset) {
         int lo = 0;
         int hi = byStart.size() - 1;
@@ -332,10 +296,6 @@ final class ClojureFlatIndex extends ClojureIndex {
         return best;
     }
 
-    /**
-     * The token containing {@code offset} ({@code start <= offset < end}),
-     * or null at or past the end of input.
-     */
     public ClojureToken tokenAt(int offset) {
         if (offset < 0 || offset >= source.length())
             return null;
@@ -354,7 +314,6 @@ final class ClojureFlatIndex extends ClojureIndex {
         return null;
     }
 
-    /** The token whose span ends exactly at {@code offset}, or null. */
     public ClojureToken tokenEndingAt(int offset) {
         ClojureToken t = tokenAt(offset);
         // The token ending at `offset` is the one just before the token
@@ -366,38 +325,31 @@ final class ClojureFlatIndex extends ClojureIndex {
         return candidate.end() == offset ? candidate : null;
     }
 
-    /** The token whose span starts exactly at {@code offset}, or null. */
     public ClojureToken tokenStartingAt(int offset) {
         ClojureToken t = tokenAt(offset);
         return t != null && t.start() == offset ? t : null;
     }
 
     /**
-     * Whether the reader would have blocked on this input: no unclosed
-     * form and no token still growing. Errors (a bad escape, a mismatched
-     * closer) do not make input incomplete; they are reported by
-     * {@link #hasErrors()}.
+     * Errors (a bad escape, a mismatched closer) do not make input
+     * incomplete; they are reported by {@link #hasErrors()}.
      */
     public boolean isInputComplete() {
         return inputComplete;
     }
 
-    /** Whether the parse found any error-state form or token. */
     public boolean hasErrors() {
         return hasErrors;
     }
 
-    /** Token-count consistency check, not a complexity measure. */
     public int visitCount() {
         return visitCount;
     }
 
-    /** Number of source code units consumed; token tiling is checked separately. */
     public long charsConsumed() {
         return charsConsumed;
     }
 
-    /** Counted parser and index-construction work, used by deterministic scaling guards. */
     public long operationCount() {
         return operationCount;
     }

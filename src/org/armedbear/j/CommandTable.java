@@ -276,6 +276,10 @@ public class CommandTable {
             add("killWindow", WindowCommands::killWindow, (e, s) -> WindowCommands.killWindow(e, s));
             add("killWordLeft", ClipboardCommands::killWordLeft);
             add("killWordRight", ClipboardCommands::killWordRight);
+            add("readlineBeginningOfLine", ReadlineCommands::beginningOfLine);
+            add("readlineEndOfLine", ReadlineCommands::endOfLine);
+            add("readlineKillLine", ReadlineCommands::killLine);
+            add("readlineKillWord", ReadlineCommands::killWord);
             add("left", MotionCommands::left);
             add("mode", Editor::mode, (e, s) -> e.mode(s));
             add("modePopup", TransientCommands::modePopup);

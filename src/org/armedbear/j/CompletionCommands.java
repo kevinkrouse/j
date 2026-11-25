@@ -103,7 +103,7 @@ public final class CompletionCommands {
     public static CompletionRequest capture(Editor editor, Map<String, String> context) {
         Buffer buffer = editor.getBuffer();
         if (editor.getDot() == null || editor.getMark() != null || buffer.isBusy() || buffer.isReadOnly()
-                || !buffer.getEditInputPolicy().allowsCompletion())
+                || !buffer.getEditInputPolicy().allowsAssists())
             return null;
         CompletionRequest[] captured = new CompletionRequest[1];
         buffer.withReadLock(() -> {
@@ -153,7 +153,7 @@ public final class CompletionCommands {
             SwingUtilities.invokeLater(() -> completeAtPoint(editor));
             return;
         }
-        if (!editor.getBuffer().getEditInputPolicy().allowsCompletion()) {
+        if (!editor.getBuffer().getEditInputPolicy().allowsAssists()) {
             editor.status("No completion here");
             return;
         }

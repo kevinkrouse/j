@@ -16,7 +16,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import javax.swing.undo.CompoundEdit;
 import javax.swing.undo.UndoableEdit;
 import org.armedbear.j.Block;
@@ -180,22 +179,6 @@ public final class VimActions {
         ctx.state.clampCaret(ctx.editor);
     }
 
-    /**
-     * Where u left the caret, by the change it took back, for CTRL-R. Before
-     * the caret is pulled back onto a character: after A, u rests on the last
-     * one and CTRL-R just past it. Weak keys, so a change that falls off the
-     * undo list takes its entry with it.
-     *
-     * <p>The owning buffer is stored with the position so a protected buffer's
-     * transcript write can rebase just its own entries: inserting output lines
-     * above the live input moves the caret's line, and a stale number would
-     * pull CTRL-R's caret onto the wrong line.
-     */
-    private record UndonePlace(java.lang.ref.WeakReference<Buffer> buffer, int line, int offset) {}
-
-    private static final Map<UndoableEdit, UndonePlace> undonePlaces =
-        new WeakHashMap<>();
-
     private static void noteUndoneAt(Editor editor) {
         final UndoManager undo = editor.getBuffer().getUndoManager();
         final Position dot = editor.getDot();
@@ -206,25 +189,7 @@ public final class VimActions {
         if (edit == null || edit instanceof UndoBoundary)
             return;
         editor.getBuffer().renumber();
-        undonePlaces.put(edit, new UndonePlace(
-                new java.lang.ref.WeakReference<>(editor.getBuffer()), dot.lineNumber(), dot.getOffset()));
-    }
-
-    /**
-     * Shift the cached CTRL-R caret for {@code buffer} down by {@code delta}
-     * lines when {@code delta} lines are inserted before line {@code fromLine}.
-     * A protected buffer calls this alongside its undo rebase so a transcript
-     * write above the live input does not leave CTRL-R pointing at a stale
-     * line.
-     */
-    public static void rebaseUndonePlaces(Buffer buffer, int fromLine, int delta) {
-        if (buffer == null || delta == 0)
-            return;
-        for (Map.Entry<UndoableEdit, UndonePlace> entry : undonePlaces.entrySet()) {
-            UndonePlace place = entry.getValue();
-            if (place.buffer().get() == buffer && place.line() >= fromLine)
-                entry.setValue(new UndonePlace(place.buffer(), place.line() + delta, place.offset()));
-        }
+        undo.rememberUndonePlace(edit, dot.lineNumber(), dot.getOffset());
     }
 
     private static void moveToUndonePlace(Editor editor) {
@@ -232,7 +197,7 @@ public final class VimActions {
         if (undo == null)
             return;
         final UndoableEdit edit = undo.lastRedone();
-        final UndonePlace place = edit == null ? null : undonePlaces.get(edit);
+        final UndoManager.UndonePlace place = edit == null ? null : undo.undonePlace(edit);
         if (place == null)
             return;
         final Line line = editor.getBuffer().getLine(place.line());

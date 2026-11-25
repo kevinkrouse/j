@@ -85,7 +85,7 @@ public final class SexpCommands {
     }
 
     static boolean delete(Editor editor, boolean backward) {
-        if (!editor.getBuffer().getEditInputPolicy().allowsStructuralEditing())
+        if (!editor.getBuffer().getEditInputPolicy().allowsAssists())
             return false;
         StructuralEditing backend = editor.getMode().getStructuralEditing();
         if (!backend.supports(backward ? DELETE_BACKWARD : DELETE_FORWARD))

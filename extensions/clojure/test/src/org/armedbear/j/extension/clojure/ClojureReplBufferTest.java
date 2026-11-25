@@ -8,6 +8,9 @@ import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Line;
+import org.armedbear.j.ModeList;
+import org.armedbear.j.Position;
+import org.armedbear.j.mode.clojure.ClojureModes;
 import org.armedbear.j.mode.clojure.ClojureReplMode;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +38,29 @@ public class ClojureReplBufferTest {
         ClojureReplBuffer repl = new ClojureReplBuffer("testproj");
         repl.setMode(ClojureReplMode.create(90500));
         return repl;
+    }
+
+    @Test
+    void constructorKeepsReplModeAndSkipsInitialize() {
+        // Register the extension's modes in the singleton the way
+        // Extensions.load does, so the constructor's getMode() resolves.
+        ModeList modes = Editor.getModeList();
+        if (modes.getModeFromModeName(ClojureReplMode.NAME) == null)
+            modes.register(new ClojureModes());
+        // Constructed without setMode: the constructor must assign the REPL
+        // mode itself and mark the buffer initialized. A fileless buffer left
+        // uninitialized would be clobbered to Plain Text by
+        // Buffer.initialize() on activation, losing the REPL keymap (Enter
+        // would insert a newline instead of submitting).
+        ClojureReplBuffer repl = new ClojureReplBuffer("modeproj");
+        try {
+            assertInstanceOf(ClojureReplMode.class, repl.getMode(),
+                    "constructor assigns the REPL mode");
+            assertTrue(repl.initialized(),
+                    "buffer marked initialized so initialize() cannot clobber the mode");
+        } finally {
+            repl.dispose();
+        }
     }
 
     @Test
@@ -154,20 +180,21 @@ public class ClojureReplBufferTest {
     }
 
     @Test
-    void rawStdinSwitchesPolicyMode() {
+    void rawStdinTurnsOffLanguageAssists() {
         ClojureReplBuffer repl = newRepl();
         try {
             repl.showPrompt("user");
-            assertEquals(org.armedbear.j.EditInputPolicy.Mode.CODE,
-                    repl.getEditInputPolicy().mode());
+            assertTrue(repl.getEditInputPolicy().allowsAssists(), "code input gets assists");
+            // The real flow: the code input was committed on submit, the
+            // eval is tracked, and NEED_INPUT arrives for that request.
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("r");
             repl.handleEvent(new NreplSession.Event("c", "s", "r",
                     NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "input> ", false));
             assertEquals(ClojureReplBuffer.InputMode.RAW_STDIN, repl.inputMode());
-            assertEquals(org.armedbear.j.EditInputPolicy.Mode.RAW_STDIN,
-                    repl.getEditInputPolicy().mode());
-            assertFalse(repl.getEditInputPolicy().allowsPairing());
-            assertFalse(repl.getEditInputPolicy().allowsIndentation());
-            assertFalse(repl.getEditInputPolicy().allowsCompletion());
+            assertFalse(repl.getEditInputPolicy().allowsAssists(),
+                    "raw stdin gets no completion, pairing, indentation or structural editing");
         } finally {
             repl.dispose();
         }
@@ -220,6 +247,8 @@ public class ClojureReplBufferTest {
         try {
             repl.showPrompt("user");
             repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("r");
             // NEED_INPUT arrives with no live input: it must create one.
             repl.handleEvent(new NreplSession.Event("c", "s", "r",
                     NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
@@ -229,6 +258,125 @@ public class ClojureReplBufferTest {
             String t = text(repl);
             assertTrue(t.endsWith("stdin> "), "raw prompt at end: " + t);
         } finally {
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void trimMovesCaretOffRemovedLine() {
+        // A tiny cap so the next write trims. The caret sits on a transcript
+        // line that the trim unlinks; Region.deleteLines adjusts every editor
+        // except the current one, so the buffer must fix the current caret
+        // itself or it dangles on a detached Line: the caret freezes, its
+        // line number goes stale, and the next edit writes into dead text.
+        ClojureReplBuffer repl = new ClojureReplBuffer("trimproj", 10);
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 20; i++)
+                sb.append("out ").append(i).append('\n');
+            repl.transcriptWrite(sb.toString());
+            // The caret on the second line: with trim=1 that line is unlinked.
+            Line victim = repl.getFirstLine().next();
+            editor.setDot(victim, 2);
+            repl.transcriptWrite("more output\n");
+            Line dotLine = editor.getDotLine();
+            boolean linked = false;
+            for (Line l = repl.getFirstLine(); l != null; l = l.next())
+                if (l == dotLine) {
+                    linked = true;
+                    break;
+                }
+            assertTrue(linked, "caret moved off the trimmed line into the live buffer");
+            assertEquals(0, editor.getDotLineNumber(),
+                    "caret line number is current, not stale");
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void transcriptWriteScrollsToShowPrompt() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            // A flood of output larger than the visible window.
+            StringBuilder flood = new StringBuilder();
+            for (int i = 0; i < 200; i++)
+                flood.append("output line ").append(i).append('\n');
+            repl.transcriptWrite(flood.toString());
+            // The view must have scrolled so the last line (the prompt) is
+            // the bottom of the window: the newest output and the prompt are
+            // visible, not stranded below the fold.
+            Line last = repl.lastLine();
+            assertEquals(last, editor.getDisplay().getBottomLine(),
+                    "view scrolled to show the prompt after output");
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void newPromptPlacesCaretColumnAtPromptEnd() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), 7);
+            // Type a form that ends well past the prompt width.
+            editor.insertString("(println \"hi\")");
+            int typedCol = editor.getDotCol();
+            assertTrue(typedCol > 7, "form ends past the prompt: " + typedCol);
+            // The new prompt after eval: the caret must land at the prompt
+            // end's column, not stay at the column where Enter was pressed.
+            repl.commitInputAsTranscript();
+            repl.showPrompt("user");
+            int dotCol = editor.getDotCol();
+            int caretCol = editor.getDisplay().getAbsoluteCaretCol();
+            assertEquals(7, dotCol, "dot at prompt end");
+            assertEquals(dotCol, caretCol,
+                    "display caret column synced to the dot, not left at " + typedCol);
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void lateNeedInputFromAbandonedEvalIsIgnored() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), 7);
+            editor.insertString("(half-typed");
+            // A late NEED_INPUT from an eval abandoned by relink (its
+            // pendingEvalId cleared) must not re-point the prompt: that
+            // would freeze the half-typed code as transcript without
+            // committing it, leaving undo able to edit protected text.
+            repl.handleEvent(new NreplSession.Event("c", "s", "abandoned-1",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
+            assertTrue(repl.hasLiveInput(), "live input survives a late NEED_INPUT");
+            assertEquals(ClojureReplBuffer.InputMode.CODE, repl.inputMode(),
+                    "mode stays CODE");
+            assertTrue(text(repl).contains("(half-typed"),
+                    "half-typed input not frozen into transcript: " + text(repl));
+            assertFalse(text(repl).contains("stdin>"),
+                    "no raw prompt stacked: " + text(repl));
+        } finally {
+            h.close();
             repl.dispose();
         }
     }
@@ -493,26 +641,219 @@ public class ClojureReplBufferTest {
     }
 
     @Test
-    void relinkAfterKillRestoresLiveInput() throws Exception {
+    void showRestoredSnapsCaretIntoLiveInput() throws Exception {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            repl.showPrompt("user");
+            // A fresh view restores the caret to offset 0, inside the
+            // protected prompt. The REPL must snap it into the live input,
+            // or the first keystroke is refused and Enter finds no input.
+            h.showBufferRestored(repl);
+            Editor editor = h.editor();
+            Position dot = editor.getDot();
+            assertTrue(dot.getOffset() >= repl.promptOrigin()
+                            || dot.getLine() != repl.promptLine(),
+                    "caret snapped into live input, offset=" + dot.getOffset());
+            // Typing now lands in the input.
+            javax.swing.SwingUtilities.invokeAndWait(() -> h.keys("(+ 1 2)"));
+            assertTrue(text(repl).contains("(+ 1 2)"),
+                    "typing works after restore: " + text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void killMidEvalThenRelinkKeepsTheEvalAlive() throws Exception {
         ClojureReplBuffer repl = newRepl();
         try {
             repl.showPrompt("user");
+            repl.relink(); // into the buffer list, as cljShowRepl leaves it
             repl.commitInputAsTranscript();
             repl.setEvaluating(true);
             repl.setPendingEvalId("r");
-            // Killed mid-eval: no live input.
-            repl.retire();
-            assertFalse(repl.hasLiveInput(), "no live input while retired");
+            // The user kills the buffer mid-eval (kill-buffer, not the runtime's
+            // retire), then reopens it with cljShowRepl while the eval runs.
+            repl.kill();
             repl.relink();
-            // The deferred prompt restore lands on the EDT.
             javax.swing.SwingUtilities.invokeAndWait(() -> {});
-            assertTrue(repl.hasLiveInput(), "live input restored after relink");
-            assertFalse(repl.isEvaluating(), "abandoned eval cleared");
-            // A late DONE for the abandoned eval must not double-commit.
+            assertTrue(repl.isEvaluating(), "the running eval is not abandoned");
+            assertFalse(repl.hasLiveInput(), "no code prompt opens over a running eval");
+            // The eval then reads stdin: its NEED_INPUT must still be honored,
+            // or the server blocks forever and the next submit hangs.
+            repl.handleEvent(new NreplSession.Event("c", "s", "r",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
+            assertEquals(ClojureReplBuffer.InputMode.RAW_STDIN, repl.inputMode());
+            assertTrue(repl.hasLiveInput(), "the raw-stdin prompt opens");
             repl.handleEvent(new NreplSession.Event("c", "s", "r",
                     NreplSession.Role.USER, NreplSession.Kind.DONE, null, false));
-            assertTrue(repl.hasLiveInput(), "live input intact after late DONE");
+            assertFalse(repl.isEvaluating());
+            assertEquals(ClojureReplBuffer.InputMode.CODE, repl.inputMode());
+            assertTrue(text(repl).endsWith("user=> "), "one code prompt after DONE: " + text(repl));
         } finally {
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void relinkOfAnIdleReplWithoutInputShowsAPrompt() throws Exception {
+        ClojureReplBuffer repl = newRepl();
+        try {
+            assertFalse(repl.hasLiveInput());
+            repl.relink();
+            javax.swing.SwingUtilities.invokeAndWait(() -> {});
+            assertTrue(repl.hasLiveInput(), "an idle REPL comes back editable");
+        } finally {
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void outputDuringAnEvalIsCappedAndScrolled() {
+        ClojureReplBuffer repl = new ClojureReplBuffer("capproj", 20);
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            // Submitted: no live input while the eval prints.
+            repl.commitInputAsTranscript();
+            for (int i = 0; i < 500; i++)
+                repl.transcriptWrite("line " + i + "\n");
+            assertTrue(repl.getLineCount() <= 20, "cap enforced during the eval: " + repl.getLineCount());
+            assertTrue(text(repl).contains("line 499"), "the newest output is kept");
+            assertEquals(repl.lastLine(), h.editor().getDisplay().getBottomLine(),
+                    "the view follows the output while the eval runs");
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void trimNeverUnlinksThePromptWhenInputFillsTheCap() {
+        ClojureReplBuffer repl = new ClojureReplBuffer("bigproj", 5);
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.transcriptWrite("banner\n");
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), 7);
+            // A paste longer than the cap, then async output.
+            editor.insertString("(do\n 1\n 2\n 3\n 4\n 5\n 6)");
+            repl.transcriptWrite("out\n");
+            Line prompt = repl.promptLine();
+            boolean linked = false;
+            for (Line l = repl.getFirstLine(); l != null; l = l.next())
+                linked |= l == prompt;
+            assertTrue(linked, "the prompt line is still in the buffer");
+            assertTrue(prompt.getText().startsWith("user=> "), "prompt text intact: " + prompt.getText());
+            assertEquals("(do\n 1\n 2\n 3\n 4\n 5\n 6)", repl.currentInputSource(), "input untouched");
+            assertTrue(editor.checkEditAllowed(prompt, 7, prompt, 7), "the input is still editable");
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void stampAndShiftCannotChangeProtectedTranscriptOrPrompt() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.transcriptWrite("transcript\n");
+            Editor editor = h.editor();
+            editor.setDot(repl.getFirstLine(), 0);
+            String before = text(repl);
+            org.armedbear.j.EditCommands.stamp(editor);
+            assertEquals(before, text(repl));
+            org.armedbear.j.Lines.shift(editor, repl.promptLine(), repl.promptLine(), 2);
+            assertEquals(before, text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void movingInputAcrossProtectedPromptIsAtomic() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), 7);
+            editor.insertString("(do\n  42)");
+            repl.renumber();
+            String before = text(repl);
+            assertFalse(org.armedbear.j.Lines.moveLines(editor, 2, 2, 0));
+            assertEquals(before, text(repl));
+            assertEquals("(do\n  42)", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimNormalModeDoesNotTypeQOrClearInputOnEscape() throws Exception {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        try {
+            repl.setProperty(org.armedbear.j.Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            h.editor().setDot(repl.promptLine(), 7);
+            h.editor().insertString("(+ 1 2)");
+            String before = text(repl);
+            javax.swing.SwingUtilities.invokeAndWait(() -> h.keys("qa<Esc>"));
+            assertEquals(before, text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimCharacterwiseIndentCannotShiftThePrompt() throws Exception {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        try {
+            repl.setProperty(org.armedbear.j.Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            h.editor().setDot(repl.promptLine(), 7);
+            h.editor().insertString("abc");
+            h.editor().setDot(repl.promptLine(), 7);
+            String before = text(repl);
+            javax.swing.SwingUtilities.invokeAndWait(() -> h.keys("v>"));
+            assertEquals(before, text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void expansionCannotReplaceTextInTheTranscript() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.transcriptWrite("foobar foo\n");
+            Editor editor = h.editor();
+            editor.setDot(repl.getFirstLine(), 10);
+            String before = text(repl);
+            org.armedbear.j.Expansion.expand();
+            assertEquals(before, text(repl));
+        } finally {
+            h.close();
             repl.dispose();
         }
     }

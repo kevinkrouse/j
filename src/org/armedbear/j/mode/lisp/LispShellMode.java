@@ -43,15 +43,18 @@ import org.armedbear.j.MotionCommands;
 import org.armedbear.j.Platform;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
+import org.armedbear.j.ReadlineCommands;
 import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.SystemSelection;
 import org.armedbear.j.Tagger;
 
 public final class LispShellMode extends LispMode implements Mode {
     private static final LispShellMode mode = new LispShellMode();
+    private final KeyMap insertKeyMap = new KeyMap();
 
     protected LispShellMode() {
         super(LISP_SHELL_MODE, LISP_SHELL_MODE_NAME);
+        ReadlineCommands.bind(insertKeyMap);
         setProperty(Property.VERTICAL_RULE, 0);
         setProperty(Property.SHOW_LINE_NUMBERS, false);
         setProperty(Property.SHOW_CHANGE_MARKS, false);
@@ -84,6 +87,7 @@ public final class LispShellMode extends LispMode implements Mode {
 
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        ReadlineCommands.bind(km);
         km.mapKey(KeyEvent.VK_HOME, 0, "shellHome");
         km.mapKey(KeyEvent.VK_BACK_SPACE, 0, "shellBackspace");
         km.mapKey(KeyEvent.VK_ESCAPE, 0, "shellEscape");
@@ -106,6 +110,11 @@ public final class LispShellMode extends LispMode implements Mode {
         km.mapKey(KeyEvent.VK_M, CTRL_MASK | SHIFT_MASK, "lispSelectSyntax");
         km.mapKey(KeyEvent.VK_D, CTRL_MASK | ALT_MASK, "describe");
         km.mapKey(VK_MOUSE_2, 0, "mouseCopyToInput");
+    }
+
+    @Override
+    public KeyMap getInsertKeyMap() {
+        return insertKeyMap;
     }
 
     @Override

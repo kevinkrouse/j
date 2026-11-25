@@ -100,19 +100,25 @@ rather than corrupting the session.
 <p>
 Keys in the live input:
 <ul>
+<li>Ctrl A / Ctrl E: move to the start / end of the current line; Ctrl A
+stops after the prompt on the first input line.</li>
+<li>Ctrl K: kill from the caret to the end of the line. Ctrl W: kill
+whitespace immediately before the caret and the preceding whitespace-delimited
+word. Neither crosses a line or the prompt; killed text enters the kill ring.</li>
 <li>Enter: submit the input for evaluation.</li>
 <li>Ctrl Enter or Ctrl J: insert a newline for a multi-line form.</li>
 <li>Tab: reindent the current line from the reader context.</li>
 <li>Ctrl P / Ctrl N: recall the previous / next submitted input.</li>
 <li>Ctrl D: send end-of-input (EOF) when the input is empty.</li>
 <li>Ctrl Alt C: interrupt the running evaluation.</li>
-<li>Escape: clear the typed input back to the prompt. It does not close the
-REPL.</li>
+<li>Escape in ordinary editing clears the typed input back to the prompt. In
+vim editing it changes modes without clearing the input.</li>
 </ul>
 <p>
-Unlike help and output buffers, the REPL does not close on <code>q</code>: the
-letter is typed into the input. Closing the panel retires the REPL; reopening
-it with <code>cljShowRepl</code> restores the transcript and a fresh prompt.
+Closing and reopening the REPL preserves its transcript and any running
+evaluation. Reconnecting the project preserves the REPL and its history but
+replaces the session; an evaluation running on the old session is abandoned.
+The transcript is trimmed as output arrives, including during evaluation.
 While the runtime awaits raw stdin, the prompt switches to a raw input area
 that accepts text without pairing, indentation or completion.
 <p>

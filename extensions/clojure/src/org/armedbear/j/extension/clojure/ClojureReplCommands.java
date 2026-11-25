@@ -21,9 +21,12 @@ package org.armedbear.j.extension.clojure;
 
 import java.util.Optional;
 import org.armedbear.j.Buffer;
+import org.armedbear.j.Display;
 import org.armedbear.j.Editor;
 import org.armedbear.j.Line;
 import org.armedbear.j.Position;
+import org.armedbear.j.Property;
+import org.armedbear.j.SimpleEdit;
 import org.armedbear.j.mode.clojure.ClojureReplSourceView;
 
 /**
@@ -101,15 +104,59 @@ public final class ClojureReplCommands {
             return;
         int target = view.correctIndentColumn(sourceLine);
         Line line = editor.getDotLine();
-        int current = line.getIndentation();
-        if (target != current) {
-            editor.getBuffer().withWriteLock(() -> {
-                editor.addUndo(org.armedbear.j.SimpleEdit.LINE_EDIT);
-                editor.getBuffer().setIndentation(line, target);
-                editor.getBuffer().modified();
+        Display display = editor.getDisplay();
+        int shift = display.getShift();
+        if (line.isBlank()) {
+            // The common case: Enter on an incomplete form leaves an empty
+            // continuation line. setIndentation would blank it and insert
+            // nothing, so place the caret at the target column and fill to
+            // it, as IndentCommands.applyLineIndentation does.
+            repl.withWriteLock(() -> {
+                editor.addUndo(SimpleEdit.LINE_EDIT);
+                if (line.length() > 0) {
+                    line.setText("");
+                    repl.modified();
+                }
+                editor.getDot().setOffset(0);
+                display.setCaretCol(target - shift);
             });
+            if (repl.getBooleanProperty(Property.RESTRICT_CARET))
+                editor.fillToCaret();
+            Editor.updateInAllEditors(line);
+            repl.rebuildSourceView();
+            return;
         }
-        editor.moveCaretToDotCol();
+        // Display columns, not the character offset Line.getIndentation
+        // returns, so tab-indented lines compare correctly.
+        int oldIndent = repl.getIndentation(line);
+        if (target == oldIndent) {
+            // Already correct; pull the caret out of the indentation area.
+            if (display.getCaretCol() + shift < target) {
+                editor.addUndo(SimpleEdit.MOVE);
+                display.setCaretCol(target - shift);
+                editor.moveDotToCaretCol();
+            }
+            return;
+        }
+        // Keep the caret's distance from the first non-blank character, so a
+        // reindent that shrinks the line cannot leave the dot past its end
+        // and blow up the next insertChars.
+        int existing = display.getCaretCol() + shift - oldIndent;
+        int goal = existing < 0 ? target : existing + target;
+        repl.withWriteLock(() -> {
+            int i = 0;
+            while (i < line.length() && Character.isWhitespace(line.charAt(i)))
+                ++i;
+            StringBuilder sb = repl.getCorrectIndentationString(target);
+            sb.append(line.substring(i));
+            editor.addUndo(SimpleEdit.LINE_EDIT);
+            line.setText(sb.toString());
+            repl.modified();
+        });
+        Editor.updateInAllEditors(line);
+        display.setCaretCol(goal - shift);
+        editor.moveDotToCaretCol();
+        repl.rebuildSourceView();
     }
 
     /** Ctrl-D in raw stdin: send the runtime's EOF indication. */
@@ -161,7 +208,7 @@ public final class ClojureReplCommands {
             editor.status("Clojure extension is not initialized");
             return;
         }
-        Optional<String> key = projectKeyFor(editor);
+        Optional<String> key = ClojureCommands.projectKeyFor(editor);
         if (key.isEmpty()) {
             editor.status("No Clojure project for this buffer");
             return;
@@ -244,9 +291,12 @@ public final class ClojureReplCommands {
     }
 
     private static void submit(Editor editor, ClojureReplBuffer repl) {
-        // An empty input is not a submission: keep the prompt, do nothing.
+        // An empty or whitespace-only input is not a submission: the reader
+        // counts blank lines as complete, so without the blank check a
+        // whitespace-only input would be frozen into the transcript, sent
+        // as an eval and added to history.
         String pending = repl.currentInputSource();
-        if (pending == null || pending.isEmpty())
+        if (pending == null || pending.isBlank())
             return;
         String source = repl.commitInputAsTranscript();
         if (source == null || source.isEmpty())
@@ -260,8 +310,12 @@ public final class ClojureReplCommands {
         }
         repl.setEvaluating(true);
         repl.setInputMode(ClojureReplBuffer.InputMode.CODE);
+        // Send no explicit namespace: the session's own *ns* applies, so
+        // (in-ns 'foo) and (ns ...) stick. An explicit ns marks the
+        // observed namespace non-persistent, which would make the buffer
+        // ignore the server's reply and keep sending the old ns.
         NreplSession.Evaluation evaluation = new NreplSession.Evaluation(source,
-                repl.currentNamespace(), null, 1, 0);
+                null, null, 1, 0);
         NreplSession.Request request = session.get().eval(NreplSession.Role.USER, evaluation);
         repl.setPendingEvalId(request.id());
         // A rejected request (closed session, missing capability) fails its
@@ -313,14 +367,5 @@ public final class ClojureReplCommands {
         if (runtime == null)
             return Optional.empty();
         return runtime.session(repl.projectKey());
-    }
-
-    private static Optional<String> projectKeyFor(Editor editor) {
-        Buffer buffer = editor.getBuffer();
-        if (buffer instanceof ClojureReplBuffer repl)
-            return Optional.of(repl.projectKey());
-        if (buffer instanceof ClojureConsole console && console.projectKey() != null)
-            return Optional.of(console.projectKey());
-        return ClojureCommands.projectKeyFor(editor);
     }
 }

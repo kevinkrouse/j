@@ -152,6 +152,8 @@ public final class ElectricCommands {
             return;
         if (editor.getMark() == null && editor.getDotLine().isBlank()) {
             if (!editor.getBuffer().withWriteLock(() -> {
+                if (!editor.checkEditAllowed(editor.getDotLine(), 0, editor.getDotLine(), editor.getDotLine().length()))
+                    return;
                 editor.addUndo(SimpleEdit.LINE_EDIT);
                 editor.getDotLine().setText("#");
                 editor.getDot().setOffset(1);

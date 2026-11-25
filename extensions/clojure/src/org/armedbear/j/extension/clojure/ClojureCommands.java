@@ -35,6 +35,12 @@ public final class ClojureCommands {
         }
         Optional<Path> directory = projectDirectory(editor);
         if (directory.isEmpty()) {
+            // A REPL or console buffer has no file of its own; fall back to
+            // the project key it carries, which is the project directory
+            // path, so cljConnect can reconnect from inside the REPL.
+            directory = projectKeyFor(editor).map(Path::of);
+        }
+        if (directory.isEmpty()) {
             MessageDialog.showMessageDialog(editor, "No project directory for this buffer.", "Clojure Connect");
             return;
         }
@@ -47,12 +53,12 @@ public final class ClojureCommands {
         }
         NreplConnection.Endpoint endpoint = resolution.endpoint();
         String key = ProjectDiscovery.key(directory.get());
-        NreplClient.Handle handle = runtime.connect(key, endpoint);
+        NreplSession connecting = runtime.connect(key, endpoint);
         editor.status("Connecting to " + endpoint.host() + ":" + endpoint.port() + " [" + key + "]");
-        handle.session().ready().whenComplete((session, failure) -> SwingUtilities.invokeLater(() -> {
+        connecting.ready().whenComplete((session, failure) -> SwingUtilities.invokeLater(() -> {
             // A later connect or disconnect for the same key supersedes this
             // one; don't let its terminal status overwrite the newer state.
-            if (!runtime.isCurrent(key, handle))
+            if (!runtime.isCurrent(key, connecting))
                 return;
             editor.status(failure == null
                     ? "Connected to " + endpoint.host() + ":" + endpoint.port()
@@ -145,6 +151,8 @@ public final class ClojureCommands {
      */
     public static Optional<String> projectKeyFor(Editor editor) {
         Buffer buffer = editor.getBuffer();
+        if (buffer instanceof ClojureReplBuffer repl)
+            return Optional.of(repl.projectKey());
         if (buffer instanceof ClojureConsole) {
             String key = ((ClojureConsole) buffer).projectKey();
             return Optional.ofNullable(key);

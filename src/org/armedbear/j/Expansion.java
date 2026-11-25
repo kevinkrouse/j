@@ -229,6 +229,10 @@ public class Expansion {
         if (candidate == null)
             return;
         buffer.withWriteLock(() -> {
+            Line original = editor.getDotLine();
+            int start = expansion.getPrefixOffset();
+            if (!editor.checkEditAllowed(original, start, original, start + expansion.getPrefix().length()))
+                return;
             if (again)
                 EditCommands.undo(editor);
 

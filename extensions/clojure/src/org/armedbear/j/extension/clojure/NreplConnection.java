@@ -255,6 +255,11 @@ public final class NreplConnection implements AutoCloseable {
             }
             connection.connect(new InetSocketAddress(endpoint.host(), endpoint.port()), timeoutMillis);
             connection.setTcpNoDelay(true);
+            // A silently-dead network path (laptop sleep, NAT timeout) would
+            // otherwise leave the read blocked forever and the REPL stuck
+            // "evaluating". Keepalive lets the OS eventually report the dead
+            // peer so the read fails and the pending futures settle.
+            connection.setKeepAlive(true);
             InputStream input = new BufferedInputStream(connection.getInputStream(), 64 * 1024);
             OutputStream output = new BufferedOutputStream(connection.getOutputStream(), 64 * 1024);
             synchronized (lock) {

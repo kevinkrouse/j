@@ -23,8 +23,21 @@ package org.armedbear.j;
 
 import javax.swing.undo.CompoundEdit;
 import javax.swing.undo.UndoableEdit;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 public final class UndoManager extends javax.swing.undo.UndoManager {
+    public record UndonePlace(int line, int offset) {}
+    private final Map<UndoableEdit, UndonePlace> undonePlaces = new WeakHashMap<>();
+
+    public synchronized void rememberUndonePlace(UndoableEdit edit, int line, int offset) {
+        undonePlaces.put(edit, new UndonePlace(line, offset));
+    }
+
+    public synchronized UndonePlace undonePlace(UndoableEdit edit) {
+        return undonePlaces.get(edit);
+    }
+
     @Override
     public synchronized void undo() {
         UndoableEdit edit = editToBeUndone();
@@ -55,7 +68,7 @@ public final class UndoManager extends javax.swing.undo.UndoManager {
         if (edits.size() > 0) {
             UndoFold undoFold = new UndoFold(editor);
             UndoableEdit lastEdit = edits.remove(edits.size() - 1);
-            CompoundEdit compoundEdit = new CompoundEdit();
+            CompoundEdit compoundEdit = new RebaseableCompoundEdit();
             compoundEdit.addEdit(lastEdit);
             compoundEdit.addEdit(undoFold);
             compoundEdit.end();
@@ -77,18 +90,16 @@ public final class UndoManager extends javax.swing.undo.UndoManager {
      */
     public synchronized int rebasePending(int fromLine, int delta) {
         int unrebased = 0;
+        undonePlaces.replaceAll((edit, place) -> place.line() >= fromLine
+                ? new UndonePlace(place.line() + delta, place.offset()) : place);
         for (UndoableEdit edit : edits)
             unrebased += rebaseEdit(edit, fromLine, delta);
         return unrebased;
     }
 
     private static int rebaseEdit(UndoableEdit edit, int fromLine, int delta) {
-        if (edit instanceof RebaseableCompoundEdit compound) {
-            int unrebased = 0;
-            for (UndoableEdit child : compound.children())
-                unrebased += rebaseEdit(child, fromLine, delta);
-            return unrebased;
-        }
+        if (edit instanceof UndoBoundary)
+            return 0;
         if (edit instanceof RebasableUndoEdit rebasable)
             return rebasable.rebaseLines(fromLine, delta) ? 0 : 1;
         // A record kind that cannot be rebased (a fold snapshot whose saved

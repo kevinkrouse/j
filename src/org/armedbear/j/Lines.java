@@ -171,6 +171,8 @@ public final class Lines
     public static void shift(Editor editor, Line first, Line last, int delta)
     {
         final Buffer buffer = editor.getBuffer();
+        if (!editor.checkEditAllowed(first, 0, last, last.length()))
+            return;
         final CompoundEdit edit = buffer.beginCompoundEdit();
         try {
             editor.addUndo(SimpleEdit.MOVE);
@@ -201,6 +203,8 @@ public final class Lines
                                       int width)
     {
         if (width <= 0)
+            return 0;
+        if (!editor.checkEditAllowed(line, 0, line, line.length()))
             return 0;
         final Buffer buffer = editor.getBuffer();
         final int was = buffer.getIndentation(line);
@@ -344,6 +348,22 @@ public final class Lines
         if (from == null || to == null
             || after < 0 || after > editor.getBuffer().getLineCount())
             return false;
+        Line destination = after == 0 ? editor.getBuffer().getFirstLine() : lineAt(editor, after);
+        if (destination == null)
+            return false;
+        Line insertion = after == 0 ? destination : destination.next();
+        Position target = insertion != null ? new Position(insertion, 0)
+                : new Position(destination, destination.length());
+        if (!editor.checkEditAllowed(target, target))
+            return false;
+        if (move) {
+            Line before = from.previous();
+            Position start = to.next() == null && before != null
+                    ? new Position(before, before.length()) : new Position(from, 0);
+            Position end = to.next() != null ? new Position(to.next(), 0) : new Position(to, to.length());
+            if (!editor.checkEditAllowed(start, end))
+                return false;
+        }
         final int count = last - first + 1;
         final String block = blockOf(editor, from, to);
 

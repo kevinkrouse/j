@@ -112,6 +112,12 @@ public class CommandInterpreterBuffer extends Buffer {
         return null;
     }
 
+    /** The beginning of live input, or null while no prompt is available. */
+    public Position getReadlineInputStart() {
+        Position start = getEndOfOutput();
+        return start == null ? null : new Position(start);
+    }
+
     protected final synchronized void setEndOfOutput(Position pos) {
         posEndOfOutput = pos;
     }

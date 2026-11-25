@@ -42,9 +42,9 @@ public class ClojureRuntimeTest {
         try (FakeNreplServer server = new FakeNreplServer()) {
             Deferred d = new Deferred();
             try {
-                NreplClient.Handle handle = d.runtime.connect("proj", server.endpoint());
-                handle.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                NreplSession.Request eval = handle.session().eval(NreplSession.Role.USER,
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplSession.Request eval = session.eval(NreplSession.Role.USER,
                         new NreplSession.Evaluation("(println \"hi\")"));
                 server.send(FakeNreplServer.reply(server.next("eval"),
                         Map.of("out", "hi\n", "value", "nil", "status", List.of("done"))));
@@ -65,9 +65,9 @@ public class ClojureRuntimeTest {
         try (FakeNreplServer server = new FakeNreplServer()) {
             Deferred d = new Deferred();
             try {
-                NreplClient.Handle handle = d.runtime.connect("proj", server.endpoint());
-                handle.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                NreplJournal journal = handle.journal();
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplJournal journal = d.runtime.journal("proj").orElseThrow();
                 journal.setTracing(true);
                 journal.trace("conn-1", true, Map.of("op", "eval", "code", "(+ 1 2)"));
                 journal.diagnostic("conn-1", "something noteworthy");
@@ -89,9 +89,9 @@ public class ClojureRuntimeTest {
         try (FakeNreplServer server = new FakeNreplServer()) {
             Deferred d = new Deferred();
             try {
-                NreplClient.Handle handle = d.runtime.connect("proj", server.endpoint());
-                handle.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                handle.journal().diagnostic("c", "only-once");
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                d.runtime.journal("proj").orElseThrow().diagnostic("c", "only-once");
                 d.runtime.pumpMessages("proj");
                 d.runtime.pumpMessages("proj");
                 d.drainAll();
@@ -109,10 +109,10 @@ public class ClojureRuntimeTest {
         try (FakeNreplServer server = new FakeNreplServer()) {
             Deferred d = new Deferred();
             try {
-                NreplClient.Handle handle = d.runtime.connect("proj", server.endpoint());
-                handle.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
                 d.runtime.disconnect("proj");
-                handle.session().closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+                session.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
                 assertFalse(d.runtime.isConnected("proj"));
                 assertFalse(d.runtime.outputConsole("proj").isPresent());
                 assertFalse(d.runtime.messagesConsole("proj").isPresent());
@@ -124,30 +124,37 @@ public class ClojureRuntimeTest {
     }
 
     @Test
-    void reconnectReplacesConsolesAndResetsMessageCursor() throws Exception {
+    void reconnectKeepsBuffersClosesOldSessionAndResetsMessageCursor() throws Exception {
         try (FakeNreplServer first = new FakeNreplServer(); FakeNreplServer second = new FakeNreplServer()) {
             Deferred d = new Deferred();
             try {
-                NreplClient.Handle old = d.runtime.connect("proj", first.endpoint());
-                old.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                old.journal().diagnostic("c", "old-message");
+                NreplSession old = d.runtime.connect("proj", first.endpoint());
+                old.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                d.runtime.journal("proj").orElseThrow().diagnostic("c", "old-message");
                 d.runtime.pumpMessages("proj");
                 d.drainAll();
-                ClojureConsole oldMessages = d.runtime.messagesConsole("proj").orElseThrow();
-                oldMessages.relink(); // put it in the buffer list so the retire below is observable
-                NreplClient.Handle fresh = d.runtime.connect("proj", second.endpoint());
-                fresh.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                d.drainAll(); // let the retire of the replaced consoles run
-                assertFalse(Editor.getBufferList().contains(oldMessages),
-                        "the replaced console is retired, not left in the list");
-                oldMessages.append("late-to-old\n");
-                assertFalse(text(oldMessages).contains("late-to-old"),
-                        "the retired old console drops late appends");
-                fresh.journal().diagnostic("c", "fresh-message");
+                ClojureConsole output = d.runtime.outputConsole("proj").orElseThrow();
+                ClojureConsole messages = d.runtime.messagesConsole("proj").orElseThrow();
+                messages.relink(); // in the buffer list, so a wrongful retire would be observable
+                NreplSession fresh = d.runtime.connect("proj", second.endpoint());
+                fresh.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                old.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+                assertEquals(NreplSession.State.CLOSED, old.state(), "the replaced session is closed");
+                assertEquals(NreplSession.State.READY, fresh.state());
+                assertTrue(d.runtime.isCurrent("proj", fresh));
+                assertFalse(d.runtime.isCurrent("proj", old));
+                d.drainAll();
+                assertSame(output, d.runtime.outputConsole("proj").orElseThrow(), "the output console is kept");
+                assertSame(messages, d.runtime.messagesConsole("proj").orElseThrow(), "the messages console is kept");
+                assertTrue(Editor.getBufferList().contains(messages), "the kept console is not retired");
+                assertFalse(text(output).contains("disconnected"),
+                        "the old session's close does not leak into the kept console: " + text(output));
+                d.runtime.journal("proj").orElseThrow().diagnostic("c", "fresh-message");
                 d.runtime.pumpMessages("proj");
                 d.drainAll();
-                String rendered = text(d.runtime.messagesConsole("proj").orElseThrow());
-                assertTrue(rendered.contains("fresh-message"), "new console shows new: " + rendered);
+                String rendered = text(messages);
+                assertTrue(rendered.contains("fresh-message"), "the new journal is pumped from its start: " + rendered);
+                assertEquals(1, occurrences(rendered, "old-message"), "the old journal is not replayed: " + rendered);
             }
             finally {
                 d.runtime.close();
@@ -156,15 +163,136 @@ public class ClojureRuntimeTest {
     }
 
     @Test
+    void reconnectFromTheReplKeepsItsTranscriptHistoryAndAbandonsTheOldEval() throws Exception {
+        try (FakeNreplServer first = new FakeNreplServer(); FakeNreplServer second = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession old = d.runtime.connect("proj", first.endpoint());
+                old.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                d.drainAll();
+                ClojureReplBuffer repl = d.runtime.replConsole("proj").orElseThrow();
+                repl.relink();
+                repl.addHistory("(def a 1)");
+                repl.transcriptWrite("earlier output\n");
+                // An eval in flight on the old session when the user reconnects.
+                repl.commitInputAsTranscript();
+                repl.setEvaluating(true);
+                repl.setPendingEvalId("old-eval");
+                NreplSession fresh = d.runtime.connect("proj", second.endpoint());
+                fresh.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                old.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+                d.drainAll();
+                assertSame(repl, d.runtime.replConsole("proj").orElseThrow(), "the same REPL buffer is kept");
+                assertTrue(Editor.getBufferList().contains(repl), "the REPL is not retired by a reconnect");
+                assertEquals(List.of("(def a 1)"), repl.history(), "history survives");
+                assertTrue(text(repl).contains("earlier output"), "transcript survives: " + text(repl));
+                assertFalse(repl.isEvaluating(), "the old session's eval can never finish; it is abandoned");
+                assertTrue(repl.hasLiveInput(), "the new session's prompt is shown");
+                assertFalse(text(repl).contains("(disconnected"),
+                        "the old session's DISCONNECTED does not reach the kept REPL: " + text(repl));
+            }
+            finally {
+                d.runtime.close();
+            }
+        }
+    }
+
+    @Test
+    void disconnectClosesAndRemovesOnlyThatProject() throws Exception {
+        try (FakeNreplServer a = new FakeNreplServer(); FakeNreplServer b = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession first = d.runtime.connect("a", a.endpoint());
+                NreplSession second = d.runtime.connect("b", b.endpoint());
+                first.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                second.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                d.runtime.disconnect("a");
+                first.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+                assertFalse(d.runtime.session("a").isPresent());
+                assertTrue(d.runtime.isConnected("b"));
+                assertSame(second, d.runtime.session("b").orElseThrow());
+                d.runtime.disconnect("never-connected"); // harmless
+            }
+            finally {
+                d.runtime.close();
+            }
+        }
+    }
+
+    @Test
+    void closeClosesEverySessionAndRejectsLaterConnects() throws Exception {
+        try (FakeNreplServer a = new FakeNreplServer(); FakeNreplServer b = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            NreplSession first = d.runtime.connect("a", a.endpoint());
+            NreplSession second = d.runtime.connect("b", b.endpoint());
+            first.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            second.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            d.runtime.close();
+            first.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+            second.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+            assertFalse(d.runtime.session("a").isPresent());
+            assertFalse(d.runtime.session("b").isPresent());
+            assertThrows(IllegalStateException.class, () -> d.runtime.connect("a", a.endpoint()));
+        }
+    }
+
+    @Test
+    void concurrentConnectDisconnectCloseNeverLeaksASession() throws Throwable {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            // Buffer teardown is scheduled from both churn threads; a no-op
+            // scheduler keeps that off Deferred's unsynchronized list.
+            ClojureRuntime runtime = new ClojureRuntime(task -> {}, 100);
+            List<NreplSession> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+            java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+            // Worker failures are recorded, not just thrown: a dead worker thread
+            // would otherwise satisfy the isAlive() check below.
+            java.util.function.Function<Boolean, Runnable> churn = disconnect -> () -> {
+                try {
+                    while (!stop.get()) {
+                        seen.add(runtime.connect("k", server.endpoint()));
+                        if (disconnect)
+                            runtime.disconnect("k");
+                        Thread.sleep(2);
+                    }
+                }
+                catch (IllegalStateException closed) {
+                    // Connect after close: the expected way out.
+                }
+                catch (Throwable t) {
+                    failure.compareAndSet(null, t);
+                }
+            };
+            Thread a = new Thread(churn.apply(true));
+            Thread b = new Thread(churn.apply(false));
+            a.start();
+            b.start();
+            Thread.sleep(300);
+            runtime.close();
+            stop.set(true);
+            a.join(5000);
+            b.join(5000);
+            if (failure.get() != null)
+                throw failure.get();
+            assertFalse(a.isAlive() || b.isAlive(), "churn threads stopped");
+            // Every session ever handed out must reach CLOSED: a put-after-close
+            // would leak one that never does.
+            for (NreplSession s : seen)
+                s.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+            assertFalse(runtime.session("k").isPresent(), "no connection survives close");
+        }
+    }
+
+    @Test
     void replBufferReceivesRoutedEventsAndIsRetiredOnDisconnect() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer()) {
             Deferred d = new Deferred();
             try {
-                NreplClient.Handle handle = d.runtime.connect("proj", server.endpoint());
-                handle.session().ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
                 ClojureReplBuffer repl = d.runtime.replConsole("proj").orElseThrow();
                 repl.showPrompt("user");
-                NreplSession.Request eval = handle.session().eval(NreplSession.Role.USER,
+                NreplSession.Request eval = session.eval(NreplSession.Role.USER,
                         new NreplSession.Evaluation("(println \"hi\")"));
                 server.send(FakeNreplServer.reply(server.next("eval"),
                         Map.of("out", "hi\n", "value", "nil", "status", List.of("done"))));
@@ -179,7 +307,7 @@ public class ClojureRuntimeTest {
                 // Disconnect retires the repl buffer.
                 repl.relink();
                 d.runtime.disconnect("proj");
-                handle.session().closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+                session.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
                 d.drainAll();
                 assertFalse(Editor.getBufferList().contains(repl),
                         "the repl buffer is retired on disconnect");

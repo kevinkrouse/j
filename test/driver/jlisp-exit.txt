@@ -1,0 +1,10 @@
+# An ABCL :exit must complete the JLisp buffer's normal shutdown path.
+timeout 30000
+key alt X
+type jlisp
+key ENTER
+expect buffer jlisp
+expect text CL-USER
+type :exit
+key ENTER
+expect text Process exited

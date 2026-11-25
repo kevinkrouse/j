@@ -42,6 +42,7 @@ import org.armedbear.j.Version;
 import org.armedbear.j.extension.abcl.AbclSession;
 import org.armedbear.lisp.Interpreter;
 import org.armedbear.lisp.Lisp;
+import org.armedbear.lisp.ProcessingTerminated;
 
 public final class JLispBuffer extends LispShellBuffer {
     private Thread thread;
@@ -91,17 +92,17 @@ public final class JLispBuffer extends LispShellBuffer {
                         interpreter.run();
                     }
                 }
+                catch (ProcessingTerminated terminated) {
+                    // ABCL signals :exit by unwinding the interpreter thread.
+                }
                 catch (RuntimeException e) {
                     Log.error(e);
                 }
-                Log.debug("interpreter thread exiting");
-                Lisp.resetIO();
-                Runnable processExitedRunnable = () -> {
-                    appendString("\nProcess exited\n");
-                    setBusy(false);
-                    updateDisplayInAllFrames();
-                };
-                SwingUtilities.invokeLater(processExitedRunnable);
+                finally {
+                    Log.debug("interpreter thread exiting");
+                    Lisp.resetIO();
+                    SwingUtilities.invokeLater(JLispBuffer.this::processExited);
+                }
                 //LispThread.remove(thread);
             }
         };
@@ -133,6 +134,12 @@ public final class JLispBuffer extends LispShellBuffer {
         catch (IOException e) {
             Log.error(e);
         }
+    }
+
+    private void processExited() {
+        appendString("\nProcess exited\n");
+        setBusy(false);
+        updateDisplayInAllFrames();
     }
 
     // This buffer's own end of the REPL connection, for startServer to check.

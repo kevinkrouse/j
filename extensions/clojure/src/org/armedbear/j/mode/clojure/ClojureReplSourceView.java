@@ -25,19 +25,15 @@ import java.util.List;
  * A versioned, prompt-free view of the REPL's current editable code input.
  *
  * <p>The physical REPL buffer interleaves prompt, output and input lines and
- * reserves its {@link org.armedbear.j.Line#flags()} for the command-interpreter
- * INPUT/OUTPUT/PROMPT contract. This view keeps the *language* state of the
- * editable input separately: the source text with the prompt stripped, its own
- * reader index, and the mapping from source columns to the display columns the
- * user sees. The first source line is the text after the prompt; its code is
- * displayed at {@code origin} (the prompt's width), so a source column
- * {@code c} on that line shows at display column {@code origin + c}.
- * Continuation lines are ordinary user text from physical column zero, so their
- * source column equals their display column and their leading whitespace is
- * real, submitted input.
+ * reserves {@link org.armedbear.j.Line#flags()} for the command-interpreter
+ * INPUT/OUTPUT/PROMPT contract, so the *language* state of the editable input
+ * lives here instead: prompt-stripped source, its own reader index, and the
+ * source-column-to-display-column mapping. Line 0 is the text after the prompt
+ * and shows at display column {@code origin + c}; continuation lines map one to
+ * one from column zero, so their leading whitespace is real submitted input.
  *
- * <p>The view is immutable once built; the REPL rebuilds it whenever the input
- * changes. It never touches physical transcript flags or positions.
+ * <p>Immutable once built; the REPL rebuilds it on every input change and never
+ * touches physical transcript flags or positions.
  */
 public final class ClojureReplSourceView {
     /** The prompt-free source lines: index 0 is the text after the prompt. */

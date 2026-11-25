@@ -1,0 +1,62 @@
+# Ground-truth REPL drive. Needs a live nREPL on 7888 and a project dir with
+# a .nrepl-port hint, e.g.:
+#   java -cp <clojure>:<nrepl> clojure.main -e "(require 'nrepl.server) (nrepl.server/start-server :port 7888) (Thread/sleep 600000)" &
+#   mkdir -p /tmp/clj-drive-proj && echo 7888 > /tmp/clj-drive-proj/.nrepl-port && echo '(def x 1)' > /tmp/clj-drive-proj/src.clj
+#   bb drive test/driver/repl.txt /tmp/clj-drive-proj/src.clj
+# Open a project file, connect, show the REPL, evaluate, check namespace
+# stickiness, and run clj commands from inside the REPL buffer.
+timeout 40000
+expect buffer src.clj
+execlater cljConnect
+wait 800
+# The connect dialog pre-fills the .nrepl-port hint and selects it; ENTER accepts.
+key ENTER
+wait 2000
+log after-connect
+expect status Connected
+exec cljShowRepl
+wait 1000
+log after-show
+expect mode ClojureREPL
+shot repl-open
+# The live input: caret must be after the prompt.
+type (+ 1 2)
+shot typed
+key ENTER
+wait 2500
+log after-enter
+expect text 3
+# The new prompt: the caret column must be at the prompt end (7), not left
+# at the column where Enter was pressed.
+expect-eq caret 7
+shot result
+# Namespace stickiness: (in-ns 'foo) then check the prompt label.
+type (in-ns 'foo)
+key ENTER
+wait 2500
+log after-inns
+expect text foo=>
+shot namespace
+# A flood of output larger than the window: the view must scroll so the
+# newest output and the next prompt are visible, not stranded below the fold.
+type (clojure.core/dotimes [i 300] (clojure.core/println i))
+key ENTER
+wait 3000
+log after-flood
+expect text 299
+expect bottom foo=>
+shot flood
+# Run cljShowOutput from inside the REPL buffer (Fix 3: key resolves).
+exec cljShowOutput
+wait 1000
+log after-show-output
+expect buffer Clojure Output
+shot output
+# Back to the REPL; disconnect from inside it (Fix 3).
+exec cljShowRepl
+wait 800
+exec cljDisconnect
+wait 1000
+log after-disconnect
+expect status Disconnected
+shot disconnected

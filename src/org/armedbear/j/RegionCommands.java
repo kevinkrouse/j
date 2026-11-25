@@ -491,6 +491,10 @@ public final class RegionCommands {
         if (command == null || command.length() == 0)
             return;
         editor.setWaitCursor();
+        if (!editor.checkEditAllowed()) {
+            editor.setDefaultCursor();
+            return;
+        }
         Region r = new Region(editor);
         // BUG! We should pass the contents of the region line by line in case
         // it's big.

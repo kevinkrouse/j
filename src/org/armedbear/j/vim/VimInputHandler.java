@@ -225,6 +225,16 @@ public final class VimInputHandler implements InputHandler {
             }
             final int recordedTo = recording.length();
             final int insertKeysTo = state.insertKeysLength();
+            KeyMap insertMap = editor.getMode().getInsertKeyMap();
+            if (insertMap != null && insertMap.lookup(event.getKeyChar(), keyCode, modifiers) != null) {
+                if (!replaying) {
+                    String name = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
+                    if (recordingEdit)
+                        recording.append(name);
+                    state.noteInsertKey(name);
+                }
+                return runInInsert(editor, event, recordedTo, insertKeysTo, insertMap);
+            }
             if (!replaying && isNamedKey(keyCode)) {
                 final String name = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
                 if (recordingEdit)
@@ -301,10 +311,14 @@ public final class VimInputHandler implements InputHandler {
      * @param insertKeysTo the session's keys' length before it
      */
     private Result runInInsert(Editor editor, JEvent event, int recordedTo, int insertKeysTo) {
+        return runInInsert(editor, event, recordedTo, insertKeysTo, null);
+    }
+
+    private Result runInInsert(Editor editor, JEvent event, int recordedTo, int insertKeysTo, KeyMap insertMap) {
         final Buffer buffer = editor.getBuffer();
         final Position before = editor.getDot() != null ? new Position(editor.getDot()) : null;
         final int modCount = buffer.getModCount();
-        if (!editor.handleKeyMapEvent(event))
+        if (!(insertMap == null ? editor.handleKeyMapEvent(event) : editor.runKeyMap(insertMap, event)))
             return Result.DEFER; // unbound: the key maps' own false
         final Position after = editor.getDot();
         // Not after a binding that left insert mode or the buffer: that has
@@ -406,7 +420,7 @@ public final class VimInputHandler implements InputHandler {
             return Result.PASS_THROUGH;
         }
         // j closes a transient buffer for q, whatever its mode.
-        if (event.getKeyChar() == 'q' && editor.getBuffer().isTransient() && idleInNormalMode())
+        if (event.getKeyChar() == 'q' && editor.getBuffer().closesOnTransientShortcuts() && idleInNormalMode())
             return Result.PASS_THROUGH;
         if (highSurrogate == 0 && (runModeKey(editor, event) || runVisualModeKey(editor, event)))
             return Result.CONSUMED;
@@ -439,7 +453,7 @@ public final class VimInputHandler implements InputHandler {
                 && typedLine == null
                 && state.getMode() == VimMode.NORMAL
                 && editor.getMark() == null
-                && editor.getBuffer().isTransient();
+                && editor.getBuffer().closesOnTransientShortcuts();
         dropPartialCommand(editor);
         if (idle && !replaying)
             return Result.PASS_THROUGH;
@@ -837,6 +851,13 @@ public final class VimInputHandler implements InputHandler {
                 return;
             }
             state.noteInsertKey(key);
+            KeyMap insertMap = editor.getMode().getInsertKeyMap();
+            JEvent event = new JEvent(JEvent.KEY_PRESSED, stroke.keyCode, stroke.keyChar, stroke.modifiers);
+            if (insertMap != null && insertMap.lookup(stroke.keyChar, stroke.keyCode, stroke.modifiers) != null) {
+                editor.runKeyMap(insertMap, event);
+                state.insertDeletedBack(editor);
+                return;
+            }
             if ((isChorded(stroke.modifiers) || !insertBindingKeys.isEmpty()) && runInsertBinding(editor, key))
                 return;
             typeInsertKey(editor, stroke);
@@ -1893,6 +1914,10 @@ public final class VimInputHandler implements InputHandler {
     private static boolean operatorEditAllowed(Editor editor, VimCommand operator, VimRange range) {
         if (operator.getCommand().equals("delete"))
             return VimOperators.deleteAllowed(editor, range);
+        if (operator.getCommand().equals("indent")) {
+            Line last = range.lastLine();
+            return editAllowed(editor, range.start.getLine(), 0, last, last.length());
+        }
         return editAllowed(editor, range);
     }
 

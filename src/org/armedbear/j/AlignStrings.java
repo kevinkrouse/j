@@ -75,6 +75,8 @@ public final class AlignStrings {
         Region region,
         Pattern re
     ) {
+        if (!editor.checkEditAllowed(region.getBeginLine(), 0, region.getEndLine(), region.getEndLine().length()))
+            return;
         int maxCol = -1;
         for (Line line = region.getBeginLine();
             line != region.getEndLine();

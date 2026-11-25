@@ -163,7 +163,7 @@ public final class IndentCommands {
             editor.notSupportedForColumnSelections();
             return;
         }
-        if (!editor.getBuffer().getEditInputPolicy().allowsIndentation())
+        if (!editor.getBuffer().getEditInputPolicy().allowsAssists())
             return; // Raw stdin: no indentation.
         if (editor.getMode().canIndent() && editor.getMark() != null) {
             Region r = new Region(editor);
@@ -366,7 +366,7 @@ public final class IndentCommands {
             return;
         if (!editor.getMode().canIndent())
             return; // No change.
-        if (!editor.getBuffer().getEditInputPolicy().allowsIndentation())
+        if (!editor.getBuffer().getEditInputPolicy().allowsAssists())
             return; // Raw stdin: no indentation.
         if (!editor.getBuffer().withWriteLock(() -> {
             if (editor.getBuffer().needsParsing()) {
@@ -484,7 +484,7 @@ public final class IndentCommands {
         final Display display = editor.getDisplay();
         if (!editor.checkReadOnly())
             return;
-        if (!editor.getBuffer().getEditInputPolicy().allowsIndentation())
+        if (!editor.getBuffer().getEditInputPolicy().allowsAssists())
             return; // Raw stdin: no indentation.
         Region r = editor.getMark() != null ? new Region(editor) : null;
         if (r != null && (r.getBeginOffset() != 0 || r.getEndOffset() != 0))

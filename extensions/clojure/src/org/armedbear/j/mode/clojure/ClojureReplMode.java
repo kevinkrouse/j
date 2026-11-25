@@ -36,6 +36,7 @@ import org.armedbear.j.Line;
 import org.armedbear.j.Mode;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
+import org.armedbear.j.ReadlineCommands;
 import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 import org.armedbear.j.extension.clojure.ClojureReplCommands;
@@ -52,9 +53,11 @@ import org.armedbear.j.extension.clojure.ClojureReplCommands;
  */
 public final class ClojureReplMode extends AbstractMode implements Mode {
     public static final String NAME = "ClojureREPL";
+    private final KeyMap insertKeyMap = new KeyMap();
 
     private ClojureReplMode(int id) {
         super(id, NAME);
+        ReadlineCommands.bind(insertKeyMap);
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
         setProperty(Property.RAINBOW_DELIMITERS, true);
@@ -110,6 +113,7 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
 
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        ReadlineCommands.bind(km);
         km.mapKey(java.awt.event.KeyEvent.VK_ENTER, 0, "cljReplEnter");
         km.mapKey(java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.CTRL_MASK, "cljReplNewline");
         km.mapKey(java.awt.event.KeyEvent.VK_J, java.awt.event.KeyEvent.CTRL_MASK, "cljReplNewline");
@@ -121,6 +125,12 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
                 "cljInterrupt");
         km.mapKey(java.awt.event.KeyEvent.VK_ESCAPE, 0, "shellEscape");
     }
+
+    @Override
+    public KeyMap getInsertKeyMap() {
+        return insertKeyMap;
+    }
+
 
     @Override
     public boolean canIndent() {

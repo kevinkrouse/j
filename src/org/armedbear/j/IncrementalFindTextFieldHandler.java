@@ -52,7 +52,7 @@ public final class IncrementalFindTextFieldHandler extends DefaultTextFieldHandl
         buffer = editor.getBuffer();
         search = new Search();
         if (buffer.supportsUndo) {
-            edit = new CompoundEdit();
+            edit = new RebaseableCompoundEdit();
             edit.addEdit(new UndoFold(editor));
             edit.addEdit(new UndoMove(editor));
         }

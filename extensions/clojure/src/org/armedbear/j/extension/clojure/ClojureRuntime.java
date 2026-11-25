@@ -13,10 +13,12 @@ import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 
 /**
- * Owns one project's nREPL connection together with its two bounded consoles.
- * Session events route to the output console on the protocol thread and are
- * coalesced onto the EDT; the messages console is fed by draining the journal's
- * trace and diagnostics, so tracing never blocks the reader.
+ * Owns each project's nREPL session together with its output console, protocol
+ * messages console and interactive REPL. Session events route to the output
+ * console and the REPL on the protocol thread and are coalesced onto the EDT;
+ * the messages console is fed by draining the journal's trace and diagnostics,
+ * so tracing never blocks the reader. A reconnect replaces only the session:
+ * the project's buffers, the REPL's transcript and history among them, stay.
  */
 public final class ClojureRuntime implements AutoCloseable {
     static final int DEFAULT_LINE_CAP = 5000;
@@ -24,16 +26,16 @@ public final class ClojureRuntime implements AutoCloseable {
     private static final long CLOSE_DEADLINE_MILLIS = 1000;
 
     private static final class Connection {
-        final NreplClient.Handle handle;
         final NreplJournal journal;
         final ClojureConsole output;
         final ClojureConsole messages;
         final ClojureReplBuffer repl;
+        // Set right after registration: the session's events are gated on this
+        // connection being current, so it must be in the map before any can arrive.
+        volatile NreplSession session;
         volatile long messagesCursor;
 
-        Connection(NreplClient.Handle handle, NreplJournal journal, ClojureConsole output, ClojureConsole messages,
-                ClojureReplBuffer repl) {
-            this.handle = handle;
+        Connection(NreplJournal journal, ClojureConsole output, ClojureConsole messages, ClojureReplBuffer repl) {
             this.journal = journal;
             this.output = output;
             this.messages = messages;
@@ -41,11 +43,11 @@ public final class ClojureRuntime implements AutoCloseable {
         }
     }
 
-    private final NreplClient client = new NreplClient();
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
     private final Consumer<Runnable> consoleScheduler;
     private final int lineCap;
     private volatile ScheduledExecutorService pump;
+    private boolean closed;
 
     public ClojureRuntime() {
         this(SwingUtilities::invokeLater, DEFAULT_LINE_CAP);
@@ -56,51 +58,91 @@ public final class ClojureRuntime implements AutoCloseable {
         this.lineCap = lineCap;
     }
 
-    /** Connects {@code projectKey}, replacing any existing connection and its consoles. */
-    public NreplClient.Handle connect(String projectKey, NreplConnection.Endpoint endpoint) {
-        NreplJournal journal = new NreplJournal();
-        ClojureConsole output = new ClojureConsole("Clojure Output [" + projectKey + "]", lineCap, consoleScheduler);
-        ClojureConsole messages = new ClojureConsole("Clojure Messages [" + projectKey + "]", lineCap, consoleScheduler);
-        ClojureReplBuffer repl = new ClojureReplBuffer(projectKey);
+    /**
+     * Connects {@code projectKey}, replacing any existing session. The project's
+     * consoles and REPL are reused, so a reconnect from inside the REPL keeps the
+     * user there with transcript and history intact. Returns immediately;
+     * readiness settles through {@code session.ready()}.
+     */
+    public synchronized NreplSession connect(String projectKey, NreplConnection.Endpoint endpoint) {
+        java.util.Objects.requireNonNull(projectKey);
+        java.util.Objects.requireNonNull(endpoint);
+        if (closed)
+            throw new IllegalStateException("Clojure runtime is closed");
+        Connection previous = connections.get(projectKey);
+        ClojureConsole output = previous != null ? previous.output
+                : new ClojureConsole("Clojure Output [" + projectKey + "]", lineCap, consoleScheduler);
+        ClojureConsole messages = previous != null ? previous.messages
+                : new ClojureConsole("Clojure Messages [" + projectKey + "]", lineCap, consoleScheduler);
+        ClojureReplBuffer repl = previous != null ? previous.repl : new ClojureReplBuffer(projectKey, lineCap);
         output.setProjectKey(projectKey);
         messages.setProjectKey(projectKey);
-        NreplClient.Handle handle = client.connect(projectKey, endpoint, journal,
-                event -> {
-                    route(output, event);
-                    routeRepl(repl, event);
+        NreplJournal journal = new NreplJournal();
+        Connection connection = new Connection(journal, output, messages, repl);
+        // A superseded session's late events (its DONE, its DISCONNECTED on
+        // close) must not reach buffers that now belong to the new session.
+        BoundedCoalescer<NreplSession.Event> replQueue = new BoundedCoalescer<>(consoleScheduler,
+                Math.max(1, lineCap / 2), (long) lineCap * ClojureConsole.MAX_LINE_LENGTH,
+                ClojureRuntime::textLength, ClojureRuntime::droppable,
+                (dropped, batch) -> {
+                    if (connections.get(projectKey) == connection)
+                        repl.handleBatch(dropped, batch);
                 });
+        connections.put(projectKey, connection);
+        if (previous != null) {
+            previous.session.close();
+            consoleScheduler.accept(() -> {
+                if (connections.get(projectKey) == connection)
+                    repl.sessionReplaced();
+            });
+        }
+        NreplSession session;
+        try {
+            session = NreplSession.connect(endpoint, journal, event -> {
+                if (connections.get(projectKey) != connection || event.role() == NreplSession.Role.TOOLING)
+                    return;
+                route(output, event);
+                replQueue.accept(event);
+            });
+        }
+        catch (RuntimeException failure) {
+            // Never leave a registered connection without a session.
+            connections.remove(projectKey, connection);
+            kill(connection);
+            throw failure;
+        }
+        connection.session = session;
         // Once the user session is ready, open the live input so the REPL is
         // usable without waiting for a first evaluation's DONE.
-        handle.session().ready().whenComplete((s, failure) -> {
+        session.ready().whenComplete((s, failure) -> {
             if (failure == null)
                 consoleScheduler.accept(() -> {
-                    if (!repl.hasLiveInput() && !repl.isEvaluating())
-                        repl.showPrompt("user");
+                    if (connections.get(projectKey) == connection && !repl.hasLiveInput() && !repl.isEvaluating())
+                        // The handshake's describe reply already observed
+                        // the starting namespace (e.g. :init-ns); label the
+                        // first prompt with it, not a hard-coded "user".
+                        repl.showPrompt(repl.currentNamespace());
                 });
         });
-        Connection previous = connections.put(projectKey, new Connection(handle, journal, output, messages, repl));
-        if (previous != null)
-            kill(previous);
-        return handle;
+        return session;
     }
 
-    /**
-     * Route a session event to the interactive REPL buffer on the EDT. The
-     * buffer owns its eval activity and input-wait state: output appends as
-     * transcript above the live input, {@code need-input} switches the input
-     * area to raw stdin, and {@code done} clears the evaluating state and
-     * shows the next prompt. Tooling-session traffic never reaches the REPL.
-     */
-    private void routeRepl(ClojureReplBuffer repl, NreplSession.Event event) {
-        if (event.role() == NreplSession.Role.TOOLING)
-            return;
-        consoleScheduler.accept(() -> repl.handleEvent(event));
+    /** Output frames may be dropped under a flood; control events (DONE above all) must survive. */
+    private static boolean droppable(NreplSession.Event event) {
+        return switch (event.kind()) {
+            case OUT, ERR, VALUE, ERROR -> true;
+            default -> false;
+        };
     }
 
-    /** Whether {@code handle} is still the live connection for {@code projectKey}. */
-    public boolean isCurrent(String projectKey, NreplClient.Handle handle) {
+    private static long textLength(NreplSession.Event event) {
+        return event.text() == null ? 0 : event.text().length();
+    }
+
+    /** Whether {@code session} is still the live session for {@code projectKey}. */
+    public boolean isCurrent(String projectKey, NreplSession session) {
         Connection connection = connections.get(projectKey);
-        return connection != null && connection.handle == handle;
+        return connection != null && connection.session == session;
     }
 
     public Optional<ClojureConsole> outputConsole(String projectKey) {
@@ -118,11 +160,16 @@ public final class ClojureRuntime implements AutoCloseable {
 
     /** The nREPL session for {@code projectKey}, if connected. */
     public Optional<NreplSession> session(String projectKey) {
-        return Optional.ofNullable(connections.get(projectKey)).map(c -> c.handle.session());
+        return Optional.ofNullable(connections.get(projectKey)).map(c -> c.session);
+    }
+
+    /** The protocol journal of {@code projectKey}'s current session, if connected. */
+    public Optional<NreplJournal> journal(String projectKey) {
+        return Optional.ofNullable(connections.get(projectKey)).map(c -> c.journal);
     }
 
     public boolean isConnected(String projectKey) {
-        return client.isConnected(projectKey);
+        return session(projectKey).map(s -> s.state() != NreplSession.State.CLOSED).orElse(false);
     }
 
     /** Reads the next journal batch into the messages console; safe to call repeatedly. */
@@ -177,19 +224,17 @@ public final class ClojureRuntime implements AutoCloseable {
         }
     }
 
-    public void disconnect(String projectKey) {
+    public synchronized void disconnect(String projectKey) {
         Connection connection = connections.remove(projectKey);
-        client.disconnect(projectKey);
-        if (connection != null)
+        if (connection != null) {
+            connection.session.close();
             kill(connection);
+        }
     }
 
     private void route(ClojureConsole output, NreplSession.Event event) {
-        // The output console is the user-facing stream. Tooling-session traffic
-        // (the handshake's describe/clone, and any later tooling eval) must not
-        // appear here. DISCONNECTED carries a null role and still gets through.
-        if (event.role() == NreplSession.Role.TOOLING)
-            return;
+        // The output console is the user-facing stream; the caller has already
+        // dropped tooling-session traffic. DISCONNECTED carries a null role.
         switch (event.kind()) {
             case OUT:
                 output.append(event.text());
@@ -247,19 +292,24 @@ public final class ClojureRuntime implements AutoCloseable {
         ScheduledExecutorService timer = pump;
         if (timer != null)
             timer.shutdownNow();
-        List<Connection> all = new java.util.ArrayList<>(connections.values());
-        connections.clear();
-        client.close();
-        // client.close() only queues the nREPL close ops on the writer thread;
-        // the JVM can halt before they flush, leaving sessions behind on a
-        // long-running server. Give them a bounded window to settle cleanly.
+        List<Connection> all;
+        synchronized (this) {
+            closed = true;
+            all = new java.util.ArrayList<>(connections.values());
+            connections.clear();
+        }
+        for (Connection connection : all)
+            connection.session.close();
+        // close() only queues the nREPL close ops on the writer thread; the JVM
+        // can halt before they flush, leaving sessions behind on a long-running
+        // server. Give them a bounded window to settle cleanly.
         long deadline = System.currentTimeMillis() + CLOSE_DEADLINE_MILLIS;
         for (Connection connection : all) {
             long remaining = deadline - System.currentTimeMillis();
             if (remaining <= 0)
                 break;
             try {
-                connection.handle.session().closed().toCompletableFuture().get(remaining, TimeUnit.MILLISECONDS);
+                connection.session.closed().toCompletableFuture().get(remaining, TimeUnit.MILLISECONDS);
             }
             catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();

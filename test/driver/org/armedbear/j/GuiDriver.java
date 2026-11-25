@@ -206,6 +206,7 @@ public final class GuiDriver {
             }
             case "expect" -> expect(rest, true);
             case "expect-not" -> expect(rest, false);
+            case "expect-eq" -> expectEq(rest);
             case "click" -> click(rest);
             case "drag" -> drag(rest);
             case "press" -> press(rest);
@@ -229,6 +230,11 @@ public final class GuiDriver {
     // evaluates code or writes outside the fixture. Add one here to use it.
     private static final java.util.Set<String> COMMANDS = java.util.Set.of(
         "bob",
+        "cljConnect",
+        "cljDisconnect",
+        "cljReplEnter",
+        "cljShowOutput",
+        "cljShowRepl",
         "diffGotoFile",
         "findTagAtDot",
         "finish",
@@ -294,12 +300,38 @@ public final class GuiDriver {
         System.out.println("FAIL " + w[0] + (contains ? " lacks " : " has ") + "[" + text + "]: [" + got + "]");
     }
 
+    // Polls until what equals the text exactly, or the timeout passes. For
+    // numeric fields where a substring match would be wrong (17 contains 7).
+    private static void expectEq(String rest) throws Exception {
+        final String[] w = rest.split("\\s+", 2);
+        final String text = w.length > 1 ? w[1] : "";
+        final long end = System.currentTimeMillis() + timeout;
+        String got;
+        while (true) {
+            got = onEdt(() -> read(w[0]));
+            if (got.equals(text)) {
+                System.out.println("PASS eq " + w[0] + " " + text);
+                return;
+            }
+            if (System.currentTimeMillis() > end)
+                break;
+            Thread.sleep(100);
+        }
+        failures++;
+        System.out.println("FAIL eq " + w[0] + " expected [" + text + "] got [" + got + "]");
+    }
+
     private static String read(String what) {
         final Editor ed = Editor.currentEditor();
         return switch (what) {
             case "status" -> Objects.toString(ed.getFrame().getStatusBar().getText(), "");
             case "buffer" -> String.valueOf(ed.getBuffer());
             case "input" -> ed.getInputHandler() == null ? "simple" : ed.getInputHandler().getClass().getSimpleName();
+            case "caret" -> String.valueOf(ed.getDisplay().getAbsoluteCaretCol());
+            case "bottom" -> {
+                final Line b = ed.getDisplay().getBottomLine();
+                yield b == null ? "" : b.getText();
+            }
             case "mode" -> ed.getMode().getDisplayName();
             case "text" -> bufferText();
             case String w when w.startsWith("text@") -> namedBufferText(w.substring(5));

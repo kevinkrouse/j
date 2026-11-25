@@ -21,33 +21,34 @@ package org.armedbear.j.extension.clojure;
 
 import java.util.ArrayList;
 import java.util.List;
-import javax.swing.Icon;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CommandInterpreterBuffer;
+import org.armedbear.j.Display;
 import org.armedbear.j.EditInputPolicy;
 import org.armedbear.j.Editor;
 import org.armedbear.j.Line;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
+import org.armedbear.j.Region;
 import org.armedbear.j.mode.clojure.ClojureReplSourceView;
 
 /**
- * The interactive Clojure REPL buffer. It extends
- * {@link CommandInterpreterBuffer} directly — never {@code LispShellBuffer},
- * which Common Lisp commands find by {@code instanceof} and send to directly.
+ * The interactive Clojure REPL buffer. Extends {@link CommandInterpreterBuffer}
+ * directly — never {@code LispShellBuffer}, which Common Lisp commands find by
+ * {@code instanceof} and send to directly.
  *
- * <p>The buffer owns its protected input boundary, the separate language
- * source view, the CODE/RAW_STDIN edit policy, and the transcript-write path
- * that inserts asynchronous output above the live input while rebasing the
- * pending undo records that describe that input. Eval activity and input-wait
- * state live here, not in {@code Buffer.isBusy}: the dispatcher drops ordinary
- * typed characters while that flag is set, including during {@code need-input}.
+ * <p>The buffer owns the protected input boundary, the language source view,
+ * the CODE/RAW_STDIN edit policy, and the transcript-write path that inserts
+ * async output above the live input while rebasing the pending undo records
+ * that describe that input. Eval activity and input-wait state live here, not
+ * in {@code Buffer.isBusy}: the dispatcher drops typed characters while that
+ * flag is set, including during {@code need-input}.
  *
  * <p>The live input is the trailing editable region: the prompt line (prompt
- * text plus the first line of user code) followed by any continuation lines.
- * Everything above the prompt line is protected transcript. The prompt line's
- * code begins at {@code promptOrigin} display columns; its leading text is the
- * protected prompt and is never reindented.
+ * text plus the first line of user code) followed by continuation lines;
+ * everything above is protected transcript. The prompt line's code begins at
+ * {@code promptOrigin}; its leading text is the protected prompt and is never
+ * reindented.
  */
 public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     /** The behavior of the live input area. */
@@ -59,6 +60,8 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     }
 
     private final String projectKey;
+    /** Transcript line cap; output above the live input is trimmed past it. */
+    private final int lineCap;
     private volatile InputMode inputMode = InputMode.CODE;
     private volatile boolean evaluating;
     /** The request id of the in-flight eval; DONE only finishes on a match. */
@@ -66,6 +69,8 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
 
     /** The prompt line: prompt text plus the first line of user input. Null when no live input. */
     private Line promptLine;
+    // Only valid while there is no live input; user edits can replace its tail.
+    private Position transcriptEnd;
     /** The display column where the first input line's code begins (the prompt width). */
     private int promptOrigin;
     /** The versioned source view of the editable input, rebuilt on change. */
@@ -133,7 +138,12 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     }
 
     public ClojureReplBuffer(String projectKey) {
+        this(projectKey, ClojureRuntime.DEFAULT_LINE_CAP);
+    }
+
+    public ClojureReplBuffer(String projectKey, int lineCap) {
         this.projectKey = projectKey;
+        this.lineCap = Math.max(2, lineCap);
         type = TYPE_OUTPUT;
         setTitle("Clojure REPL [" + projectKey + "]");
         setTransient(true);
@@ -148,14 +158,20 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         if (replMode != null)
             mode = replMode;
         setFormatterFactory(() -> new org.armedbear.j.mode.clojure.ClojureReplFormatter(this));
+        // The mode and formatter are set here, not by Buffer.initialize(): a
+        // fileless buffer would default to Plain Text there, clobbering the
+        // REPL mode and its keymap (Enter would insert a newline instead of
+        // submitting). Mark the buffer initialized so initialize() is
+        // skipped, as ShellBuffer does.
+        setInitialized(true);
     }
 
     /**
      * Folding is disabled: a fold snapshot's saved geometry encodes
-     * whole-buffer layout that a transcript insertion cannot rebase, so a fold
-     * must never be left pending across a transcript write. A no-op {@link
-     * org.armedbear.j.Folds} reports nothing foldable, so no line is ever
-     * hidden and {@code UndoFold} never goes pending.
+     * whole-buffer layout that a transcript insertion cannot rebase. With no
+     * foldable lines the buffer records no fold snapshots of its own; one that
+     * still goes pending (incremental find records one) is reported by
+     * {@code rebaseUndo}, and the pending undo is then discarded.
      */
     @Override
     public org.armedbear.j.Folds getFolds() {
@@ -192,15 +208,15 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         return projectKey;
     }
 
-    @Override
-    public Icon getIcon() {
-        return org.armedbear.j.util.Icons.getIconFromFile("clojure");
-    }
-
     // The mode is installed by the mode list; the buffer reports its own.
     @Override
     public boolean isLisp() {
         return false;
+    }
+
+    @Override
+    public Position getReadlineInputStart() {
+        return promptLine == null ? null : new Position(promptLine, promptOrigin);
     }
 
     // ------------------------------------------------------------------
@@ -216,15 +232,6 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         final InputMode mode = inputMode;
         return new EditInputPolicy() {
             @Override
-            public Mode mode() {
-                // Report the real input mode even with no live input, so a
-                // protected buffer is never mistaken for an ordinary one.
-                // allowsEdit and the allows* overrides still refuse everything
-                // while boundary is null.
-                return mode == InputMode.CODE ? Mode.CODE : Mode.RAW_STDIN;
-            }
-
-            @Override
             public boolean allowsEdit(Position start, Position end) {
                 if (boundary == null)
                     return false; // No live input: the transcript is all protected.
@@ -232,22 +239,10 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             }
 
             @Override
-            public boolean allowsCompletion() {
-                return mode == InputMode.CODE && boundary != null;
-            }
-
-            @Override
-            public boolean allowsIndentation() {
-                return mode == InputMode.CODE && boundary != null;
-            }
-
-            @Override
-            public boolean allowsPairing() {
-                return mode == InputMode.CODE && boundary != null;
-            }
-
-            @Override
-            public boolean allowsStructuralEditing() {
+            public boolean allowsAssists() {
+                // Raw stdin is runtime input, not code: no completion,
+                // pairing, indentation or structural editing. With no live
+                // input there is nothing for an assist to apply to.
                 return mode == InputMode.CODE && boundary != null;
             }
         };
@@ -349,6 +344,21 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     }
 
     /**
+     * Handle a coalesced batch of session events on the EDT in order. A
+     * drop marker is written first so the user sees output was lost, then
+     * each event is handled as if it arrived alone. Control events are never
+     * dropped by the queue, so a DONE always reaches its handler.
+     */
+    public void handleBatch(long droppedChunks, List<NreplSession.Event> batch) {
+        if (killed)
+            return;
+        if (droppedChunks > 0)
+            transcriptWrite("[" + droppedChunks + " output chunks dropped]\n");
+        for (NreplSession.Event event : batch)
+            handleEvent(event);
+    }
+
+    /**
      * Handle one session event on the EDT. Output appends as transcript above
      * the live input; {@code need-input} switches the input area to raw stdin;
      * {@code done} clears the evaluating state and shows the next prompt. The
@@ -369,6 +379,14 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 transcriptWrite("ERROR: " + event.text() + "\n");
                 break;
             case NEED_INPUT:
+                // Only the in-flight eval's need-input opens a raw prompt. A
+                // late NEED_INPUT from an eval abandoned by relink (its
+                // pendingEvalId cleared) must not re-point promptLine at a
+                // new input> line: that would freeze the user's half-typed
+                // code as transcript without committing it or discarding
+                // its undo records, so a later undo edits protected text.
+                if (pendingEvalId == null || !pendingEvalId.equals(event.requestId()))
+                    break;
                 inputMode = InputMode.RAW_STDIN;
                 // The runtime awaits raw stdin: make the prompt the live
                 // editable input so typed characters are accepted.
@@ -430,25 +448,46 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             super.kill();
     }
 
-    /** Bring a retired REPL back: clear the dead flag and re-add it to the buffer list. */
+    /**
+     * Bring a killed REPL back. An eval still in flight keeps its state: the
+     * session is alive, so its NEED_INPUT or DONE opens the input again, and
+     * clearing pendingEvalId here would make the strict gate ignore them and
+     * leave the server blocked on stdin. Only an idle REPL without live input
+     * gets a fresh prompt.
+     */
     @Override
     public synchronized void relink() {
         killed = false;
         super.relink();
-        // A REPL killed while evaluating has no live input and its eval is
-        // abandoned; give it a prompt so it is editable again. Deferred to
-        // the EDT: relink holds the monitor, and showLiveInput takes the
-        // write lock.
-        if (!hasLiveInput()) {
+        if (!hasLiveInput() && pendingEvalId == null) {
             evaluating = false;
-            // The abandoned eval's DONE must not match the fresh prompt's
-            // tracked id; clear it so the strict gate ignores the late reply.
-            pendingEvalId = null;
+            inputMode = InputMode.CODE;
+            // Deferred to the EDT: relink holds the monitor, and showLiveInput
+            // takes the write lock.
             javax.swing.SwingUtilities.invokeLater(() -> {
-                if (!killed && !hasLiveInput())
+                if (!killed && !hasLiveInput() && pendingEvalId == null)
                     showPrompt(currentNamespace);
             });
         }
+    }
+
+    /**
+     * A reconnect replaced this REPL's session; the buffer, its transcript and
+     * its history stay. An eval in flight on the old session can never finish,
+     * so it is abandoned: a raw-stdin prompt it opened is retired to the
+     * transcript, and the new session's ready handler shows a code prompt. A
+     * half-typed code input stays live.
+     */
+    public void sessionReplaced() {
+        if (killed)
+            return;
+        boolean rawPrompt = inputMode == InputMode.RAW_STDIN && hasLiveInput();
+        pendingEvalId = null;
+        evaluating = false;
+        inputMode = InputMode.CODE;
+        if (rawPrompt)
+            commitInputAsTranscript();
+        transcriptWrite("(reconnected)\n");
     }
 
     /**
@@ -471,8 +510,10 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             return;
         Position inputStart = new Position(prompt, promptOrigin);
         Position dot = editor.getDot();
-        if (dot == null || !dot.isAfter(inputStart))
-            return; // Caret on the prompt or the transcript: nothing to clear.
+        if (dot == null || dot.isBefore(inputStart))
+            return; // Caret on the transcript: nothing to clear.
+        if (currentInputSource().isEmpty())
+            return; // Caret at the prompt with nothing typed: nothing to clear.
         Line last = lastLine();
         if (last == null)
             return;
@@ -510,17 +551,79 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
      */
     public void showLiveInput(String promptText) {
         withWriteLock(() -> {
+            transcriptEnd = null;
             ensureNewLineAtEnd();
             promptOrigin = promptText.length();
             appendTranscript(promptText);
             promptLine = lastLine();
+            transcriptEnd = null;
             promptLine.setFlags(org.armedbear.j.Constants.STATE_PROMPT);
             // Give the prompt line a real number now: a queued key handled
             // before the next repaint would otherwise compare against -1 and
             // treat every transcript line as inside the input.
             renumber();
             rebuildSourceView();
+            // Put the caret at the end of the prompt, inside the live input.
+            // Without this the caret stays wherever the buffer was shown (often
+            // offset 0, inside the protected prompt), so the first typed
+            // character is refused and Enter finds no input.
+            moveCaretToPromptEnd();
         });
+    }
+
+    /** Move the caret to the end of the prompt line in every editor showing this buffer. */
+    private void moveCaretToPromptEnd() {
+        if (promptLine == null)
+            return;
+        for (Editor ed : Editor.getEditorList()) {
+            if (ed.getBuffer() == this) {
+                // Drop any selection first: a mark left in the transcript
+                // would grow to cover the prompt, and checkEditAllowed then
+                // refuses the first keystroke and Enter.
+                ed.setMark(null);
+                ed.setDot(promptLine, promptLine.length());
+                scrollCaretIntoView(ed);
+            }
+        }
+    }
+
+    /**
+     * Place the caret at the dot's column and scroll it into view.
+     * moveCaretToDotCol syncs the caret column to the dot (reframe and
+     * updateDisplay do NOT — they only scroll, leaving the caret at its old
+     * column); the explicit reframe then makes the caret line visible, since
+     * a prompt shown from a deferred task has no dispatcher pass afterwards
+     * and would otherwise sit below the fold after a long eval.
+     */
+    private static void scrollCaretIntoView(Editor ed) {
+        ed.moveCaretToDotCol();
+        ed.getDisplay().setReframe(-2);
+        ed.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
+        ed.updateDisplay();
+    }
+
+    /**
+     * Restore the view, then snap the caret into the live input when the
+     * restored position lands in protected text. A fresh or stale view
+     * leaves the caret at offset 0, inside the prompt, where the first
+     * keystroke would be refused; the user must land in the editable area.
+     */
+    @Override
+    public void restoreView(Editor editor) {
+        super.restoreView(editor);
+        if (promptLine == null)
+            return;
+        Position dot = editor.getDot();
+        if (!withinInput(promptLine, promptOrigin, dot)) {
+            Line last = lastLine();
+            if (last != null) {
+                // A saved view may carry a transcript selection; drop it so
+                // it cannot grow over the prompt and block the first edit.
+                editor.setMark(null);
+                editor.setDot(last, last.length());
+                editor.moveCaretToDotCol();
+            }
+        }
     }
 
     /** End the last line if it is not already terminated, so the next append starts fresh. */
@@ -538,7 +641,9 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
      * unchanged and stay editable.
      *
      * <p>When there is no live input (during evaluation, or before the first
-     * prompt), the output simply appends at the end.
+     * prompt), the output appends at the end. Either way the line cap is
+     * enforced on every write, so the buffer and the cost of finding its end
+     * stay bounded however much an evaluation prints.
      */
     public void transcriptWrite(String text) {
         if (text == null || text.isEmpty() || killed)
@@ -546,6 +651,10 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         withWriteLock(() -> {
             if (promptLine == null) {
                 appendTranscript(text);
+                if (needsRenumbering())
+                    renumber();
+                trimTranscriptToCap();
+                scrollToEnd();
                 return;
             }
             List<String> lines = splitTranscriptLines(text);
@@ -568,14 +677,109 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             // The splice moved the prompt (and the input) down by the number
             // of lines added; the records still name the pre-splice index,
             // so shift those at or below `boundary`.
-            rebaseUndo(boundary, lines.size());
-            // Vim's remembered caret places must move with the input too.
-            org.armedbear.j.vim.VimActions.rebaseUndonePlaces(this, boundary, lines.size());
+            rebaseUndoOrDiscard(boundary, lines.size());
+            trimTranscriptToCap();
             // The input text did not change, so the source view is rebuilt
             // only to refresh its revision stamp.
             rebuildSourceView();
-            repaint();
+            scrollToEnd();
         });
+    }
+
+    /**
+     * Scroll every editor showing this buffer to the bottom so the newest
+     * transcript output and the prompt below it are visible, without moving
+     * the caret. The caret-driven reframe would not bring the new output
+     * into view while the caret sits in the transcript during an eval, so
+     * the top line is set directly to the window that ends on the last line.
+     */
+    private void scrollToEnd() {
+        Line last = transcriptEnd != null ? transcriptEnd.getLine() : lastLine();
+        if (last == null)
+            return;
+        for (Editor ed : Editor.getEditorList()) {
+            if (ed.getBuffer() != this)
+                continue;
+            Display display = ed.getDisplay();
+            if (display.getHeight() == 0)
+                continue; // Not realized yet.
+            Line top = display.topFor(last);
+            if (top != display.getTopLine()) {
+                display.setTopLine(top);
+                ed.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
+                ed.repaintDisplay();
+                ed.updateScrollBars();
+            }
+        }
+    }
+
+    /**
+     * Shift the pending undo records (and vim's remembered caret places) that
+     * describe the live input; a record that cannot be shifted would later
+     * undo onto the wrong line, so the pending history is dropped instead.
+     */
+    private void rebaseUndoOrDiscard(int fromLine, int delta) {
+        if (rebaseUndo(fromLine, delta) > 0)
+            getUndoManager().discardAllEdits();
+    }
+
+    /**
+     * Trim the oldest transcript lines from the top so the buffer never grows
+     * without bound. The live input is never touched: at least one transcript
+     * line always stays above the prompt, because the trim keeps the first
+     * line and gives it the text of the last line removed, so ending the trim
+     * on the prompt would unlink it. If the live input alone exceeds the cap,
+     * only that one transcript line remains. Pending undo records that
+     * describe the live input are shifted up by the number of lines removed.
+     * Caller holds the write lock.
+     */
+    private void trimTranscriptToCap() {
+        int excess = getLineCount() - lineCap;
+        if (excess <= 0)
+            return;
+        if (promptLine != null) {
+            // Only transcript above the prompt may go; the live input stays.
+            int promptBefore = promptLine.lineNumber();
+            int trim = Math.min(excess, promptBefore - 1);
+            if (trim <= 0)
+                return;
+            Line endLine = getFirstLine();
+            for (int i = 0; i < trim && endLine.next() != null; ++i)
+                endLine = endLine.next();
+            deleteTopLines(endLine);
+            renumber();
+            rebaseUndoOrDiscard(promptBefore, -trim);
+        } else {
+            // No live input: the whole buffer is transcript, trim freely.
+            Line endLine = getFirstLine();
+            for (int i = 0; i < excess && endLine.next() != null; ++i)
+                endLine = endLine.next();
+            deleteTopLines(endLine);
+            renumber();
+        }
+    }
+
+    /**
+     * Delete the lines after the first line through {@code endLine}, keeping
+     * the first line (which takes {@code endLine}'s text).
+     *
+     * <p>{@link Region#deleteLines} adjusts every editor's caret except the
+     * current one, so the current editor's dot and mark are adjusted here
+     * first. A caret left on a removed line would dangle on an unlinked
+     * {@link Line}: the caret freezes (down/up stop moving it), its line
+     * number goes stale, and the next edit writes into a detached line.
+     * Caller holds the write lock and the line numbers are current.
+     */
+    private void deleteTopLines(Line endLine) {
+        Region region = new Region(this, new Position(getFirstLine(), 0), new Position(endLine, 0));
+        Editor current = Editor.currentEditor();
+        if (current != null && current.getBuffer() == this) {
+            if (region.adjustMarker(current.getDot()))
+                current.moveCaretToDotCol();
+            if (region.adjustMarker(current.getMark()))
+                current.setMark(null);
+        }
+        region.deleteLines();
     }
 
     /**
@@ -633,12 +837,14 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
 
     /** Append text at the end of the buffer as transcript (no live input). */
     private void appendTranscript(String text) {
-        Position end = getEnd();
-        if (end == null) {
+        if (transcriptEnd == null)
+            transcriptEnd = getEnd();
+        if (transcriptEnd == null) {
             setText(text);
+            transcriptEnd = getEnd();
             return;
         }
-        insertString(end, text);
+        insertString(transcriptEnd, text);
     }
 
     // ------------------------------------------------------------------
@@ -675,6 +881,7 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             // The live input is now transcript; there is no editable area
             // until the next prompt.
             promptLine = null;
+            transcriptEnd = null;
             sourceView = null;
         });
         return String.join("\n", lines);

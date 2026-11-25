@@ -717,7 +717,7 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
             final boolean wasModified = buffer.isModified();
             int oldReplacementCount = getReplacementCount();
             if (!buffer.withWriteLock(() -> {
-                CompoundEdit compoundEdit = new CompoundEdit();
+                CompoundEdit compoundEdit = new RebaseableCompoundEdit();
                 Position pos = new Position(buffer.getFirstLine(), 0);
                 while ((pos = find(mode, pos)) != null) {
                     compoundEdit.addEdit(new UndoLineEdit(buffer, pos.getLine()));
