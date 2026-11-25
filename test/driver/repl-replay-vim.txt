@@ -1,0 +1,23 @@
+# Requires a live nREPL, a project .nrepl-port, and Vim input enabled.
+# Record a code-mode Ctrl-D, then replay while raw stdin is waiting. The
+# replay must insert the recorded text rather than send EOF.
+timeout 30000
+expect buffer src.clj
+execlater cljConnect
+wait 800
+key ENTER
+expect status Connected
+exec cljShowRepl
+expect input VimInputHandler
+key A
+key ctrl D
+type (read-line)
+key ESCAPE
+exec eol
+exec cljReplEnter
+expect line input>
+type .
+expect bottom input> (read-line)
+key A
+key ENTER
+expect bottom user=>

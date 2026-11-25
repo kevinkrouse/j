@@ -1,0 +1,26 @@
+# Needs a live nREPL on 7888 and a project file with a .nrepl-port hint,
+# as in repl.txt. Exercises two stdin requests during one pending eval.
+timeout 30000
+expect buffer src.clj
+execlater cljConnect
+wait 800
+key ENTER
+expect status Connected
+exec cljShowRepl
+expect mode ClojureREPL
+type (let [a (read-line) b (read-line)] (and (= a (str (char 34) "(")) (= b "")))
+key ENTER
+expect line input>
+type "(
+key ENTER
+wait 1000
+expect line input>
+key ENTER
+expect text true
+expect bottom user=>
+type (if (nil? (read-line)) (keyword (str "stdin-" "eof-" "ok")) :stdin-not-eof)
+key ENTER
+expect line input>
+key ctrl D
+expect text :stdin-eof-ok
+expect bottom user=>

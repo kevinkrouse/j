@@ -245,7 +245,7 @@ public final class VimActions {
         Line last = dot.getLine();
         for (int i = 0; i < joins && last.next() != null; i++)
             last = last.next();
-        if (!VimInputHandler.editAllowed(editor, dot.getLine(), 0, last, last.length()))
+        if (!VimInputHandler.editAllowed(editor, dot.getLine(), dot.getLineLength(), last, last.length()))
             return;
         final int joinedAt = dot != null ? dot.getLineLength() : 0;
         final int modCount = editor.getBuffer().getModCount();
@@ -404,6 +404,8 @@ public final class VimActions {
         final VimRange range = VimVisual.take(editor, ctx.state);
         if (range == null)
             return;
+        if (!VimInputHandler.editAllowed(editor, range))
+            return;
         // Undo gives the caret back at the start of the selection.
         final Line first = range.start.getLine();
         editor.setDot(first, range.start.getOffset());
@@ -507,6 +509,8 @@ public final class VimActions {
         final int end = Math.min(line.length(), start + ctx.count);
         if (end <= start)
             return;
+        if (!VimInputHandler.editAllowed(editor, line, start, line, end))
+            return;
 
         final String now =
             RegionCommands.Case.TOGGLE.apply(line.getText().substring(start, end));
@@ -576,14 +580,17 @@ public final class VimActions {
             return;
 
         final boolean after = ctx.arg("after");
-        // The insertion point must be editable. A charwise put after the caret
-        // lands on the next code point; a linewise or blockwise put lands at
-        // the caret's line (or the line below, which for a contiguous live
-        // input is still inside it). Refuse before the compound edit opens.
+        // Check the insertion point used by the selected register type.
         Position insertAt = dot;
-        if (after && register.type() == VimRegisters.Type.CHARWISE
-                && dot.getOffset() < dot.getLineLength())
+        if (register.type() == VimRegisters.Type.LINEWISE) {
+            Line line = dot.getLine();
+            insertAt = after
+                    ? line.next() == null ? new Position(line, line.length()) : new Position(line.next(), 0)
+                    : new Position(line, 0);
+        } else if (after && register.type() == VimRegisters.Type.CHARWISE
+                && dot.getOffset() < dot.getLineLength()) {
             insertAt = new Position(dot.getLine(), CodePoints.next(dot.getLine(), dot.getOffset()));
+        }
         if (!VimInputHandler.editAllowed(editor, insertAt, insertAt))
             return;
 
@@ -997,6 +1004,10 @@ public final class VimActions {
         final Editor editor = ctx.editor;
         if (editor.getDot() == null)
             return;
+        Position dot = editor.getDot();
+        int offset = ctx.arg("after") ? dot.getLineLength() : 0;
+        if (!VimInputHandler.editAllowed(editor, dot.getLine(), offset, dot.getLine(), offset))
+            return;
         ctx.state.beginInsert(editor, VimMode.INSERT);
         // 3o opens three lines: Escape opens the other two, below this one.
         ctx.state.setInsertRepeat(ctx.count - 1, true);
@@ -1013,6 +1024,9 @@ public final class VimActions {
     static void openLine(Editor editor, VimState state, boolean after) {
         final Position dot = editor.getDot();
         if (dot == null)
+            return;
+        int offset = after ? dot.getLineLength() : 0;
+        if (!VimInputHandler.editAllowed(editor, dot.getLine(), offset, dot.getLine(), offset))
             return;
         if (after) {
             editor.setDot(dot.getLine(), dot.getLineLength());
@@ -1254,6 +1268,8 @@ public final class VimActions {
             blockPut(ctx, range.block, register, text.toString());
             return;
         }
+        if (!VimInputHandler.editAllowed(editor, range))
+            return;
         final String selected = VimOperators.textOf(editor, range);
 
         // Undo gives the caret back at the start of the selection, as nvim

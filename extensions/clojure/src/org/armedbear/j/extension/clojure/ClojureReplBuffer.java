@@ -387,6 +387,14 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 // its undo records, so a later undo edits protected text.
                 if (pendingEvalId == null || !pendingEvalId.equals(event.requestId()))
                     break;
+                // Idempotent: a server may repeat need-input for the same
+                // waiting eval (a second (read-line) after the first stdin
+                // was queued, or a re-sent status). The raw prompt is already
+                // open; stacking another would orphan the user's half-entered
+                // raw input as uncommitted transcript whose undo records then
+                // reach protected text.
+                if (inputMode == InputMode.RAW_STDIN && hasLiveInput())
+                    break;
                 inputMode = InputMode.RAW_STDIN;
                 // The runtime awaits raw stdin: make the prompt the live
                 // editable input so typed characters are accepted.
@@ -568,6 +576,25 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             // offset 0, inside the protected prompt), so the first typed
             // character is refused and Enter finds no input.
             moveCaretToPromptEnd();
+        });
+    }
+
+    /** Restore unsent stdin after the session rejects its request. */
+    void restoreRawInput(String prompt, String text) {
+        withWriteLock(() -> {
+            showLiveInput(prompt);
+            Position end = new Position(promptLine, promptOrigin);
+            insertString(end, text);
+            if (needsRenumbering())
+                renumber();
+            rebuildSourceView();
+            for (Editor editor : Editor.getEditorList()) {
+                if (editor.getBuffer() == this) {
+                    editor.setMark(null);
+                    editor.setDot(end.getLine(), end.getOffset());
+                    scrollCaretIntoView(editor);
+                }
+            }
         });
     }
 

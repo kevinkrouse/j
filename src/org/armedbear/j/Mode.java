@@ -130,6 +130,11 @@ public interface Mode extends Folds {
         return null;
     }
 
+    /** Insert-mode bindings may depend on a buffer's current input state. */
+    default KeyMap getInsertKeyMap(Buffer buffer) {
+        return getInsertKeyMap();
+    }
+
     /**
      * Keys that win over vim's normal mode in this mode's buffers, when no
      * command is part-typed: read-only buffers whose commands want keys vim

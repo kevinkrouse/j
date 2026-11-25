@@ -99,8 +99,13 @@ public final class ClojureRuntime implements AutoCloseable {
         NreplSession session;
         try {
             session = NreplSession.connect(endpoint, journal, event -> {
-                if (connections.get(projectKey) != connection || event.role() == NreplSession.Role.TOOLING)
+                if (connections.get(projectKey) != connection)
                     return;
+                if (event.role() == NreplSession.Role.TOOLING) {
+                    if (event.kind() == NreplSession.Kind.NEED_INPUT)
+                        cancelToolingInput(projectKey, connection, event);
+                    return;
+                }
                 route(output, event);
                 replQueue.accept(event);
             });
@@ -125,6 +130,37 @@ public final class ClojureRuntime implements AutoCloseable {
                 });
         });
         return session;
+    }
+
+    private void cancelToolingInput(String projectKey, Connection connection, NreplSession.Event event) {
+        NreplSession session = connection.session;
+        if (session == null)
+            return;
+        String requestId = event.requestId();
+        connection.journal.diagnostic(event.connectionId(), "Tooling requested input; interrupting " + requestId);
+        consoleScheduler.accept(() -> {
+            if (connections.get(projectKey) == connection)
+                connection.repl.transcriptWrite("(tooling requested input; cancelling request)\n");
+        });
+        session.interrupt(NreplSession.Role.TOOLING, requestId).result().whenComplete((reply, failure) -> {
+            if (failure != null || reply.error())
+                closeStuckTooling(projectKey, connection, session, requestId);
+        });
+        java.util.concurrent.CompletableFuture.delayedExecutor(5, TimeUnit.SECONDS)
+                .execute(() -> closeStuckTooling(projectKey, connection, session, requestId));
+    }
+
+    private void closeStuckTooling(String projectKey, Connection connection, NreplSession session, String requestId) {
+        if (connections.get(projectKey) == connection
+                && session.inputWaitingFor(NreplSession.Role.TOOLING, requestId)) {
+            connection.journal.diagnostic(session.connectionId(),
+                    "Tooling input could not be cancelled; closing connection");
+            consoleScheduler.accept(() -> {
+                if (connections.get(projectKey) == connection)
+                    connection.repl.transcriptWrite("(tooling input could not be cancelled; closing connection)\n");
+            });
+            session.close();
+        }
     }
 
     /** Output frames may be dropped under a flood; control events (DONE above all) must survive. */

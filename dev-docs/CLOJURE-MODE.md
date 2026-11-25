@@ -25,7 +25,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
-| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–2 accepted; slice 3 next | 1,507 Clojure module tests pass (81 new slice-2 extension tests), 3,321 core and 115 other-extension tests pass; 1,231 core classes are isolated. Language-neutral nREPL connection and Clojure session policy, bounded framing/journal, project-keyed connections, discovery/endpoint hints, bounded output/messages consoles with batched EDT delivery, the `ClojureExtension`/`clj*` command wiring and ABCL coexistence are complete. Protected REPL editing and source/dialect routing remain in slices 3–4. |
+| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–3 accepted; slice 4 next | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation are in place. Slice 3 focused tests, full core/extension suites and live editor/nREPL checks pass; source evaluation and the dialect gate remain in slice 4. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
@@ -815,6 +815,28 @@ merely narrate the code, restate names or duplicate nearby documentation.
     passes 3,321 core, 1,507 Clojure and 115 other-extension tests;
     `bb check-core` isolates 1,231 core classes with no extension code.
     Slice 2 is accepted; Phase 3 remains open, with slice 3 next.
+- **Phase 3, slice 3 — accepted:** audited protected editing and undo paths,
+  prompt-free reader-backed matching, multiline indentation and history,
+  raw stdin and EOF, retry after rejected stdin, and cancellation of tooling
+  input requests. Typed pairs remain disabled pending Phase 1p.
+  - Three sequential independent review pairs and post-repair pairs covered
+    mutation boundaries, raw-input state, replay and matching. P2 repairs
+    include selection/undo atomicity, history replacement, Vim puts and
+    joins, rejected stdin recovery, tooling-session input cancellation,
+    and code-mode Ctrl-D replay at a raw prompt. Final independent pairs
+    found no P1/P2 in the tooling or replay repairs.
+  - Accepted P3s: Vim Ex linewise commands can conservatively refuse the
+    prompt line; blockwise operations on the prompt line can be refused
+    even when their actual text would be editable. A raw EOF Ctrl-D recorded
+    in an insert change replays as Vim dedent rather than another EOF.
+  - Verification: 102 focused REPL/session tests pass on the final code;
+    55 affected core tests pass. The full extension and core suites passed
+    before the final tooling-cancellation repair (3,322 core, 1,565
+    Clojure and the other extension suites). A live nREPL tooling read was
+    interrupted without disconnecting. GUI drives in both standard and Vim
+    input modes exercised repeated raw reads, blank input and Ctrl-D EOF;
+    a Vim drive also replayed code-mode Ctrl-D at a raw-input prompt.
+
 
 ### Phase 1 work slices
 
@@ -860,7 +882,7 @@ pair rule after each delivered step and slice, then commit accepted slices.
    connect/disconnect, runtime profiles, ABCL coexistence, bounded output and
    protocol-message consoles with batched EDT delivery. No implicit launch
    or borrowed project connection.
-3. **Protected interactive REPL:** buffer-owned CODE/RAW_STDIN edit ranges,
+3. **Protected interactive REPL — accepted:** buffer-owned CODE/RAW_STDIN edit ranges,
    audited core mutation paths and transcript-write undo rebasing; separate
    editable source view, formatter/matching, prompts, Enter/Ctrl-J/Tab,
    history, streaming output and two-window/replay behavior. Keep typed pairs

@@ -2674,10 +2674,24 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
      * to the display's column.
      */
     public void deleteRegion(Position start, Position end) {
-        setMark(end);
-        setDot(start);
-        moveCaretToDotCol();
-        deleteRegion();
+        buffer.withWriteLock(() -> {
+            if (!start.equals(end)) {
+                if (buffer.needsRenumbering())
+                    buffer.renumber();
+                if (isColumnSelection()) {
+                    Line first = start.lineNumber() <= end.lineNumber() ? start.getLine() : end.getLine();
+                    Line last = first == start.getLine() ? end.getLine() : start.getLine();
+                    if (!checkEditAllowed(first, 0, last, last.length()))
+                        return;
+                } else if (!checkEditAllowed(start, end)) {
+                    return;
+                }
+            }
+            setMark(end);
+            setDot(start);
+            moveCaretToDotCol();
+            deleteRegion();
+        });
     }
 
     // Handles undo, updates display and marks buffer modified.
@@ -3465,6 +3479,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
      * replaces it); without one, the caret. A pure insertion passes the caret.
      */
     public boolean checkEditAllowed() {
+        if (buffer.isWriteLocked() && buffer.needsRenumbering())
+            buffer.renumber();
         if (mark == null)
             return checkEditAllowed(dot, dot);
         if (isColumnSelection()) {

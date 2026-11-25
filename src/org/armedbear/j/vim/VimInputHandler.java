@@ -225,7 +225,7 @@ public final class VimInputHandler implements InputHandler {
             }
             final int recordedTo = recording.length();
             final int insertKeysTo = state.insertKeysLength();
-            KeyMap insertMap = editor.getMode().getInsertKeyMap();
+            KeyMap insertMap = editor.getMode().getInsertKeyMap(editor.getBuffer());
             if (insertMap != null && insertMap.lookup(event.getKeyChar(), keyCode, modifiers) != null) {
                 if (!replaying) {
                     String name = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
@@ -851,6 +851,8 @@ public final class VimInputHandler implements InputHandler {
                 return;
             }
             state.noteInsertKey(key);
+            // A replay must not reinterpret a recorded editing key as a
+            // transient input-mode action such as sending REPL EOF.
             KeyMap insertMap = editor.getMode().getInsertKeyMap();
             JEvent event = new JEvent(JEvent.KEY_PRESSED, stroke.keyCode, stroke.keyChar, stroke.modifiers);
             if (insertMap != null && insertMap.lookup(stroke.keyChar, stroke.keyCode, stroke.modifiers) != null) {

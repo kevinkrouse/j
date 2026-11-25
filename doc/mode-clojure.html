@@ -120,7 +120,13 @@ evaluation. Reconnecting the project preserves the REPL and its history but
 replaces the session; an evaluation running on the old session is abandoned.
 The transcript is trimmed as output arrives, including during evaluation.
 While the runtime awaits raw stdin, the prompt switches to a raw input area
-that accepts text without pairing, indentation or completion.
+that accepts text without pairing, indentation or completion. Enter sends the
+input, including a blank line; Ctrl J inserts a literal newline. Ctrl D sends
+EOF only when the input is empty. If a stdin request fails while the session
+is still waiting, the unsent input reappears so it can be retried.
+If a background tooling request asks for input, it is interrupted instead of
+using the REPL's input. If it cannot be interrupted, the connection is closed
+so that the request does not remain hidden and stuck.
 <p>
 
 <h2><a name="configuration">Indentation Configuration</a></h2>

@@ -241,25 +241,35 @@ public final class NumberCommands {
         long amount,
         boolean subtract
     ) {
-        final String text = line.getText() == null ? "" : line.getText();
-        final Change change = plan(text, from, limit, amount, subtract);
-        if (change == null)
-            return null;
-        final CompoundEdit edit = editor.getBuffer().beginCompoundEdit();
+        Buffer buffer = editor.getBuffer();
         try {
-            editor.addUndo(SimpleEdit.MOVE);
-            editor.deleteRegion(
-                new Position(line, change.start),
-                new Position(line, change.end)
-            );
-            editor.insertString(change.text);
-            editor.setDot(line, change.last());
-            editor.moveCaretToDotCol();
+            buffer.lockWrite();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        try {
+            final String text = line.getText() == null ? "" : line.getText();
+            final Change change = plan(text, from, limit, amount, subtract);
+            if (change == null || !editor.checkEditAllowed(line, change.start, line, change.end))
+                return null;
+            final CompoundEdit edit = buffer.beginCompoundEdit();
+            try {
+                editor.addUndo(SimpleEdit.MOVE);
+                editor.deleteRegion(new Position(line, change.start), new Position(line, change.end));
+                editor.insertString(change.text);
+                editor.setDot(line, change.last());
+                editor.moveCaretToDotCol();
+            }
+            finally {
+                buffer.endCompoundEdit(edit);
+            }
+            return change;
         }
         finally {
-            editor.getBuffer().endCompoundEdit(edit);
+            buffer.unlockWrite();
         }
-        return change;
     }
 
     /** What adding over lines changed: its first and last changes. */
@@ -294,43 +304,54 @@ public final class NumberCommands {
         boolean subtract,
         boolean progressive
     ) {
-        Line firstLine = null;
-        Change first = null;
-        Line lastLine = null;
-        Change last = null;
-        long add = amount;
-        final CompoundEdit edit = editor.getBuffer().beginCompoundEdit();
+        Buffer buffer = editor.getBuffer();
         try {
-            for (Line line = start.getLine(); line != null; line = line.next()) {
-                final boolean isLast = line == end.getLine();
-                final int from = line == start.getLine() ? start.getOffset() : 0;
-                final int to = isLast ? end.getOffset() : line.length();
-                final Change change = add(editor, line, from, to, add, subtract);
-                if (change != null) {
-                    if (first == null) {
-                        firstLine = line;
-                        first = change;
+            buffer.lockWrite();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        try {
+            if (!editor.checkEditAllowed(start, end))
+                return null;
+            Line firstLine = null;
+            Change first = null;
+            Line lastLine = null;
+            Change last = null;
+            long add = amount;
+            final CompoundEdit edit = buffer.beginCompoundEdit();
+            try {
+                for (Line line = start.getLine(); line != null; line = line.next()) {
+                    final boolean isLast = line == end.getLine();
+                    final int from = line == start.getLine() ? start.getOffset() : 0;
+                    final int to = isLast ? end.getOffset() : line.length();
+                    final Change change = add(editor, line, from, to, add, subtract);
+                    if (change != null) {
+                        if (first == null) {
+                            firstLine = line;
+                            first = change;
+                        }
+                        lastLine = line;
+                        last = change;
+                        if (progressive)
+                            add += amount;
                     }
-                    lastLine = line;
-                    last = change;
-                    if (progressive)
-                        add += amount;
+                    if (isLast)
+                        break;
                 }
-                if (isLast)
-                    break;
+                editor.addUndo(SimpleEdit.MOVE);
+                editor.setDot(start.getLine(), start.getOffset());
+                editor.moveCaretToDotCol();
             }
-            // Recorded, so that undo puts the caret back where the last edit
-            // left it before taking that edit back: j's undo reads the caret.
-            editor.addUndo(SimpleEdit.MOVE);
-            editor.setDot(start.getLine(), start.getOffset());
-            editor.moveCaretToDotCol();
+            finally {
+                buffer.endCompoundEdit(edit);
+            }
+            return first == null ? null : new Changes(firstLine, first, lastLine, last);
         }
         finally {
-            editor.getBuffer().endCompoundEdit(edit);
+            buffer.unlockWrite();
         }
-        return first == null
-            ? null
-            : new Changes(firstLine, first, lastLine, last);
     }
 
     public static void incrementNumber() {

@@ -34,10 +34,12 @@ import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Line;
 import org.armedbear.j.Mode;
+import org.armedbear.j.PairMatcher;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
 import org.armedbear.j.ReadlineCommands;
 import org.armedbear.j.StructuralEditing;
+import org.armedbear.j.SyntaxIterator;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 import org.armedbear.j.extension.clojure.ClojureReplCommands;
 
@@ -54,10 +56,13 @@ import org.armedbear.j.extension.clojure.ClojureReplCommands;
 public final class ClojureReplMode extends AbstractMode implements Mode {
     public static final String NAME = "ClojureREPL";
     private final KeyMap insertKeyMap = new KeyMap();
+    private final KeyMap rawInsertKeyMap = new KeyMap();
 
     private ClojureReplMode(int id) {
         super(id, NAME);
         ReadlineCommands.bind(insertKeyMap);
+        ReadlineCommands.bind(rawInsertKeyMap);
+        rawInsertKeyMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "cljReplEof");
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
         setProperty(Property.RAINBOW_DELIMITERS, true);
@@ -127,8 +132,29 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public String getPairs() {
+        return "";
+    }
+
+    @Override
+    public PairMatcher getPairMatcher() {
+        return ClojureReplPairMatcher.INSTANCE;
+    }
+
+    @Override
+    public SyntaxIterator getSyntaxIterator(Position position) {
+        return new ClojureSyntaxIterator(position);
+    }
+
+    @Override
     public KeyMap getInsertKeyMap() {
         return insertKeyMap;
+    }
+
+    @Override
+    public KeyMap getInsertKeyMap(Buffer buffer) {
+        return buffer instanceof ClojureReplBuffer repl
+                && repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN ? rawInsertKeyMap : insertKeyMap;
     }
 
 

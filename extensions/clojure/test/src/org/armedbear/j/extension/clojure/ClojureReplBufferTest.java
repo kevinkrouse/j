@@ -10,6 +10,7 @@ import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Line;
 import org.armedbear.j.ModeList;
 import org.armedbear.j.Position;
+import org.armedbear.j.Property;
 import org.armedbear.j.mode.clojure.ClojureModes;
 import org.armedbear.j.mode.clojure.ClojureReplMode;
 import org.junit.jupiter.api.Test;
@@ -579,6 +580,31 @@ public class ClojureReplBufferTest {
     }
 
     @Test
+    void historyRecallReplacesAColumnSelectionAsOneUndoStep() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.addHistory("(def value 1)");
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("(first\n  second\n  third)");
+            Line second = repl.promptLine().next();
+            editor.setDot(second, 2);
+            editor.setMark(new Position(second.next(), 4));
+            editor.setColumnSelection(true);
+            ClojureReplCommands.previousInput();
+            assertEquals("(def value 1)", repl.currentInputSource());
+            repl.undo();
+            assertEquals("(first\n  second\n  third)", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
     void commitInputReturnsPromptFreeSource() {
         ClojureReplBuffer repl = newRepl();
         EditorHarness h = EditorHarness.create();
@@ -852,6 +878,360 @@ public class ClojureReplBufferTest {
             String before = text(repl);
             org.armedbear.j.Expansion.expand();
             assertEquals(before, text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void repeatedNeedInputPreservesThePendingRawInput() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("eval");
+            NreplSession.Event need = new NreplSession.Event("c", "s", "eval",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false);
+            repl.handleEvent(need);
+            h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+            h.editor().insertString("unfinished");
+            Line prompt = repl.promptLine();
+            repl.handleEvent(need);
+            assertSame(prompt, repl.promptLine());
+            assertEquals("unfinished", repl.currentInputSource());
+            assertTrue(repl.isEvaluating());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void rawEnterFromTranscriptCannotSubmitOrDiscardLiveInput() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("eval");
+            repl.handleEvent(new NreplSession.Event("c", "s", "eval",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("unfinished");
+            String before = text(repl);
+            editor.setDot(repl.getFirstLine(), 0);
+            ClojureReplCommands.enter();
+            assertEquals(before, text(repl));
+            assertEquals("unfinished", repl.currentInputSource());
+            assertTrue(repl.isEvaluating());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void directSeparatorAndNumberEditsCannotMutateTranscript() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.transcriptWrite("version 41\n");
+            Editor editor = h.editor();
+            Line transcript = repl.getFirstLine();
+            editor.setDot(transcript, 8);
+            String before = text(repl);
+            org.armedbear.j.EditCommands.insertLineSeparator(editor);
+            assertEquals(before, text(repl));
+            org.armedbear.j.NumberCommands.add(editor, transcript, 8, -1, 1, false);
+            assertEquals(before, text(repl));
+            editor.setDot(transcript, transcript.length());
+            org.armedbear.j.EditCommands.deleteLineSeparator(editor);
+            assertEquals(before, text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void twoEditorsShareRawInputBoundaryDuringEvaluation() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness first = EditorHarness.create();
+        EditorHarness second = EditorHarness.create();
+        try {
+            first.showBuffer(repl);
+            second.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("eval");
+            repl.handleEvent(new NreplSession.Event("c", "s", "eval",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
+            Editor a = first.editor();
+            Editor b = second.editor();
+            a.setDot(repl.promptLine(), repl.promptOrigin());
+            a.insertString("\"(");
+            b.setDot(repl.promptLine(), repl.promptLine().length());
+            b.insertString("\t");
+            assertEquals("\"(\t", repl.currentInputSource());
+            String before = text(repl);
+            a.setDot(repl.getFirstLine(), 0);
+            a.setMark(new Position(repl.promptLine(), repl.promptOrigin() + 1));
+            a.insertString("replacement");
+            assertEquals(before, text(repl));
+            assertEquals("\"(\t", repl.currentInputSource());
+            assertTrue(repl.isEvaluating());
+        } finally {
+            first.close();
+            second.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void numericChangeRejectsMixedSelectionBeforeEditingAnyLine() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.transcriptWrite("version 41\n");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("(inc 1)");
+            String before = text(repl);
+            editor.setMark(new Position(repl.getFirstLine(), 0));
+            org.armedbear.j.NumberCommands.incrementNumber();
+            assertEquals(before, text(repl));
+            repl.undo();
+            assertEquals("", repl.currentInputSource(), "rejection must not add an undo entry");
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimRefusedCaseChangeAndLinewisePutPreserveRedo() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        try {
+            repl.setProperty(Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("abc");
+            repl.undo();
+            assertTrue(repl.canRedo());
+            editor.setDot(repl.promptLine(), 0);
+            h.keys("~");
+            assertTrue(repl.canRedo(), "refused case change must not discard redo");
+            org.armedbear.j.vim.VimRegisters.getInstance().yanked((char) 0, "line\n",
+                    org.armedbear.j.vim.VimRegisters.Type.LINEWISE);
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            h.keys("P");
+            assertTrue(repl.canRedo(), "refused linewise put must not discard redo");
+            assertEquals("user=> ", text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimVisualPutAcrossPromptPreservesRegisterAndInput() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        try {
+            repl.setProperty(Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("abc");
+            org.armedbear.j.vim.VimRegisters registers = org.armedbear.j.vim.VimRegisters.getInstance();
+            registers.yanked((char) 0, "keep", org.armedbear.j.vim.VimRegisters.Type.CHARWISE);
+            editor.setDot(repl.promptLine(), repl.promptOrigin() + 1);
+            String before = text(repl);
+            h.keys("v0p");
+            assertEquals(before, text(repl));
+            assertEquals("keep", registers.get(org.armedbear.j.vim.VimRegisters.UNNAMED).text());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void codeInputDoesNotEnableTypedPairsBeforePhase1p() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.setProperty(Property.ELECTRIC_PAIRS, true);
+            repl.showPrompt("user");
+            h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+            h.keys("(");
+            assertEquals("(", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void refusedProgrammaticRangeKeepsCaretInEditableInput() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("abc");
+            int caret = editor.getDotOffset();
+            editor.deleteRegion(new Position(repl.promptLine(), 0),
+                    new Position(repl.promptLine(), repl.promptOrigin() + 1));
+            assertEquals(caret, editor.getDotOffset());
+            assertNull(editor.getMark());
+            assertEquals("abc", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimJoinWorksAtTheFirstInputLine() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        try {
+            repl.setProperty(Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("first\nsecond");
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            h.keys("J");
+            assertEquals("first second", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimCountedInsertCanReplayConsecutiveNewlines() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        try {
+            repl.setProperty(Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("(do");
+            repl.getMode().getKeyMap().mapKey(java.awt.event.KeyEvent.VK_ENTER, 0, "newline");
+            editor.setDot(repl.promptLine(), repl.promptLine().length() - 1);
+            h.keys("3a<Enter><Esc>");
+            assertEquals("(do\n\n\n", repl.currentInputSource(), "status: " + h.status());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimCodeReplayDoesNotInterpretControlDAsRawInputAction() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create().vim();
+        org.armedbear.j.KeyMap rawMap = null;
+        try {
+            repl.setProperty(Property.EDIT_MODE, "vim");
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            h.keys("A<C-d>x<Esc>");
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("eval");
+            repl.handleEvent(new NreplSession.Event("c", "s", "eval",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
+            // A visible edit substitutes for the raw EOF command, so the
+            // assertion detects whether replay used the raw-only binding.
+            rawMap = repl.getMode().getInsertKeyMap(repl);
+            rawMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "newline");
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            h.keys(".");
+            assertEquals("x", repl.currentInputSource());
+        } finally {
+            if (rawMap != null)
+                rawMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "cljReplEof");
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void refusedJoinDoesNotMoveCaretOrDiscardRedo() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.transcriptWrite("transcript\n");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("input");
+            repl.undo();
+            assertTrue(repl.canRedo());
+            Line transcript = repl.getFirstLine();
+            editor.setDot(transcript, 2);
+            String before = text(repl);
+            org.armedbear.j.Lines.join(editor, 1, false);
+            assertEquals(before, text(repl));
+            assertSame(transcript, editor.getDotLine());
+            assertEquals(2, editor.getDotOffset());
+            assertTrue(repl.canRedo());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void incompleteCodeNewlineIndentsButMultilineStringDoesNot() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.setProperty(Property.USE_TABS, false);
+            repl.setProperty(Property.RESTRICT_CARET, true);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("(let [x 1");
+            ClojureReplCommands.enter();
+            assertEquals("(let [x 1\n             ", repl.currentInputSource());
+            repl.undo();
+            assertEquals("(let [x 1", repl.currentInputSource());
+            editor.setMark(null);
+            editor.setDot(repl.promptLine(), repl.promptLine().length());
+            editor.insertString(" \"text");
+            ClojureReplCommands.enter();
+            assertEquals("(let [x 1 \"text\n", repl.currentInputSource());
         } finally {
             h.close();
             repl.dispose();

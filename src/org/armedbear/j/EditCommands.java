@@ -39,6 +39,8 @@ public final class EditCommands {
         if (nextLine == null)
             return;
         editor.getBuffer().withWriteLock(() -> {
+            if (!editor.checkEditAllowed(dotLine, dotLine.length(), nextLine, 0))
+                return;
             if (dotLine.length() == 0) {
                 editor.adjustMarkers(dotLine);
                 // Save original text.
@@ -206,10 +208,22 @@ public final class EditCommands {
     // No undo.
     public static void insertLineSeparator(Editor editor) {
         Debug.assertTrue(editor.getMark() == null);
-        if (!editor.getBuffer().withWriteLock(() -> {
-            editor.getBuffer().insertLineSeparator(editor.getDot());
-        }))
+        Buffer buffer = editor.getBuffer();
+        try {
+            buffer.lockWrite();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return;
+        }
+        try {
+            if (!editor.checkEditAllowed(editor.getDot(), editor.getDot()))
+                return;
+            buffer.insertLineSeparator(editor.getDot());
+        }
+        finally {
+            buffer.unlockWrite();
+        }
         final Line dotLine = editor.getDotLine();
         for (int i = 0; i < Editor.getEditorCount(); i++) {
             Editor ed = Editor.getEditor(i);
@@ -221,15 +235,21 @@ public final class EditCommands {
     public static void newline(Editor editor) {
         if (!editor.checkReadOnly())
             return;
-        if (!editor.checkEditAllowed())
-            return;
-        CompoundEdit compoundEdit = editor.beginCompoundEdit();
-        if (editor.getMark() != null)
-            editor.deleteRegion();
-        editor.addUndo(SimpleEdit.INSERT_LINE_SEP);
-        insertLineSeparator(editor);
-        editor.moveCaretToDotCol();
-        editor.endCompoundEdit(compoundEdit);
+        editor.getBuffer().withWriteLock(() -> {
+            if (!editor.checkEditAllowed())
+                return;
+            CompoundEdit compoundEdit = editor.beginCompoundEdit();
+            try {
+                if (editor.getMark() != null)
+                    editor.deleteRegion();
+                editor.addUndo(SimpleEdit.INSERT_LINE_SEP);
+                insertLineSeparator(editor);
+                editor.moveCaretToDotCol();
+            }
+            finally {
+                editor.endCompoundEdit(compoundEdit);
+            }
+        });
     }
 
     public static void newlineAndIndent(Editor editor) {

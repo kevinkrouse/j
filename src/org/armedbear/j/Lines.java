@@ -84,6 +84,21 @@ public final class Lines
      */
     public static void join(Editor editor, int joins, boolean keepSpaces)
     {
+        if (joins <= 0 || editor.getDot() == null)
+            return;
+        editor.getBuffer().withWriteLock(() -> {
+            Line first = editor.getDotLine();
+            Line last = first;
+            for (int i = 0; i < joins && last.next() != null; i++)
+                last = last.next();
+            if (last == first || !editor.checkEditAllowed(first, first.length(), last, last.length()))
+                return;
+            joinLocked(editor, joins, keepSpaces);
+        });
+    }
+
+    private static void joinLocked(Editor editor, int joins, boolean keepSpaces)
+    {
         final CompoundEdit edit = editor.getBuffer().beginCompoundEdit();
         try {
             // The caret move belongs to the change: j's undo works out how

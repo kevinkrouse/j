@@ -153,6 +153,12 @@ public final class NreplSession implements AutoCloseable {
         synchronized (lock) { return state == State.READY && peers.get(Objects.requireNonNull(role)).waiting != null; }
     }
 
+    boolean inputWaitingFor(Role role, String requestId) {
+        synchronized (lock) {
+            return state == State.READY && Objects.equals(peers.get(role).waiting, requestId);
+        }
+    }
+
     public Request eval(Role role, Evaluation evaluation) {
         Objects.requireNonNull(evaluation);
         Map<String, Object> message = message("eval");

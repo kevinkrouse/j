@@ -284,7 +284,7 @@ public final class ClojureReplSourceView {
         for (int i = 0; i < lines.size(); i++) {
             int len = lines.get(i).length();
             if (sourceOffset <= acc + len)
-                return ClojureLineScanner.contextAt(lines.get(i), 0, sourceOffset - acc);
+                return ClojureLineScanner.contextAt(lines.get(i), lineStates[i], sourceOffset - acc);
             acc += len + 1;
         }
         return org.armedbear.j.LexicalContext.NEUTRAL;

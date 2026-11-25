@@ -51,6 +51,8 @@ public final class ClojureReplCommands {
             return;
         }
         if (repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN) {
+            if (!repl.hasLiveInput() || !inputEditAllowed(editor, repl))
+                return;
             sendRawInput(editor, repl);
             return;
         }
@@ -88,19 +90,21 @@ public final class ClojureReplCommands {
             editor.status("Not in a Clojure REPL");
             return;
         }
+        tab(editor, repl);
+    }
+
+    private static void tab(Editor editor, ClojureReplBuffer repl) {
         if (repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN) {
             editor.insertString("\t");
             return;
         }
         int sourceLine = repl.sourceLineIndexOf(editor.getDotLine());
-        if (sourceLine <= 0) {
-            // The first line's leading text is the protected prompt; insert a
-            // literal tab rather than reindenting it.
-            editor.insertString("\t");
+        if (sourceLine <= 0)
             return;
-        }
         ClojureReplSourceView view = repl.sourceView();
         if (view == null)
+            return;
+        if (view.contextAtSource(view.sourceOffset(sourceLine, 0)) != org.armedbear.j.LexicalContext.NEUTRAL)
             return;
         int target = view.correctIndentColumn(sourceLine);
         Line line = editor.getDotLine();
@@ -171,16 +175,19 @@ public final class ClojureReplCommands {
             editor.status("Not waiting for input");
             return;
         }
+        if (!repl.hasLiveInput() || !inputEditAllowed(editor, repl))
+            return;
+        if (!repl.currentInputSource().isEmpty()) {
+            editor.status("Clear input before sending EOF");
+            return;
+        }
         Optional<NreplSession> session = sessionFor(repl);
         if (session.isEmpty()) {
             editor.status("Not connected");
             return;
         }
-        session.get().stdin(NreplSession.Role.USER, "");
-        // Retire the raw-stdin input; the mode returns to CODE only when the
-        // eval's DONE arrives, so no second eval can start meanwhile.
-        repl.commitInputAsTranscript();
-        editor.status("EOF sent");
+        sendStdin(repl, session.get(), "", true);
+        editor.status("Sending EOF");
     }
 
     /** Ctrl-C Ctrl-C: interrupt the running evaluation. */
@@ -278,16 +285,27 @@ public final class ClojureReplCommands {
 
     /** Replace the live input's text with {@code text}, keeping the prompt. */
     private static void replaceLiveInput(Editor editor, ClojureReplBuffer repl, String text) {
-        if (!repl.hasLiveInput())
-            return;
-        Line last = repl.lastLine();
-        Position start = new Position(repl.promptLine(), repl.promptOrigin());
-        Position end = new Position(last, last.length());
-        editor.deleteRegion(start, end);
-        if (text != null && !text.isEmpty())
-            editor.insertString(text);
-        repl.rebuildSourceView();
-        editor.moveCaretToDotCol();
+        repl.withWriteLock(() -> {
+            if (!repl.hasLiveInput())
+                return;
+            Line last = repl.lastLine();
+            Position start = new Position(repl.promptLine(), repl.promptOrigin());
+            Position end = new Position(last, last.length());
+            if (!editor.checkEditAllowed(start, end))
+                return;
+            editor.setMark(null);
+            javax.swing.undo.CompoundEdit edit = editor.beginCompoundEdit();
+            try {
+                editor.deleteRegion(start, end);
+                if (text != null && !text.isEmpty())
+                    editor.insertString(text);
+            }
+            finally {
+                editor.endCompoundEdit(edit);
+            }
+            repl.rebuildSourceView();
+            editor.moveCaretToDotCol();
+        });
     }
 
     private static void submit(Editor editor, ClojureReplBuffer repl) {
@@ -341,20 +359,65 @@ public final class ClojureReplCommands {
             return;
         Optional<NreplSession> session = sessionFor(repl);
         if (session.isEmpty()) {
-            repl.transcriptWrite("(not connected)\n");
-            repl.showPrompt(repl.currentNamespace());
+            editor.status("Not connected");
             return;
         }
+        sendStdin(repl, session.get(), text, false);
+    }
+
+    private static void sendStdin(ClojureReplBuffer repl, NreplSession session, String text, boolean eof) {
+        String evalId = repl.pendingEvalId();
+        String prompt = repl.promptLine().getText().substring(0, repl.promptOrigin());
         repl.commitInputAsTranscript();
-        session.get().stdin(NreplSession.Role.USER, text + "\n");
+        NreplSession.Request request = session.stdin(NreplSession.Role.USER, eof ? "" : text + "\n");
+        request.result().whenComplete((reply, failure) -> {
+            if (failure == null && (reply == null || !reply.error()))
+                return;
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                if (evalId == null || !evalId.equals(repl.pendingEvalId())
+                        || repl.inputMode() != ClojureReplBuffer.InputMode.RAW_STDIN
+                        || repl.hasLiveInput() || !session.inputWaiting(NreplSession.Role.USER)
+                        || sessionFor(repl).orElse(null) != session)
+                    return;
+                repl.transcriptWrite("(stdin not sent; retry)\n");
+                repl.restoreRawInput(prompt, text);
+            });
+        });
+    }
+
+    private static boolean inputEditAllowed(Editor editor, ClojureReplBuffer repl) {
+        try {
+            repl.lockWrite();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        try {
+            return editor.checkEditAllowed();
+        }
+        finally {
+            repl.unlockWrite();
+        }
     }
 
     private static void newline(Editor editor, ClojureReplBuffer repl) {
-        // Route through the gated, undo-recorded newline so a stray Enter in
-        // the transcript or before the prompt origin is refused rather than
-        // splitting protected text.
-        org.armedbear.j.EditCommands.newline(editor);
-        repl.rebuildSourceView();
+        repl.withWriteLock(() -> {
+            if (!editor.checkEditAllowed())
+                return;
+            Line previous = editor.getDotLine();
+            javax.swing.undo.CompoundEdit edit = editor.beginCompoundEdit();
+            try {
+                org.armedbear.j.EditCommands.newline(editor);
+                repl.rebuildSourceView();
+                if (repl.inputMode() == ClojureReplBuffer.InputMode.CODE
+                        && editor.getDotLine() != previous)
+                    tab(editor, repl);
+            }
+            finally {
+                editor.endCompoundEdit(edit);
+            }
+        });
     }
 
     private static ClojureReplBuffer replFor(Editor editor) {

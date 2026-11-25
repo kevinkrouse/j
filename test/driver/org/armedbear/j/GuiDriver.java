@@ -236,6 +236,7 @@ public final class GuiDriver {
         "cljShowOutput",
         "cljShowRepl",
         "diffGotoFile",
+        "eol",
         "findTagAtDot",
         "finish",
         "incrementalFind",

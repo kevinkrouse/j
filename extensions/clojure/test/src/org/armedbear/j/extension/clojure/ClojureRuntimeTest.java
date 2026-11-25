@@ -321,6 +321,76 @@ public class ClojureRuntimeTest {
         }
     }
 
+    @Test
+    void toolingInputIsInterruptedInItsOwnSession() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplSession.Request eval = session.eval(NreplSession.Role.TOOLING,
+                        new NreplSession.Evaluation("(read-line)"));
+                Map<String, Object> original = server.next("eval");
+                server.send(FakeNreplServer.reply(original, Map.of("status", List.of("need-input"))));
+                Map<String, Object> interrupt = server.next("interrupt");
+                assertEquals(FakeNreplServer.TOOL, interrupt.get("session"));
+                assertEquals(eval.id(), interrupt.get("interrupt-id"));
+                server.send(FakeNreplServer.reply(original, Map.of("status", List.of("interrupted", "done"))));
+                server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+                assertTrue(eval.result().toCompletableFuture().get(5, TimeUnit.SECONDS).interrupted());
+                d.drainAll();
+                assertTrue(text(d.runtime.replConsole("proj").orElseThrow()).contains("tooling requested input"));
+                assertEquals(NreplSession.State.READY, session.state());
+            } finally {
+                d.runtime.close();
+            }
+        }
+    }
+
+    @Test
+    void rejectedToolingInterruptClosesConnectionRatherThanLeavingEvalStuck() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplSession.Request eval = session.eval(NreplSession.Role.TOOLING,
+                        new NreplSession.Evaluation("(read-line)"));
+                Map<String, Object> original = server.next("eval");
+                server.send(FakeNreplServer.reply(original, Map.of("status", List.of("need-input"))));
+                Map<String, Object> interrupt = server.next("interrupt");
+                server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("error", "done"))));
+                assertThrows(java.util.concurrent.ExecutionException.class,
+                        () -> eval.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+                assertEquals(NreplSession.State.CLOSED, session.state());
+            } finally {
+                d.runtime.close();
+            }
+        }
+    }
+
+    @Test
+    void ignoredToolingInterruptEventuallyClosesConnection() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplSession.Request eval = session.eval(NreplSession.Role.TOOLING,
+                        new NreplSession.Evaluation("(read-line)"));
+                Map<String, Object> original = server.next("eval");
+                server.send(FakeNreplServer.reply(original, Map.of("status", List.of("need-input"))));
+                Map<String, Object> interrupt = server.next("interrupt");
+                server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+                assertThrows(java.util.concurrent.ExecutionException.class,
+                        () -> eval.result().toCompletableFuture().get(10, TimeUnit.SECONDS));
+                assertEquals(NreplSession.State.CLOSED, session.state());
+            } finally {
+                d.runtime.close();
+            }
+        }
+    }
+
     private static int occurrences(String haystack, String needle) {
         int count = 0;
         for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length()))
