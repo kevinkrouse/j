@@ -13,7 +13,7 @@
 # "install" and "uninstall" add or remove the freedesktop desktop entry and
 # icon that give j its application icon on Linux desktops. The desktop entry's
 # StartupWMClass is "j", the WM_CLASS the JDK derives from the main class name.
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(dirname -- "$(realpath -- "$0")")
 
 case "$1" in
     install)
