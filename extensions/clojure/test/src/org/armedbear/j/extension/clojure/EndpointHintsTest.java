@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,7 +16,7 @@ public class EndpointHintsTest {
     @Test
     void readsNreplPort(@TempDir Path root) throws IOException {
         Files.writeString(root.resolve(".nrepl-port"), "50001\n");
-        assertEquals(OptionalInt.of(50001), EndpointHints.read(root));
+        assertEquals(50001, EndpointHints.hint(root).map(EndpointHints.Hint::port).orElseThrow());
     }
 
     @Test
@@ -25,21 +24,21 @@ public class EndpointHintsTest {
         Files.writeString(root.resolve(".nrepl-port"), "40000");
         Path shadow = Files.createDirectories(root.resolve(".shadow-cljs"));
         Files.writeString(shadow.resolve("nrepl.port"), "40001");
-        assertEquals(OptionalInt.of(40000), EndpointHints.read(root));
+        assertEquals(40000, EndpointHints.hint(root).map(EndpointHints.Hint::port).orElseThrow());
     }
 
     @Test
     void fallsBackToShadowPort(@TempDir Path root) throws IOException {
         Path shadow = Files.createDirectories(root.resolve(".shadow-cljs"));
         Files.writeString(shadow.resolve("nrepl.port"), "44444");
-        assertEquals(OptionalInt.of(44444), EndpointHints.read(root));
+        assertEquals(44444, EndpointHints.hint(root).map(EndpointHints.Hint::port).orElseThrow());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1", "65536", "abc", "", "   ", "1.5", "99999999999999"})
     void invalidPortIsRejected(String value, @TempDir Path dir) throws IOException {
         Files.writeString(dir.resolve(".nrepl-port"), value);
-        assertTrue(EndpointHints.read(dir).isEmpty(), "accepted invalid port: " + value);
+        assertTrue(EndpointHints.hint(dir).isEmpty(), "accepted invalid port: " + value);
     }
 
     @Test
@@ -47,11 +46,30 @@ public class EndpointHintsTest {
         Files.writeString(root.resolve(".nrepl-port"), "0");
         Path shadow = Files.createDirectories(root.resolve(".shadow-cljs"));
         Files.writeString(shadow.resolve("nrepl.port"), "45000");
-        assertEquals(OptionalInt.of(45000), EndpointHints.read(root));
+        assertEquals(45000, EndpointHints.hint(root).map(EndpointHints.Hint::port).orElseThrow());
     }
 
     @Test
     void missingFilesReturnEmpty(@TempDir Path root) {
-        assertTrue(EndpointHints.read(root).isEmpty());
+        assertTrue(EndpointHints.hint(root).isEmpty());
+    }
+
+    @Test
+    void hintCarriesProvenance(@TempDir Path root) throws IOException {
+        Path shadow = Files.createDirectories(root.resolve(".shadow-cljs"));
+        Files.writeString(shadow.resolve("nrepl.port"), "44444");
+        assertEquals(new EndpointHints.Hint(44444, EndpointSource.SHADOW_PORT_FILE), EndpointHints.hint(root).orElseThrow());
+        Files.writeString(root.resolve(".nrepl-port"), "40000");
+        assertEquals(new EndpointHints.Hint(40000, EndpointSource.GENERIC), EndpointHints.hint(root).orElseThrow());
+    }
+
+    @Test
+    void nreplPortNamingTheShadowPortIsAShadowEndpoint(@TempDir Path root) throws IOException {
+        // shadow-cljs writes both files with the same port.
+        Path shadow = Files.createDirectories(root.resolve(".shadow-cljs"));
+        Files.writeString(shadow.resolve("nrepl.port"), "9000");
+        Files.writeString(root.resolve(".nrepl-port"), "9000");
+        assertEquals(new EndpointHints.Hint(9000, EndpointSource.SHADOW_PORT_FILE), EndpointHints.hint(root).orElseThrow());
+        assertEquals(9000, EndpointHints.hint(root).map(EndpointHints.Hint::port).orElseThrow());
     }
 }

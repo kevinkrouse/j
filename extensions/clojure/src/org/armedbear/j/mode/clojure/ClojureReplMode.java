@@ -33,6 +33,7 @@ import org.armedbear.j.Editor;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Line;
+import org.armedbear.j.Menu;
 import org.armedbear.j.Mode;
 import org.armedbear.j.PairMatcher;
 import org.armedbear.j.Position;
@@ -207,6 +208,11 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     @Override
     public String getCommentStart() {
         return "; ";
+    }
+
+    @Override
+    public void populateModeMenu(Editor editor, Menu menu) {
+        org.armedbear.j.extension.clojure.ClojureMenus.populate(editor, menu, false);
     }
 
     @Override

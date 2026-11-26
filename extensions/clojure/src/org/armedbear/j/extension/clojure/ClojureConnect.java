@@ -45,6 +45,96 @@ public final class ClojureConnect {
     }
 
     /**
+     * A parsed {@code cljConnect} argument: an optional endpoint and an
+     * optional runtime profile, e.g. {@code "7888"}, {@code "host:7888 clj"}
+     * or {@code "switch-capable"}.
+     */
+    public record Options(Optional<NreplConnection.Endpoint> endpoint, Optional<RuntimeProfile> profile) {}
+
+    /**
+     * Parses whitespace-separated {@code cljConnect} options: at most one
+     * endpoint ({@code [host:]port}) and at most one runtime profile
+     * ({@code auto}, {@code clj} or {@code switch-capable}), in either order.
+     * An unusable token or a repeated kind yields empty. A host token and a
+     * following {@code :port} token form one endpoint
+     * ({@code "localhost :7888"}), as {@link #parseEndpoint} accepts.
+     */
+    public static Optional<Options> parseOptions(String argument) {
+        Optional<NreplConnection.Endpoint> endpoint = Optional.empty();
+        Optional<RuntimeProfile> profile = Optional.empty();
+        if (argument != null) {
+            String[] tokens = argument.trim().split("\\s+");
+            for (int i = 0; i < tokens.length; i++) {
+                String token = tokens[i];
+                if (token.isEmpty())
+                    continue;
+                Optional<RuntimeProfile> parsedProfile = RuntimeProfile.parse(token);
+                if (parsedProfile.isPresent()) {
+                    if (profile.isPresent())
+                        return Optional.empty();
+                    profile = parsedProfile;
+                    continue;
+                }
+                // parseEndpoint accepts spaced host/port spellings ("host :port",
+                // "host : port", "host: port"); rejoin the split tokens. A bare
+                // port never joins: "7888 :9999" is two endpoints, not one.
+                if (endpoint.isEmpty() && i + 1 < tokens.length && !isDigits(token)) {
+                    int consumed = 0;
+                    Optional<NreplConnection.Endpoint> joined = Optional.empty();
+                    if (token.indexOf(':') < 0 && tokens[i + 1].startsWith(":")) {
+                        joined = parseEndpoint(token + " " + tokens[i + 1]);
+                        if (joined.isEmpty() && tokens[i + 1].equals(":") && i + 2 < tokens.length) {
+                            joined = parseEndpoint(token + " " + tokens[i + 1] + " " + tokens[i + 2]);
+                            consumed = 2;
+                        }
+                        else
+                            consumed = 1;
+                    }
+                    else if (token.endsWith(":") && tokens[i + 1].indexOf(':') < 0) {
+                        joined = parseEndpoint(token + " " + tokens[i + 1]);
+                        consumed = 1;
+                    }
+                    if (joined.isPresent()) {
+                        endpoint = joined;
+                        i += consumed;
+                        continue;
+                    }
+                }
+                Optional<NreplConnection.Endpoint> parsedEndpoint = parseEndpoint(token);
+                if (parsedEndpoint.isEmpty() || endpoint.isPresent())
+                    return Optional.empty();
+                endpoint = parsedEndpoint;
+            }
+        }
+        return Optional.of(new Options(endpoint, profile));
+    }
+
+    /**
+     * The provenance of {@code endpoint}: a loopback endpoint on the hinted
+     * port inherits the hint's source, so a typed shadow port is still
+     * switch-capable by construction; anything else is generic.
+     */
+    public static EndpointSource sourceOf(NreplConnection.Endpoint endpoint, Optional<EndpointHints.Hint> hint) {
+        if (hint.isEmpty() || endpoint.port() != hint.get().port())
+            return EndpointSource.GENERIC;
+        return isLoopback(endpoint.host()) ? hint.get().source() : EndpointSource.GENERIC;
+    }
+
+    /** Loopback spellings name the same endpoint: a hint found on one applies to all. */
+    public static boolean isLoopback(String host) {
+        return host.equals("127.0.0.1") || host.equals("localhost") || host.equals("::1");
+    }
+
+    private static boolean isDigits(String text) {
+        if (text.isEmpty())
+            return false;
+        for (int i = 0; i < text.length(); i++)
+            if (!Character.isDigit(text.charAt(i)))
+                return false;
+        return true;
+    }
+
+    /**
      * The project key for a buffer: the nearest marker at or above the buffer's
      * file, or the file's own directory when no marker exists. A directory
      * buffer starts the walk at the directory itself, so a marker in that

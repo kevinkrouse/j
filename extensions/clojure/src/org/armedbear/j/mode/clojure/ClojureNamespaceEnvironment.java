@@ -29,17 +29,19 @@ import java.util.Map;
 /** Static namespace facts only: unknown imports never trigger project loading. */
 final class ClojureNamespaceEnvironment {
     private static final ClojureNamespaceEnvironment EMPTY =
-            new ClojureNamespaceEnvironment(null, Map.of(), Map.of());
+            new ClojureNamespaceEnvironment(null, Map.of(), Map.of(), true);
 
     private final String namespace;
     private final Map<String, String> aliases;
     private final Map<String, String> referred;
+    private final boolean coreCommentAvailable;
 
     private ClojureNamespaceEnvironment(String namespace, Map<String, String> aliases,
-            Map<String, String> referred) {
+            Map<String, String> referred, boolean coreCommentAvailable) {
         this.namespace = namespace;
         this.aliases = aliases;
         this.referred = referred;
+        this.coreCommentAvailable = coreCommentAvailable;
     }
 
     static ClojureNamespaceEnvironment from(ClojureForms forms, String dialect) {
@@ -55,6 +57,10 @@ final class ClojureNamespaceEnvironment {
             }
         }
         return EMPTY;
+    }
+
+    boolean coreCommentAvailable() {
+        return coreCommentAvailable;
     }
 
     String canonical(String head, Map<String, String> configuredAliases, Map<String, String> configuredRefers) {
@@ -114,6 +120,36 @@ final class ClojureNamespaceEnvironment {
             String directive = elements.isEmpty() ? null : keyword(elements.get(0));
             if ("require".equals(directive) || "require-macros".equals(directive))
                 parseRequire(forms, elements, dialect, builder);
+            else if ("refer-clojure".equals(directive))
+                parseReferClojure(forms, elements, dialect, builder);
+        }
+    }
+
+    private static void parseReferClojure(ClojureForms forms, List<ClojureForms.Value> elements,
+            String dialect, Builder builder) {
+        for (int i = 1; i + 1 < elements.size(); i += 2) {
+            String option = keyword(elements.get(i));
+            ClojureForms.Value argument = elements.get(i + 1);
+            if ("exclude".equals(option) && sequence(argument)) {
+                for (ClojureForms.Value value : expandedValues(forms, argument.form(), dialect))
+                    if ("comment".equals(symbol(value)))
+                        builder.coreCommentAvailable = false;
+            } else if ("only".equals(option) && sequence(argument)) {
+                builder.coreCommentAvailable = false;
+                for (ClojureForms.Value value : expandedValues(forms, argument.form(), dialect))
+                    if ("comment".equals(symbol(value)))
+                        builder.coreCommentAvailable = true;
+            } else if ("rename".equals(option) && argument.collection('{')) {
+                List<ClojureForms.Value> entries = expandedValues(forms, argument.form(), dialect);
+                for (int j = 0; j + 1 < entries.size(); j += 2) {
+                    if ("comment".equals(symbol(entries.get(j)))) {
+                        builder.coreCommentAvailable = false;
+                        String renamed = symbol(entries.get(j + 1));
+                        if (renamed != null)
+                            builder.refer(renamed, "clojure.core/comment");
+                    }
+                }
+            }
         }
     }
 
@@ -229,6 +265,7 @@ final class ClojureNamespaceEnvironment {
         final Map<String, String> aliases = new LinkedHashMap<>();
         final Map<String, String> referred = new LinkedHashMap<>();
         String namespace;
+        boolean coreCommentAvailable = true;
 
         void alias(String name, String library) {
             aliases.put(name, library);
@@ -239,8 +276,9 @@ final class ClojureNamespaceEnvironment {
         }
 
         ClojureNamespaceEnvironment build() {
-            return namespace == null && aliases.isEmpty() && referred.isEmpty() ? EMPTY
-                    : new ClojureNamespaceEnvironment(namespace, Map.copyOf(aliases), Map.copyOf(referred));
+            return namespace == null && aliases.isEmpty() && referred.isEmpty() && coreCommentAvailable ? EMPTY
+                    : new ClojureNamespaceEnvironment(namespace, Map.copyOf(aliases), Map.copyOf(referred),
+                            coreCommentAvailable);
         }
     }
 }

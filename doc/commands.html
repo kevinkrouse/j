@@ -46,6 +46,19 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#checkPath">checkPath</a></li>
     <li><a href="commands.html#clearRegister">clearRegister</a></li>
     <li><a href="commands.html#clearSearchHighlight">clearSearchHighlight</a></li>
+    <li><a href="commands.html#cljConnect">cljConnect</a></li>
+    <li><a href="commands.html#cljDisconnect">cljDisconnect</a></li>
+    <li><a href="commands.html#cljEvalDefn">cljEvalDefn</a></li>
+    <li><a href="commands.html#cljEvalLastExpression">cljEvalLastExpression</a></li>
+    <li><a href="commands.html#cljEvalRegion">cljEvalRegion</a></li>
+    <li><a href="commands.html#cljInterrupt">cljInterrupt</a></li>
+    <li><a href="commands.html#cljLoadFile">cljLoadFile</a></li>
+    <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
+    <li><a href="commands.html#cljSetSessionDialect">cljSetSessionDialect</a></li>
+    <li><a href="commands.html#cljShowMessages">cljShowMessages</a></li>
+    <li><a href="commands.html#cljShowOutput">cljShowOutput</a></li>
+    <li><a href="commands.html#cljShowRepl">cljShowRepl</a></li>
+    <li><a href="commands.html#cljVerifySession">cljVerifySession</a></li>
     <li><a href="commands.html#closeAll">closeAll</a></li>
     <li><a href="commands.html#closeOthers">closeOthers</a></li>
     <li><a href="commands.html#closePanel">closePanel</a></li>
@@ -870,6 +883,63 @@ with <a href="#findNext">findNext</a> or <a href="#findPrev">findPrev</a>. In <a
 <a href="preferences.html#highlightSearchMatches">highlightSearchMatches</a>
 <br><br>
 </dl><!--<hr>-->
+
+<a name="cljConnect">cljConnect</a><dl><dd>
+Connects the current project to an nREPL endpoint. Accepts an optional
+<code>[host:]port</code> and an optional runtime profile (<code>auto</code>,
+<code>clj</code> or <code>switch-capable</code>); without an endpoint it prompts,
+offering the project's <code>.nrepl-port</code> or
+<code>.shadow-cljs/nrepl.port</code> hint.
+<br><br></dl><!--<hr>-->
+
+<a name="cljDisconnect">cljDisconnect</a><dl><dd>
+Disconnects the current project's nREPL session.
+<br><br></dl><!--<hr>-->
+
+<a name="cljEvalDefn">cljEvalDefn</a><dl><dd>
+Evaluates the outermost form at the caret, or the containing child of a core
+<code>comment</code> form.
+<br><br></dl><!--<hr>-->
+
+<a name="cljEvalLastExpression">cljEvalLastExpression</a><dl><dd>
+Evaluates the reader form immediately before the caret.
+<br><br></dl><!--<hr>-->
+
+<a name="cljEvalRegion">cljEvalRegion</a><dl><dd>
+Evaluates the selected source exactly.
+<br><br></dl><!--<hr>-->
+
+<a name="cljInterrupt">cljInterrupt</a><dl><dd>
+Interrupts the current project's active evaluation.
+<br><br></dl><!--<hr>-->
+
+<a name="cljLoadFile">cljLoadFile</a><dl><dd>
+Loads the current Clojure source buffer through the connected server.
+<br><br></dl><!--<hr>-->
+
+<a name="cljSetRuntimeProfile">cljSetRuntimeProfile</a><dl><dd>
+Sets the runtime profile for the current project's nREPL endpoint.
+<br><br></dl><!--<hr>-->
+
+<a name="cljSetSessionDialect">cljSetSessionDialect</a><dl><dd>
+Declares the dialect of the current project's user session.
+<br><br></dl><!--<hr>-->
+
+<a name="cljShowMessages">cljShowMessages</a><dl><dd>
+Shows the current project's nREPL protocol-message console.
+<br><br></dl><!--<hr>-->
+
+<a name="cljShowOutput">cljShowOutput</a><dl><dd>
+Shows the current project's nREPL output console.
+<br><br></dl><!--<hr>-->
+
+<a name="cljShowRepl">cljShowRepl</a><dl><dd>
+Opens the current project's interactive Clojure REPL.
+<br><br></dl><!--<hr>-->
+
+<a name="cljVerifySession">cljVerifySession</a><dl><dd>
+Verifies the dialect of the current project's user session.
+<br><br></dl><!--<hr>-->
 
 <a name="closeAll">closeAll</a><dl><dd>
 <p>

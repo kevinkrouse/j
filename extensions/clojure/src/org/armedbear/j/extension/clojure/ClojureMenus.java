@@ -1,0 +1,46 @@
+/* Copyright (C) 2026 Kevin Krouse
+ * Licensed under the GNU General Public License, version 2 or later. */
+package org.armedbear.j.extension.clojure;
+
+import java.util.Optional;
+import org.armedbear.j.Editor;
+import org.armedbear.j.Menu;
+
+/**
+ * The Clojure and Clojure REPL mode menus: connection, source evaluation,
+ * consoles and runtime classification. Items that need a live session are
+ * disabled without one; source evaluation is offered only in source buffers.
+ */
+public final class ClojureMenus {
+    private ClojureMenus() {}
+
+    /** Populate a mode menu; {@code source} is true for a Clojure source buffer, false for the REPL. */
+    public static void populate(Editor editor, Menu menu, boolean source) {
+        ClojureRuntime runtime = ClojureExtension.runtime();
+        Optional<String> key = ClojureCommands.projectKeyFor(editor);
+        boolean project = runtime != null && key.isPresent();
+        boolean connected = project && runtime.isConnected(key.get());
+        boolean attached = project && runtime.outputConsole(key.get()).isPresent();
+        menu.add(editor, "Connect...", 'C', "cljConnect", runtime != null);
+        menu.add(editor, "Disconnect", 'D', "cljDisconnect", attached);
+        if (source) {
+            menu.addSeparator();
+            menu.add(editor, "Eval Region", 'R', "cljEvalRegion", connected && editor.getMark() != null);
+            menu.add(editor, "Eval Top-Level Form", 'T', "cljEvalDefn", connected);
+            menu.add(editor, "Eval Last Expression", 'E', "cljEvalLastExpression", connected);
+            menu.add(editor, "Load File", 'L', "cljLoadFile", connected);
+        }
+        menu.add(editor, "Interrupt", 'I', "cljInterrupt", connected);
+        menu.addSeparator();
+        menu.add(editor, "Show REPL", 'P', "cljShowRepl", attached);
+        menu.add(editor, "Show Output", 'O', "cljShowOutput", attached);
+        menu.add(editor, "Show Messages", 'M', "cljShowMessages", attached);
+        menu.addSeparator();
+        String dialect = connected
+                ? " [" + runtime.session(key.get()).map(s -> s.dialect(NreplSession.Role.USER).label()).orElse("?") + "]"
+                : "";
+        menu.add(editor, "Set Runtime Profile...", 'F', "cljSetRuntimeProfile", connected);
+        menu.add(editor, "Verify Session" + dialect, 'V', "cljVerifySession", connected);
+        menu.add(editor, "Set Session Dialect...", 'S', "cljSetSessionDialect", connected);
+    }
+}

@@ -160,12 +160,21 @@ public final class ClojureReplCommands {
         editor.status("Sending EOF");
     }
 
-    /** The {@code cljInterrupt} command: interrupt the running evaluation. */
+    /**
+     * The {@code cljInterrupt} command: interrupt the project's running user
+     * evaluation, from its REPL or from any of its source buffers, so a
+     * source eval can be stopped without switching to the REPL.
+     */
     public static void interrupt() {
         Editor editor = Editor.currentEditor();
         ClojureReplBuffer repl = replFor(editor);
         if (repl == null) {
-            editor.status("Not in a Clojure REPL");
+            ClojureRuntime runtime = ClojureExtension.runtime();
+            repl = runtime == null ? null
+                    : ClojureCommands.projectKeyFor(editor).flatMap(runtime::replConsole).orElse(null);
+        }
+        if (repl == null) {
+            editor.status("No Clojure REPL for this buffer");
             return;
         }
         interrupt(editor, repl);

@@ -2,6 +2,8 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.extension.clojure;
 
+import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,6 +26,7 @@ public final class ClojureRuntime implements AutoCloseable {
     static final int DEFAULT_LINE_CAP = 5000;
     private static final long PUMP_INTERVAL_MILLIS = 250;
     private static final long CLOSE_DEADLINE_MILLIS = 1000;
+    private static final Duration HANDSHAKE_TIMEOUT = Duration.ofSeconds(5);
 
     private static final class Connection {
         final NreplJournal journal;
@@ -46,16 +49,29 @@ public final class ClojureRuntime implements AutoCloseable {
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
     private final Consumer<Runnable> consoleScheduler;
     private final int lineCap;
+    // Null when nothing persists (tests, or no state directory): profiles then
+    // live only on the session they were applied to.
+    private final RuntimeProfileStore profiles;
     private volatile ScheduledExecutorService pump;
     private boolean closed;
 
     public ClojureRuntime() {
-        this(SwingUtilities::invokeLater, DEFAULT_LINE_CAP);
+        this(SwingUtilities::invokeLater, DEFAULT_LINE_CAP, RuntimeProfileStore.standard().orElse(null));
     }
 
     ClojureRuntime(Consumer<Runnable> consoleScheduler, int lineCap) {
+        this(consoleScheduler, lineCap, null);
+    }
+
+    ClojureRuntime(Consumer<Runnable> consoleScheduler, int lineCap, RuntimeProfileStore profiles) {
         this.consoleScheduler = consoleScheduler;
         this.lineCap = lineCap;
+        this.profiles = profiles;
+    }
+
+    /** Connects with the endpoint's stored runtime profile and generic provenance. */
+    public NreplSession connect(String projectKey, NreplConnection.Endpoint endpoint) {
+        return connect(projectKey, endpoint, null, EndpointSource.GENERIC);
     }
 
     /**
@@ -63,10 +79,19 @@ public final class ClojureRuntime implements AutoCloseable {
      * consoles and REPL are reused, so a reconnect from inside the REPL keeps the
      * user there with transcript and history intact. Returns immediately;
      * readiness settles through {@code session.ready()}.
+     *
+     * <p>{@code profile} is the user's explicit choice for this connect; null
+     * uses the profile stored for this project and endpoint, else
+     * {@link RuntimeProfile#AUTO}. {@code source} is the endpoint's provenance:
+     * a shadow port-file endpoint is switch-capable by construction. The
+     * session classifies its dialect afresh on every (re)connect.
      */
-    public synchronized NreplSession connect(String projectKey, NreplConnection.Endpoint endpoint) {
+    public synchronized NreplSession connect(String projectKey, NreplConnection.Endpoint endpoint,
+            RuntimeProfile profile, EndpointSource source) {
         java.util.Objects.requireNonNull(projectKey);
         java.util.Objects.requireNonNull(endpoint);
+        java.util.Objects.requireNonNull(source);
+        RuntimeProfile effective = profile != null ? profile : storedProfile(projectKey, endpoint);
         if (closed)
             throw new IllegalStateException("Clojure runtime is closed");
         Connection previous = connections.get(projectKey);
@@ -98,7 +123,7 @@ public final class ClojureRuntime implements AutoCloseable {
         }
         NreplSession session;
         try {
-            session = NreplSession.connect(endpoint, journal, event -> {
+            session = NreplSession.connect(endpoint, HANDSHAKE_TIMEOUT, effective, source, journal, event -> {
                 if (connections.get(projectKey) != connection)
                     return;
                 if (event.role() == NreplSession.Role.TOOLING) {
@@ -122,7 +147,14 @@ public final class ClojureRuntime implements AutoCloseable {
         session.ready().whenComplete((s, failure) -> {
             if (failure == null)
                 consoleScheduler.accept(() -> {
-                    if (connections.get(projectKey) == connection && !repl.hasLiveInput() && !repl.isEvaluating())
+                    if (connections.get(projectKey) != connection)
+                        return;
+                    // The DIALECT event travels the coalesced event queue
+                    // and may land after this; seed the classification so the
+                    // first prompt, or a prompt kept across a reconnect,
+                    // shows it. The later event is then a no-op.
+                    repl.observeDialect(s.dialect(NreplSession.Role.USER));
+                    if (!repl.hasLiveInput() && !repl.isEvaluating())
                         // The handshake's describe reply already observed
                         // the starting namespace (e.g. :init-ns); label the
                         // first prompt with it, not a hard-coded "user".
@@ -179,6 +211,34 @@ public final class ClojureRuntime implements AutoCloseable {
     public boolean isCurrent(String projectKey, NreplSession session) {
         Connection connection = connections.get(projectKey);
         return connection != null && connection.session == session;
+    }
+
+    /** The profile stored for this project and endpoint; {@link RuntimeProfile#AUTO} when none. */
+    public RuntimeProfile storedProfile(String projectKey, NreplConnection.Endpoint endpoint) {
+        RuntimeProfileStore store = profiles;
+        return store == null ? RuntimeProfile.AUTO : store.get(projectKey, endpoint).orElse(RuntimeProfile.AUTO);
+    }
+
+    /** Records {@code profile} for this project and endpoint so later connects reuse it. */
+    public void saveProfile(String projectKey, NreplConnection.Endpoint endpoint, RuntimeProfile profile)
+            throws IOException {
+        RuntimeProfileStore store = profiles;
+        if (store != null)
+            store.put(projectKey, endpoint, profile);
+    }
+
+    /**
+     * Applies {@code profile} to the project's live session without
+     * reconnecting, so {@code *1}, {@code *e} and session state survive, and
+     * stores it for the session's endpoint. Empty when not connected.
+     */
+    public Optional<NreplSession> setRuntimeProfile(String projectKey, RuntimeProfile profile) throws IOException {
+        Optional<NreplSession> session = session(projectKey);
+        if (session.isEmpty())
+            return session;
+        session.get().setRuntimeProfile(profile);
+        saveProfile(projectKey, session.get().endpoint(), profile);
+        return session;
     }
 
     public Optional<ClojureConsole> outputConsole(String projectKey) {

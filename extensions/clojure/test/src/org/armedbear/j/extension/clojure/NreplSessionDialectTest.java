@@ -1,0 +1,388 @@
+/* Copyright (C) 2026 Kevin Krouse
+ * Licensed under the GNU General Public License, version 2 or later. */
+package org.armedbear.j.extension.clojure;
+
+import static org.armedbear.j.extension.clojure.NreplSession.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import org.junit.jupiter.api.Test;
+
+/** Per-session dialect classification, overrides, invalidation and the pre-CLJS runtime gate. */
+public class NreplSessionDialectTest {
+    private static final List<String> PIGGIEBACK_MIDDLEWARE =
+            List.of("#'nrepl.middleware.session/session", "#'cider.piggieback/wrap-cljs-repl");
+
+    private static Reply result(Request request) throws Exception {
+        return request.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    private static IOException failed(CompletionStage<?> stage) {
+        ExecutionException failure = assertThrows(ExecutionException.class,
+                () -> stage.toCompletableFuture().get(5, TimeUnit.SECONDS));
+        return assertInstanceOf(IOException.class, failure.getCause());
+    }
+
+    private static Event event(ArrayBlockingQueue<Event> events, Predicate<Event> predicate) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (true) {
+            Event event = events.poll(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            assertNotNull(event, "Expected nREPL event did not arrive");
+            if (predicate.test(event))
+                return event;
+        }
+    }
+
+    private static NreplSession ready(NreplSession session) throws Exception {
+        try {
+            return session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+        catch (Exception failure) {
+            shutdown(session);
+            throw failure;
+        }
+    }
+
+    private static NreplSession connect(FakeNreplServer server, RuntimeProfile profile, EndpointSource source,
+            ArrayBlockingQueue<Event> events) {
+        return NreplSession.connect(server.endpoint(), Duration.ofSeconds(5), profile, source,
+                new NreplJournal(), events::add);
+    }
+
+    /** Connects to a server advertising ls-middleware and answers that inspection with {@code middleware}. */
+    private static NreplSession connectWithMiddleware(FakeNreplServer server, RuntimeProfile profile,
+            List<String> middleware, ArrayBlockingQueue<Event> events) throws Exception {
+        NreplSession session = connect(server, profile, EndpointSource.GENERIC, events);
+        Map<String, Object> inspection = server.next("ls-middleware");
+        // The inspection is a non-evaluating op on the tooling session, never the user's.
+        assertEquals(FakeNreplServer.TOOL, inspection.get("session"));
+        server.send(FakeNreplServer.reply(inspection, Map.of("middleware", middleware, "status", List.of("done"))));
+        return ready(session);
+    }
+
+    private static void shutdown(NreplSession session) throws Exception {
+        session.close();
+        session.closed().toCompletableFuture().get(4, TimeUnit.SECONDS);
+    }
+
+    private static Set<String> operations(String... extra) {
+        Set<String> operations = new HashSet<>(Set.of("clone", "describe", "eval", "load-file", "stdin", "interrupt", "close"));
+        operations.addAll(List.of(extra));
+        return Set.copyOf(operations);
+    }
+
+    /** Evaluates on {@code role} and answers with {@code value}; returns the request the server saw. */
+    private static Map<String, Object> answer(FakeNreplServer server, Request request, String value) throws Exception {
+        Map<String, Object> seen = server.next("eval");
+        assertEquals(request.id(), seen.get("id"));
+        server.send(FakeNreplServer.reply(seen, Map.of("value", value, "status", List.of("done"))));
+        result(request);
+        return seen;
+    }
+
+    private static Evaluation source(String code, String file) {
+        return new Evaluation(code, null, file, 1, 0);
+    }
+
+    @Test
+    void anAutoEndpointWithoutSignalsIsCljOnlyAndNeverInvalidated() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC, events));
+            try {
+                Event classified = event(events, e -> e.kind() == Kind.DIALECT && e.role() == Role.USER);
+                assertEquals("clj", classified.text());
+                assertEquals(FakeNreplServer.USER, classified.sessionId());
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                assertEquals(Dialect.CLJ, session.dialect(Role.TOOLING));
+                assertEquals(Optional.empty(), session.verifySession(Role.USER));
+                for (int i = 0; i < 2; ++i) {
+                    Request eval = session.evalSource(Role.USER, source("(f)", "src/app/core.clj"));
+                    assertEquals(Dialect.CLJ, eval.dialect());
+                    answer(server, eval, "1");
+                    assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                }
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void piggiebackWithNoOpsAndNoLsMiddlewareIsCljUntilACljsSignatureDowngradesIt() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC, events));
+            try {
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                events.clear();
+                // A REPL eval that switched evaluators answers with a CLJS-printed value.
+                answer(server, session.eval(Role.USER, new Evaluation("(cider.piggieback/cljs-repl env)")),
+                        "#object[cljs.core.Atom {:val 1}]");
+                assertEquals("unknown", event(events, e -> e.kind() == Kind.DIALECT).text());
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                assertEquals(Dialect.CLJ, session.dialect(Role.TOOLING), "Only the observed session is downgraded");
+                IOException blocked = failed(session.evalSource(Role.USER, source("(f)", "a.clj")).result());
+                assertTrue(blocked.getMessage().contains("cljVerifySession"), blocked.getMessage());
+                assertTrue(blocked.getMessage().contains("cljSetSessionDialect"), blocked.getMessage());
+                // Direct REPL interaction and interrupt stay available.
+                answer(server, session.eval(Role.USER, new Evaluation(":still-direct")), ":still-direct");
+                session.interrupt(Role.USER, null);
+                assertEquals(FakeNreplServer.USER, server.next("interrupt").get("session"));
+                // The profile override corrects the endpoint without reconnecting.
+                String connection = session.connectionId();
+                session.setRuntimeProfile(RuntimeProfile.SWITCH_CAPABLE);
+                assertEquals(connection, session.connectionId());
+                assertEquals(State.READY, session.state());
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.TOOLING));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void piggiebackNamedByLsMiddlewareIsSwitchCapableAndBlocksOnlyAutomaticRouting() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("ls-middleware");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = connectWithMiddleware(server, RuntimeProfile.AUTO, PIGGIEBACK_MIDDLEWARE, events);
+            try {
+                assertEquals("unknown", event(events, e -> e.kind() == Kind.DIALECT && e.role() == Role.USER).text());
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.TOOLING));
+                IOException blocked = failed(session.loadFileSource(Role.USER, "(ns a)", "/p/a.clj", "a.clj").result());
+                assertTrue(blocked.getMessage().contains("cljVerifySession"), blocked.getMessage());
+                assertTrue(blocked.getMessage().contains("cljSetSessionDialect"), blocked.getMessage());
+                String reason = session.verifySession(Role.USER).orElseThrow();
+                assertTrue(reason.contains("cljSetSessionDialect"), reason);
+                answer(server, session.eval(Role.USER, new Evaluation(":direct")), ":direct");
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void lsMiddlewareWithoutCljsMiddlewareStaysCljOnly() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("ls-middleware");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = connectWithMiddleware(server, RuntimeProfile.AUTO,
+                    List.of("#'nrepl.middleware.session/session", "#'cider.nrepl/wrap-complete"), events);
+            try {
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                assertEquals(Dialect.CLJ, session.dialect(Role.TOOLING));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void knownCljsOperationsInDescribeMakeTheEndpointSwitchCapable() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("cljs-eval");
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void aLaterDescribeMergesCapabilitiesAndReclassifiesOnANewCljsSignal() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC, events));
+            try {
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                events.clear();
+                Request load = session.loadFile(Role.USER, "(ns a)", "/p/a.clj", "a.clj");
+                Map<String, Object> seen = server.next("load-file");
+                // The post-load describe advertises a CLJS operation and omits earlier ones.
+                server.operations = Set.of("clone", "describe", "cljs-eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                result(load);
+                assertEquals("unknown", event(events, e -> e.kind() == Kind.DIALECT && e.role() == Role.USER).text());
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.TOOLING));
+                assertTrue(session.capabilities().containsAll(Set.of("cljs-eval", "eval", "load-file")),
+                        session.capabilities().toString());
+                answer(server, session.eval(Role.USER, new Evaluation(":still-advertised")), ":still-advertised");
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void aShadowPortFileEndpointIsSwitchCapableByConstruction() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                assertEquals(EndpointSource.SHADOW_PORT_FILE, session.endpointSource());
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.TOOLING));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void theProfileOverridesEverySignalAndReclassifiesWithoutReconnecting() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("ls-middleware");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            // The connect option wins over piggieback middleware, but ls-middleware is still
+            // inspected so returning to auto needs no reconnect.
+            NreplSession session = connectWithMiddleware(server, RuntimeProfile.CLJ, PIGGIEBACK_MIDDLEWARE, events);
+            try {
+                assertEquals(RuntimeProfile.CLJ, session.runtimeProfile());
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                events.clear();
+                session.setRuntimeProfile(RuntimeProfile.AUTO);
+                assertEquals("unknown", event(events, e -> e.kind() == Kind.DIALECT && e.role() == Role.USER).text());
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                session.declareSessionDialect(Role.USER, Dialect.CLJS);
+                // Staying switch-capable keeps the session's declaration.
+                session.setRuntimeProfile(RuntimeProfile.SWITCH_CAPABLE);
+                assertEquals(Dialect.CLJS, session.dialect(Role.USER));
+                session.setRuntimeProfile(RuntimeProfile.CLJ);
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                assertEquals(Dialect.CLJ, session.dialect(Role.TOOLING));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void aDeclarationLastsUntilTheNextRequestThatCouldSwitchTheEvaluator() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.SWITCH_CAPABLE, EndpointSource.GENERIC, events));
+            try {
+                assertThrows(IllegalArgumentException.class, () -> session.declareSessionDialect(Role.USER, Dialect.UNKNOWN));
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                session.declareSessionDialect(Role.TOOLING, Dialect.CLJ);
+                assertEquals(Optional.empty(), session.verifySession(Role.USER));
+                events.clear();
+                Request eval = session.evalSource(Role.USER, source("(comment-child)", "src/app/core.cljc"));
+                assertEquals(Dialect.CLJ, eval.dialect(), "The request records the dialect it was routed under");
+                // Invalidated at dispatch, before any reply, and only for the user session.
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                assertEquals(Dialect.CLJ, session.dialect(Role.TOOLING));
+                assertEquals("unknown", event(events, e -> e.kind() == Kind.DIALECT && e.role() == Role.USER).text());
+                answer(server, eval, "nil");
+                failed(session.evalSource(Role.USER, source("(f)", "src/app/core.clj")).result());
+                // A direct REPL eval and a load invalidate the same way.
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                answer(server, session.eval(Role.USER, new Evaluation("(shadow/repl :app)")), "nil");
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                Request load = session.loadFileSource(Role.USER, "(ns a)", "/p/a.clj", "a.clj");
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                Map<String, Object> seen = server.next("load-file");
+                server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                result(load);
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void aCljsSignatureNeverOverridesACljsDeclaration() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                session.declareSessionDialect(Role.USER, Dialect.CLJS);
+                Request eval = session.eval(Role.USER, new Evaluation("(throw (js/Error.))"));
+                Map<String, Object> seen = server.next("eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("ex", "cljs.core/ExceptionInfo", "status", List.of("eval-error", "done"))));
+                assertTrue(result(eval).error());
+                assertEquals(Dialect.CLJS, session.dialect(Role.USER));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void cljsSourceIsRefusedEvenExplicitlyWhileCljcAndPlainReplInputProceed() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                for (Request refused : List.of(
+                        session.evalSource(Role.USER, source("(f)", "src/app/ui.cljs")),
+                        session.eval(Role.USER, source("(f)", "src/app/UI.CLJS")),
+                        session.loadFile(Role.USER, "(ns ui)", "/p/src/app/ui.cljs", null),
+                        session.loadFileSource(Role.USER, "(ns ui)", null, "ui.cljs"),
+                        session.eval(Role.TOOLING, source("(f)", "ui.cljs")))) {
+                    IOException failure = failed(refused.result());
+                    assertTrue(failure.getMessage().contains("CLJS session"), failure.getMessage());
+                }
+                // Even a declared CLJS session cannot take .cljs source before CLJS selection exists.
+                session.declareSessionDialect(Role.USER, Dialect.CLJS);
+                failed(session.evalSource(Role.USER, source("(f)", "ui.cljs")).result());
+                // .cljc routing requires the CLJ runtime.
+                failed(session.evalSource(Role.USER, source("(f)", "shared.cljc")).result());
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                Request cljc = session.evalSource(Role.USER, source("(f)", "shared.cljc"));
+                // No refused request reached the server: the first eval it sees is the .cljc one.
+                Map<String, Object> seen = answer(server, cljc, "1");
+                assertEquals("shared.cljc", seen.get("file"));
+                answer(server, session.eval(Role.USER, new Evaluation("(+ 1 1)")), "2");
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void classificationVerificationAndDeclarationNeverEvaluateInTheUserSession() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("ls-middleware");
+            NreplSession session = connectWithMiddleware(server, RuntimeProfile.AUTO, PIGGIEBACK_MIDDLEWARE,
+                    new ArrayBlockingQueue<>(100));
+            try {
+                session.verifySession(Role.USER);
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                session.setRuntimeProfile(RuntimeProfile.CLJ);
+                session.setRuntimeProfile(RuntimeProfile.SWITCH_CAPABLE);
+                session.verifySession(Role.USER);
+                // Had any check evaluated a probe (shifting *1/*2/*3 or *e), it would precede the marker.
+                Request marker = session.eval(Role.USER, new Evaluation(":marker"));
+                Map<String, Object> first = answer(server, marker, ":marker");
+                assertEquals(":marker", first.get("code"));
+                assertEquals(FakeNreplServer.USER, first.get("session"));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void userInputParsesOnlyDeclarableDialectsAndKnownProfiles() {
+        assertEquals(Optional.of(Dialect.CLJ), Dialect.parse(" CLJ "));
+        assertEquals(Optional.of(Dialect.CLJS), Dialect.parse("cljs"));
+        assertEquals(Optional.empty(), Dialect.parse("unknown"));
+        assertEquals(Optional.empty(), Dialect.parse(null));
+        assertEquals(Optional.of(RuntimeProfile.AUTO), RuntimeProfile.parse("auto"));
+        assertEquals(Optional.of(RuntimeProfile.CLJ), RuntimeProfile.parse("clj"));
+        assertEquals(Optional.of(RuntimeProfile.SWITCH_CAPABLE), RuntimeProfile.parse("Switch-Capable"));
+        assertEquals(Optional.empty(), RuntimeProfile.parse("cljs"));
+        assertFalse(EndpointSource.GENERIC.switchCapableByConstruction());
+        for (EndpointSource source : List.of(EndpointSource.SHADOW_PORT_FILE, EndpointSource.SHADOW_LAUNCH,
+                EndpointSource.FIGWHEEL_LAUNCH))
+            assertTrue(source.switchCapableByConstruction());
+    }
+}

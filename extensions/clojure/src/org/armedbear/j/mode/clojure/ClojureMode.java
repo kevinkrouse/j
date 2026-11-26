@@ -33,6 +33,7 @@ import org.armedbear.j.GlobalTag;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.LexicalContext;
 import org.armedbear.j.Line;
+import org.armedbear.j.Menu;
 import org.armedbear.j.Mode;
 import org.armedbear.j.NavigationComponent;
 import org.armedbear.j.Position;
@@ -124,6 +125,11 @@ public final class ClojureMode extends AbstractMode implements Mode {
         finally {
             buffer.unlockRead();
         }
+    }
+
+    @Override
+    public void populateModeMenu(Editor editor, Menu menu) {
+        org.armedbear.j.extension.clojure.ClojureMenus.populate(editor, menu, true);
     }
 
     @Override

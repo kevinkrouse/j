@@ -88,4 +88,47 @@ public class ClojureConnectTest {
         assertTrue(ClojureConnect.projectDirectory(null).isEmpty());
         assertTrue(ClojureConnect.projectDirectory("noDir").isEmpty());
     }
+
+    @Test
+    void connectOptionsAcceptEndpointAndProfileInEitherOrder() {
+        ClojureConnect.Options both = ClojureConnect.parseOptions("switch-capable host:7888").orElseThrow();
+        assertEquals(new NreplConnection.Endpoint("host", 7888), both.endpoint().orElseThrow());
+        assertEquals(RuntimeProfile.SWITCH_CAPABLE, both.profile().orElseThrow());
+        ClojureConnect.Options port = ClojureConnect.parseOptions(" 7888  clj ").orElseThrow();
+        assertEquals(new NreplConnection.Endpoint("127.0.0.1", 7888), port.endpoint().orElseThrow());
+        assertEquals(RuntimeProfile.CLJ, port.profile().orElseThrow());
+        ClojureConnect.Options none = ClojureConnect.parseOptions(null).orElseThrow();
+        assertTrue(none.endpoint().isEmpty() && none.profile().isEmpty());
+        ClojureConnect.Options profileOnly = ClojureConnect.parseOptions("auto").orElseThrow();
+        assertTrue(profileOnly.endpoint().isEmpty());
+        assertEquals(RuntimeProfile.AUTO, profileOnly.profile().orElseThrow());
+        ClojureConnect.Options spaced = ClojureConnect.parseOptions("localhost :7888").orElseThrow();
+        assertEquals(new NreplConnection.Endpoint("localhost", 7888), spaced.endpoint().orElseThrow());
+        assertTrue(spaced.profile().isEmpty());
+        ClojureConnect.Options split = ClojureConnect.parseOptions("localhost : 7888").orElseThrow();
+        assertEquals(new NreplConnection.Endpoint("localhost", 7888), split.endpoint().orElseThrow());
+        ClojureConnect.Options afterColon = ClojureConnect.parseOptions("localhost: 7888").orElseThrow();
+        assertEquals(new NreplConnection.Endpoint("localhost", 7888), afterColon.endpoint().orElseThrow());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "7888 9999", "clj auto", "bogus", "7888 cljs", "7888 :9999"})
+    void connectOptionsRejectUnusableOrRepeatedTokens(String argument) {
+        assertTrue(ClojureConnect.parseOptions(argument).isEmpty(), argument);
+    }
+
+    @Test
+    void loopbackEndpointOnHintedPortInheritsHintProvenance() {
+        Optional<EndpointHints.Hint> shadow = Optional.of(new EndpointHints.Hint(9630, EndpointSource.SHADOW_PORT_FILE));
+        assertEquals(EndpointSource.SHADOW_PORT_FILE,
+                ClojureConnect.sourceOf(new NreplConnection.Endpoint("127.0.0.1", 9630), shadow));
+        assertEquals(EndpointSource.SHADOW_PORT_FILE,
+                ClojureConnect.sourceOf(new NreplConnection.Endpoint("localhost", 9630), shadow));
+        assertEquals(EndpointSource.GENERIC,
+                ClojureConnect.sourceOf(new NreplConnection.Endpoint("127.0.0.1", 9631), shadow));
+        assertEquals(EndpointSource.GENERIC,
+                ClojureConnect.sourceOf(new NreplConnection.Endpoint("remote", 9630), shadow));
+        assertEquals(EndpointSource.GENERIC,
+                ClojureConnect.sourceOf(new NreplConnection.Endpoint("127.0.0.1", 9630), Optional.empty()));
+    }
 }

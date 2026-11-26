@@ -5,18 +5,33 @@ package org.armedbear.j.extension.clojure;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.OptionalInt;
 
 /** Reads nREPL port hints from a project directory; a hint is not proof of a live server. */
 public final class EndpointHints {
     private EndpointHints() {}
 
-    /** The first usable port from the standard hint files, in precedence order. */
-    public static OptionalInt read(Path projectDirectory) {
+    /** A hinted port and where it came from; a shadow port file is switch-capable by construction. */
+    public record Hint(int port, EndpointSource source) {}
+
+    /**
+     * The first usable hint with its provenance. {@code .nrepl-port} takes
+     * precedence for the port; shadow-cljs commonly writes it as well as
+     * {@code .shadow-cljs/nrepl.port}, so the endpoint counts as a shadow
+     * port-file endpoint whenever the shadow file names the chosen port.
+     */
+    public static Optional<Hint> hint(Path projectDirectory) {
         OptionalInt nrepl = port(projectDirectory.resolve(".nrepl-port"));
-        if (nrepl.isPresent())
-            return nrepl;
-        return port(projectDirectory.resolve(".shadow-cljs").resolve("nrepl.port"));
+        OptionalInt shadow = port(projectDirectory.resolve(".shadow-cljs").resolve("nrepl.port"));
+        if (nrepl.isPresent()) {
+            boolean fromShadow = shadow.isPresent() && shadow.getAsInt() == nrepl.getAsInt();
+            return Optional.of(new Hint(nrepl.getAsInt(),
+                    fromShadow ? EndpointSource.SHADOW_PORT_FILE : EndpointSource.GENERIC));
+        }
+        return shadow.isPresent()
+                ? Optional.of(new Hint(shadow.getAsInt(), EndpointSource.SHADOW_PORT_FILE))
+                : Optional.empty();
     }
 
     private static OptionalInt port(Path file) {

@@ -275,7 +275,9 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         lines.add(promptText.substring(Math.min(promptOrigin, promptText.length())));
         for (Line line = promptLine.next(); line != null; line = line.next())
             lines.add(line.getText());
-        String dialect = "clj";
+        // The prompt's reader follows the session's declared evaluator, so
+        // reader conditionals in CLJS input select their :cljs branch.
+        String dialect = sessionDialect == Dialect.CLJS ? "cljs" : "clj";
         sourceView = org.armedbear.j.mode.clojure.ClojureMode
                 .buildReplSourceView(lines, promptOrigin, getTextRevision(), dialect, getTabWidth());
     }
@@ -418,13 +420,30 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 transcriptWrite("ERROR: " + event.text() + "\n");
                 break;
             case NEED_INPUT:
-                // Only the in-flight eval's need-input opens a raw prompt. A
-                // late NEED_INPUT from an eval abandoned by relink (its
-                // pendingEvalId cleared) must not re-point promptLine at a
-                // new input> line: that would freeze the user's half-typed
-                // code as transcript without committing it or discarding
-                // its undo records, so a later undo edits protected text.
-                if (pendingEvalId == null || !pendingEvalId.equals(event.requestId()))
+                // The in-flight eval's need-input opens a raw prompt. A
+                // source-eval command (cljEvalDefn on a (read-line) child,
+                // cljLoadFile reading stdin) registers its request id: with
+                // no tracked REPL eval, that id is adopted so the session's
+                // stdin wait can be answered. A late NEED_INPUT from an eval
+                // abandoned by relink (its pendingEvalId cleared) must not
+                // re-point promptLine at a new input> line: that would freeze
+                // the user's half-typed code as transcript without committing
+                // it or discarding its undo records, so a later undo edits
+                // protected text.
+                if (pendingEvalId == null) {
+                    if (event.requestId() == null || !event.requestId().equals(sourceEvalId))
+                        break;
+                    pendingEvalId = event.requestId();
+                    evaluating = true;
+                    // A live code prompt (the ready prompt, or half-typed
+                    // input) must be committed before the raw prompt replaces
+                    // it: moving promptLine without committing would freeze
+                    // the text as transcript with its undo records intact,
+                    // letting a later undo edit protected text.
+                    if (hasLiveInput())
+                        commitInputAsTranscript();
+                }
+                else if (!pendingEvalId.equals(event.requestId()))
                     break;
                 // Idempotent: a server may repeat need-input for the same
                 // waiting eval (a second (read-line) after the first stdin
@@ -453,6 +472,8 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 // code into the transcript.
                 if (pendingEvalId != null && pendingEvalId.equals(event.requestId())) {
                     pendingEvalId = null;
+                    if (event.requestId().equals(sourceEvalId))
+                        sourceEvalId = null;
                     evaluating = false;
                     inputMode = InputMode.CODE;
                     // A raw-stdin prompt left open (interrupt or EOF during a
@@ -470,10 +491,24 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 // otherwise linger as a CODE-mode input; retire it to the
                 // transcript. No new prompt: there is no session to eval.
                 pendingEvalId = null;
+                sourceEvalId = null;
                 if (hasLiveInput())
                     commitInputAsTranscript();
                 inputMode = InputMode.CODE;
                 transcriptWrite("(disconnected: " + event.text() + ")\n");
+                break;
+            case DIALECT:
+                // The event's label was read under the session lock but may
+                // be delivered after a newer change (a response downgrade
+                // racing a declaration on the EDT). Re-read the live session's
+                // dialect; the event only signals that it changed. Fall back
+                // to the label when no session answers (tests, disconnect).
+                ClojureRuntime runtime = ClojureExtension.runtime();
+                Dialect observed = runtime == null ? null
+                        : runtime.session(projectKey())
+                                .map(s -> s.dialect(NreplSession.Role.USER)).orElse(null);
+                observeDialect(observed != null ? observed
+                        : Dialect.valueOf(event.text().toUpperCase(java.util.Locale.ROOT)));
                 break;
             default:
                 break;
@@ -481,9 +516,50 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     }
 
     private String currentNamespace = "user";
+    /** The user session's classified dialect; null before the session reports one. */
+    private volatile Dialect sessionDialect;
+    /**
+     * The request id of a source-eval command's in-flight request. Its
+     * need-input may open the raw prompt when no REPL eval is tracked;
+     * {@link ClojureSourceCommands} registers it before the request can be
+     * answered, and it is cleared when that request finishes or the session
+     * goes away.
+     */
+    private volatile String sourceEvalId;
+
+    /** A source-eval command's request: its need-input may open the raw prompt. */
+    void trackSourceRequest(String requestId) {
+        sourceEvalId = requestId;
+    }
+
+    /** Drop the tracked source request when it finishes without a DONE event. */
+    void clearSourceRequest(String requestId) {
+        if (requestId.equals(sourceEvalId))
+            sourceEvalId = null;
+    }
 
     public String currentNamespace() {
         return currentNamespace;
+    }
+
+    /** The classified dialect shown in the prompt; null before the session reports one. */
+    public Dialect sessionDialect() {
+        return sessionDialect;
+    }
+
+    /**
+     * Record the user session's classification (handshake, request
+     * invalidation, profile, verification or declaration). The next prompt
+     * carries it. An idle live prompt already on screen, including one that
+     * survived a reconnect, gets a transcript note rather than a rewrite of
+     * its protected text.
+     */
+    public void observeDialect(Dialect dialect) {
+        if (killed || dialect == null || dialect == sessionDialect)
+            return;
+        sessionDialect = dialect;
+        if (hasLiveInput() && !evaluating)
+            transcriptWrite("(session dialect: " + dialect.label() + ")\n");
     }
 
     private volatile boolean killed;
@@ -530,8 +606,12 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             return;
         boolean rawPrompt = inputMode == InputMode.RAW_STDIN && hasLiveInput();
         pendingEvalId = null;
+        sourceEvalId = null;
         evaluating = false;
         inputMode = InputMode.CODE;
+        // The new session reports its own classification; never carry the
+        // old session's dialect (or declaration) across a reconnect.
+        sessionDialect = null;
         if (rawPrompt)
             commitInputAsTranscript();
         transcriptWrite("(reconnected)\n");
@@ -588,7 +668,11 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         // A live prompt already open: don't stack another.
         if (hasLiveInput())
             return;
-        showLiveInput((namespace == null ? "user" : namespace) + "=> ");
+        // The prompt shows the session's classified dialect so a wrong
+        // classification is visible: "user [clj]=> ", "user [unknown]=> ".
+        Dialect dialect = sessionDialect;
+        showLiveInput((namespace == null ? "user" : namespace)
+                + (dialect == null ? "" : " [" + dialect.label() + "]") + "=> ");
     }
 
     /**

@@ -44,6 +44,13 @@ public final class ClojureExtension implements Extension {
         context.registerCommand("cljShowMessages", ClojureCommands.class, "showMessages");
         context.registerCommand("cljShowRepl", ClojureReplCommands.class, "showRepl");
         context.registerCommand("cljInterrupt", ClojureReplCommands.class, "interrupt");
+        context.registerCommand("cljEvalRegion", ClojureSourceCommands.class, "evalRegion");
+        context.registerCommand("cljEvalDefn", ClojureSourceCommands.class, "evalDefn");
+        context.registerCommand("cljEvalLastExpression", ClojureSourceCommands.class, "evalLastExpression");
+        context.registerCommand("cljLoadFile", ClojureSourceCommands.class, "loadFile");
+        context.registerCommand("cljSetRuntimeProfile", ClojureSourceCommands.class, "setRuntimeProfile");
+        context.registerCommand("cljVerifySession", ClojureSourceCommands.class, "verifySession");
+        context.registerCommand("cljSetSessionDialect", ClojureSourceCommands.class, "setSessionDialect");
         // Extension.shutdown() is not invoked on the normal editor exit path, so
         // the sockets and pump are closed by a JVM hook the extension owns.
         Runtime.getRuntime().addShutdownHook(

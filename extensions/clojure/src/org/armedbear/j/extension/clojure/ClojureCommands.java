@@ -2,9 +2,9 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.extension.clojure;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
-import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
@@ -19,18 +19,39 @@ import org.armedbear.j.MessageDialog;
 public final class ClojureCommands {
     private ClojureCommands() {}
 
-    /** A resolved endpoint, or a reason there is none: the user cancelled, or the answer was unusable. */
-    private record Resolution(NreplConnection.Endpoint endpoint, boolean cancelled) {
-        static Resolution of(NreplConnection.Endpoint endpoint) { return new Resolution(endpoint, false); }
-        static Resolution cancel() { return new Resolution(null, true); }
-        static Resolution invalid() { return new Resolution(null, false); }
+    /**
+     * A resolved endpoint with any profile given alongside it, or a reason
+     * there is none: the user cancelled, or the answer was unusable.
+     */
+    private record Resolution(NreplConnection.Endpoint endpoint, Optional<RuntimeProfile> profile, boolean cancelled) {
+        static Resolution of(ClojureConnect.Options options) {
+            return new Resolution(options.endpoint().orElseThrow(), options.profile(), false);
+        }
+        static Resolution cancel() { return new Resolution(null, Optional.empty(), true); }
+        static Resolution invalid() { return new Resolution(null, Optional.empty(), false); }
     }
 
     public static void connect() {
+        connect(null);
+    }
+
+    /**
+     * {@code cljConnect [[host:]port] [auto|clj|switch-capable]}. Without an
+     * endpoint the user is prompted (a project port hint is offered). A
+     * profile given here is stored for this project and endpoint; otherwise
+     * the stored profile, else {@code auto}, applies.
+     */
+    public static void connect(String argument) {
         Editor editor = Editor.currentEditor();
         ClojureRuntime runtime = ClojureExtension.runtime();
         if (runtime == null) {
             MessageDialog.showMessageDialog(editor, "Clojure extension is not initialized.", "Clojure");
+            return;
+        }
+        Optional<ClojureConnect.Options> options = ClojureConnect.parseOptions(argument);
+        if (options.isEmpty()) {
+            MessageDialog.showMessageDialog(editor,
+                    "Usage: cljConnect [[host:]port] [auto|clj|switch-capable]", "Clojure Connect");
             return;
         }
         Optional<Path> directory = projectDirectory(editor);
@@ -44,7 +65,10 @@ public final class ClojureCommands {
             MessageDialog.showMessageDialog(editor, "No project directory for this buffer.", "Clojure Connect");
             return;
         }
-        Resolution resolution = resolveEndpoint(editor, directory.get());
+        Optional<EndpointHints.Hint> hint = EndpointHints.hint(directory.get());
+        Resolution resolution = options.get().endpoint().isPresent()
+                ? Resolution.of(options.get())
+                : resolveEndpoint(editor, hint, options.get().profile());
         if (resolution.cancelled())
             return;
         if (resolution.endpoint() == null) {
@@ -52,9 +76,22 @@ public final class ClojureCommands {
             return;
         }
         NreplConnection.Endpoint endpoint = resolution.endpoint();
+        EndpointSource source = ClojureConnect.sourceOf(endpoint, hint);
         String key = ProjectDiscovery.key(directory.get());
-        NreplSession connecting = runtime.connect(key, endpoint);
-        editor.status("Connecting to " + endpoint.host() + ":" + endpoint.port() + " [" + key + "]");
+        String saveFailure = null;
+        if (resolution.profile().isPresent()) {
+            try {
+                runtime.saveProfile(key, endpoint, resolution.profile().get());
+            }
+            catch (IOException failure) {
+                // The profile still applies to this connection; only its
+                // persistence for later connects failed.
+                saveFailure = cause(failure);
+            }
+        }
+        NreplSession connecting = runtime.connect(key, endpoint, resolution.profile().orElse(null), source);
+        editor.status("Connecting to " + endpoint.host() + ":" + endpoint.port() + " [" + key + "]"
+                + (saveFailure == null ? "" : " (runtime profile not saved: " + saveFailure + ")"));
         connecting.ready().whenComplete((session, failure) -> SwingUtilities.invokeLater(() -> {
             // A later connect or disconnect for the same key supersedes this
             // one; don't let its terminal status overwrite the newer state.
@@ -62,6 +99,7 @@ public final class ClojureCommands {
                 return;
             editor.status(failure == null
                     ? "Connected to " + endpoint.host() + ":" + endpoint.port()
+                            + " [" + connecting.dialect(NreplSession.Role.USER).label() + "]"
                     : "Connect failed: " + cause(failure));
         }));
     }
@@ -118,22 +156,33 @@ public final class ClojureCommands {
         editor.show(console);
     }
 
-    /** Explicit host/port wins; a blank answer accepts the hint; cancel is reported as cancelled. */
-    private static Resolution resolveEndpoint(Editor editor, Path directory) {
-        OptionalInt hinted = EndpointHints.read(directory);
-        String suggestion = hinted.isPresent() ? Integer.toString(hinted.getAsInt()) : null;
+    /**
+     * Explicit host/port wins; a blank answer accepts the hint; cancel is
+     * reported as cancelled. The answer may also name a profile; one already
+     * given as the command's argument must not be contradicted.
+     */
+    private static Resolution resolveEndpoint(Editor editor, Optional<EndpointHints.Hint> hint,
+            Optional<RuntimeProfile> given) {
+        String suggestion = hint.map(h -> Integer.toString(h.port())).orElse(null);
         String answer = InputDialog.showInputDialog(editor,
-                "nREPL host:port" + (suggestion != null ? " [" + suggestion + "]" : "") + ":",
+                "nREPL host:port [profile]" + (suggestion != null ? " [" + suggestion + "]" : "") + ":",
                 "Clojure Connect", suggestion);
         if (answer == null)
             return Resolution.cancel();
         if (answer.isBlank())
-            return hinted.isPresent()
-                    ? Resolution.of(new NreplConnection.Endpoint("127.0.0.1", hinted.getAsInt()))
+            return hint.isPresent()
+                    ? new Resolution(new NreplConnection.Endpoint("127.0.0.1", hint.get().port()), given, false)
                     : Resolution.invalid();
-        return ClojureConnect.parseEndpoint(answer)
-                .map(Resolution::of)
-                .orElseGet(Resolution::invalid);
+        Optional<ClojureConnect.Options> parsed = ClojureConnect.parseOptions(answer);
+        if (parsed.isEmpty())
+            return Resolution.invalid();
+        Optional<RuntimeProfile> profile = parsed.get().profile().or(() -> given);
+        if (given.isPresent() && !profile.equals(given))
+            return Resolution.invalid();
+        Optional<NreplConnection.Endpoint> endpoint = parsed.get().endpoint();
+        if (endpoint.isEmpty() && hint.isPresent())
+            endpoint = Optional.of(new NreplConnection.Endpoint("127.0.0.1", hint.get().port()));
+        return endpoint.isPresent() ? new Resolution(endpoint.get(), profile, false) : Resolution.invalid();
     }
 
     private static Optional<Path> projectDirectory(Editor editor) {
