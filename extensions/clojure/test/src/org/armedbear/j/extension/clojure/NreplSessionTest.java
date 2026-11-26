@@ -610,6 +610,88 @@ public class NreplSessionTest {
     }
 
     @Test
+    void namespaceSetupReplyKeepsOnlyItsOwnStderrFromSeparateErrExAndDoneMessages() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = connected(server, new NreplJournal(), events::add);
+            try {
+                Request other = session.eval(Role.TOOLING, new Evaluation(":other", "user", null, 1, 0));
+                Request setup = session.evalNamespaceSetup(
+                        new Evaluation("(ns app.core (:require [missing.lib]))", "user", null, 1, 0));
+                Map<String, Object> otherRequest = server.next("eval"), setupRequest = server.next("eval");
+                assertEquals(setup.id(), setupRequest.get("id"));
+                assertEquals(FakeNreplServer.TOOL, setupRequest.get("session"));
+                assertEquals("user", setupRequest.get("ns"));
+                // Unrelated stderr, interleaved: another tooling request's and an uncorrelated stream.
+                server.send(FakeNreplServer.reply(otherRequest, Map.of("err", "unrelated warning\n")));
+                server.send(Map.of("session", FakeNreplServer.TOOL, "err", "background noise\n"));
+                // nREPL reports a failed require as err chunks, then ex, then done.
+                String execution = "Execution error (FileNotFoundException) at app.core/eval1 (REPL:1).\n";
+                String locate = "Could not locate missing/lib__init.class, missing/lib.clj or missing/lib.cljc"
+                        + " on classpath.\n";
+                server.send(FakeNreplServer.reply(setupRequest, Map.of("err", execution)));
+                server.send(FakeNreplServer.reply(setupRequest, Map.of("err", locate)));
+                server.send(FakeNreplServer.reply(setupRequest, Map.of("ex", "class java.io.FileNotFoundException",
+                        "root-ex", "class java.io.FileNotFoundException", "status", List.of("eval-error"))));
+                assertFalse(setup.result().toCompletableFuture().isDone(), "only done completes the setup");
+                server.send(FakeNreplServer.reply(setupRequest, Map.of("status", List.of("done"))));
+                Reply reply = result(setup);
+                assertTrue(reply.error());
+                assertEquals("class java.io.FileNotFoundException", reply.exception());
+                assertEquals(execution + locate, reply.data().get("err"));
+                // The stream still reaches the REPL as before; the reply keeps a copy.
+                assertEquals(Role.TOOLING, event(events, e -> e.kind() == Kind.ERR && e.text().equals(locate)).role());
+                // A late chunk after done changes nothing; other requests keep no stderr.
+                server.send(FakeNreplServer.reply(setupRequest, Map.of("err", "late\n")));
+                server.send(FakeNreplServer.reply(otherRequest, Map.of("value", ":other", "status", List.of("done"))));
+                assertFalse(result(other).data().containsKey("err"), result(other).data().toString());
+                assertEquals(execution + locate, result(setup).data().get("err"));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void namespaceSetupStderrIsBoundedToItsTailAndAbsentWhenSilent() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = connected(server, new NreplJournal(), ignored -> {});
+            try {
+                Request quiet = session.evalNamespaceSetup(new Evaluation("(ns app.quiet)", "user", null, 1, 0));
+                server.send(FakeNreplServer.reply(server.next("eval"), Map.of("value", "nil", "status", List.of("done"))));
+                assertFalse(result(quiet).data().containsKey("err"));
+                Request exact = session.evalNamespaceSetup(new Evaluation("(ns app.exact)", "user", null, 1, 0));
+                String full = "e".repeat(SETUP_STDERR_LIMIT);
+                Map<String, Object> exactRequest = server.next("eval");
+                server.send(FakeNreplServer.reply(exactRequest, Map.of("err", full)));
+                server.send(FakeNreplServer.reply(exactRequest, Map.of("status", List.of("done"))));
+                assertEquals(full, result(exact).data().get("err"), "a stream within the limit is kept whole");
+                Request noisy = session.evalNamespaceSetup(new Evaluation("(ns app.noisy)", "user", null, 1, 0));
+                Map<String, Object> request = server.next("eval");
+                StringBuilder stream = new StringBuilder();
+                // One oversized chunk, then many small ones, then the explanation.
+                String chunk = "Reflection warning, app/noisy.clj:1:1 - call to method can't be resolved.\n";
+                String big = "x".repeat(3 * SETUP_STDERR_LIMIT);
+                server.send(FakeNreplServer.reply(request, Map.of("err", big)));
+                stream.append(big);
+                for (int i = 0; i < 200; ++i) {
+                    server.send(FakeNreplServer.reply(request, Map.of("err", chunk)));
+                    stream.append(chunk);
+                }
+                String cause = "Syntax error compiling at (app/noisy.clj:3:1).\nUnable to resolve symbol: oops\n";
+                server.send(FakeNreplServer.reply(request, Map.of("err", cause)));
+                stream.append(cause);
+                server.send(FakeNreplServer.reply(request, Map.of("ex", "class clojure.lang.Compiler$CompilerException",
+                        "status", List.of("eval-error"))));
+                server.send(FakeNreplServer.reply(request, Map.of("status", List.of("done"))));
+                String err = (String) result(noisy).data().get("err");
+                assertEquals("\u2026" + stream.substring(stream.length() - SETUP_STDERR_LIMIT), err);
+                assertTrue(err.endsWith(cause));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
     void portZeroAndInvalidSourceCoordinatesAreRejectedBeforeAnyConnection() {
         assertThrows(IllegalArgumentException.class, () -> new Endpoint("localhost", 0));
         assertThrows(IllegalArgumentException.class, () -> new Endpoint("localhost", 65536));

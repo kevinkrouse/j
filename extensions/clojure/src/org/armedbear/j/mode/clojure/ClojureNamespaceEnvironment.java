@@ -46,17 +46,12 @@ final class ClojureNamespaceEnvironment {
 
     static ClojureNamespaceEnvironment from(ClojureForms forms, String dialect) {
         Expanded roots = new Expanded(forms, forms.index().root(), dialect);
-        for (ClojureForms.Value value; (value = roots.next()) != null;) {
-            if (!plain(value) || !value.collection('('))
-                continue;
-            String head = symbol(forms.cursor(value.form()).next());
-            if ("ns".equals(head) || "clojure.core/ns".equals(head)) {
-                Builder builder = new Builder();
-                parseNs(forms, value.form(), dialect, builder);
-                return builder.build();
-            }
-        }
-        return EMPTY;
+        ClojureForm ns = roots.nextNamespace();
+        if (ns == null)
+            return EMPTY;
+        Builder builder = new Builder();
+        parseNs(forms, ns, dialect, builder);
+        return builder.build();
     }
 
     boolean coreCommentAvailable() {
@@ -77,12 +72,12 @@ final class ClojureNamespaceEnvironment {
         return resolved != null ? resolved : namespace == null ? null : namespace + "/" + head;
     }
 
-    private static boolean plain(ClojureForms.Value value) {
+    static boolean plain(ClojureForms.Value value) {
         return value != null && value.hasOnlyMetadataPrefixes() && value.token() != null
                 && value.token().state() == ClojureTokenState.COMPLETE;
     }
 
-    private static String symbol(ClojureForms.Value value) {
+    static String symbol(ClojureForms.Value value) {
         return plain(value) ? value.symbol() : null;
     }
 
@@ -227,7 +222,7 @@ final class ClojureNamespaceEnvironment {
         }
     }
 
-    private static final class Expanded {
+    static final class Expanded {
         private final ClojureForms forms;
         private final String dialect;
         private final ArrayDeque<ClojureForms.Cursor> stack = new ArrayDeque<>();
@@ -236,6 +231,17 @@ final class ClojureNamespaceEnvironment {
             this.forms = forms;
             this.dialect = dialect;
             stack.push(forms.cursor(form));
+        }
+
+        ClojureForm nextNamespace() {
+            for (ClojureForms.Value value; (value = next()) != null;) {
+                if (!plain(value) || !value.collection('('))
+                    continue;
+                String head = symbol(forms.cursor(value.form()).next());
+                if ("ns".equals(head) || "clojure.core/ns".equals(head))
+                    return value.form();
+            }
+            return null;
         }
 
         ClojureForms.Value next() {

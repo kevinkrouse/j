@@ -159,7 +159,7 @@ directory keys to the marker, and an association below a project root keys to
 the association. Editing the <code>clojure-associations</code> file in j's
 state directory removes or changes an association; the next connect from a
 buffer under it repairs a damaged entry automatically.
-These commands use that project's user session and its current namespace:
+These commands use that project's user session:
 <ul>
 <li><code>cljEvalRegion</code> evaluates the exact selected text.</li>
 <li><code>cljEvalDefn</code> evaluates the outermost form at the caret, or
@@ -170,7 +170,29 @@ before the caret.</li>
 unsaved edits, when the server supports <code>load-file</code>.</li>
 </ul>
 Form evaluation refuses discarded or incomplete forms. Region evaluation and
-file loading preserve discard syntax as written.
+file loading preserve discard syntax as written. Submissions reach the server
+in the order they were made.
+<p>
+A file's <code>ns</code> form decides where its forms are evaluated. Before
+the first evaluation, j sets the namespace up by running that complete
+<code>ns</code> form, exactly as written and never the rest of the file, on
+the connection's separate tooling session. Evaluations waiting on the same
+setup share it; the status names the source location and namespace they are
+waiting for. Each evaluation then runs in the user session with an explicit
+namespace, so the REPL prompt
+keeps its own namespace. Setup is remembered per connection, namespace and
+exact <code>ns</code> form. Later evaluations only check that the namespace
+still exists. Editing the <code>ns</code> form, a missing namespace or a
+reconnect runs setup again. A namespace that already exists, for example from
+<code>in-ns</code> or a failed <code>require</code>, is still set up from the
+file's <code>ns</code> form. If setup fails, the evaluation is not sent and
+the status shows the error. Fix the <code>ns</code> form and evaluate again,
+or run <code>cljInitializeNamespace</code>, which reruns the current file's
+<code>ns</code> form even when the namespace is already set up. An incomplete
+<code>ns</code> form, or one that names no namespace, refuses evaluation.
+Files without an <code>ns</code> form use the user session's current
+namespace when the command is issued. <code>cljLoadFile</code> sends the file's own
+<code>ns</code> form with the rest of the file and needs no separate setup.
 <p>
 ClojureScript buffers cannot be evaluated until a ClojureScript target is
 supported and selected. For endpoints that can switch evaluators, source

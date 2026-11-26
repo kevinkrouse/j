@@ -51,6 +51,7 @@ public final class ClojureExtension implements Extension {
         context.registerCommand("cljEvalDefn", ClojureSourceCommands.class, "evalDefn");
         context.registerCommand("cljEvalLastExpression", ClojureSourceCommands.class, "evalLastExpression");
         context.registerCommand("cljLoadFile", ClojureSourceCommands.class, "loadFile");
+        context.registerCommand("cljInitializeNamespace", ClojureSourceCommands.class, "initializeNamespace");
         context.registerCommand("cljSetRuntimeProfile", ClojureSourceCommands.class, "setRuntimeProfile");
         context.registerCommand("cljVerifySession", ClojureSourceCommands.class, "verifySession");
         context.registerCommand("cljSetSessionDialect", ClojureSourceCommands.class, "setSessionDialect");

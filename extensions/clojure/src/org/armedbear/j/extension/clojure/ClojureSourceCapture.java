@@ -10,13 +10,19 @@ import org.armedbear.j.Position;
 import org.armedbear.j.mode.clojure.ClojureIndex;
 import org.armedbear.j.mode.clojure.ClojureMode;
 import org.armedbear.j.mode.clojure.ClojureReader;
+import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
 import org.armedbear.j.mode.clojure.ClojureSourceSelection;
 
-/** Captures the editor's exact source and coordinates before any asynchronous work. */
+/**
+ * Captures the editor's exact source, coordinates and governing {@code ns}
+ * form before any asynchronous work, all from one buffer text snapshot.
+ */
 final class ClojureSourceCapture {
-    enum Kind { REGION, DEFN, LAST_EXPRESSION, FILE }
+    enum Kind { REGION, DEFN, LAST_EXPRESSION, FILE, NAMESPACE }
 
-    record Captured(Buffer buffer, String source, String path, String filename, int line, int column) {}
+    /** {@code namespace} is the ns form governing {@code source}'s start, or null when the file has none. */
+    record Captured(Buffer buffer, String source, String path, String filename, int line, int column,
+            ClojureSourceNamespace.Declared namespace) {}
 
     private ClojureSourceCapture() {}
 
@@ -49,6 +55,7 @@ final class ClojureSourceCapture {
         } finally {
             buffer.unlockRead();
         }
+        ClojureIndex index = ClojureReader.parse(text);
         int start;
         int end;
         switch (kind) {
@@ -58,9 +65,8 @@ final class ClojureSourceCapture {
                 if (start == end)
                     throw new IllegalArgumentException("Select a non-empty source region first");
             }
-            case FILE -> { start = 0; end = text.length(); }
+            case FILE, NAMESPACE -> { start = 0; end = text.length(); }
             case DEFN, LAST_EXPRESSION -> {
-                ClojureIndex index = ClojureReader.parse(text);
                 ClojureSourceSelection.Selection selected = kind == Kind.DEFN
                         ? ClojureSourceSelection.defn(index, caret)
                         : ClojureSourceSelection.lastExpression(index, caret);
@@ -77,6 +83,7 @@ final class ClojureSourceCapture {
                 lineStart = i + 1;
             }
         }
-        return new Captured(buffer, text.substring(start, end), file.canonicalPath(), file.getName(), line, start - lineStart);
+        return new Captured(buffer, text.substring(start, end), file.canonicalPath(), file.getName(), line,
+                start - lineStart, ClojureSourceNamespace.find(index, kind == Kind.NAMESPACE ? caret : start).orElse(null));
     }
 }

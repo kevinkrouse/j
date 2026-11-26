@@ -51,6 +51,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljEvalDefn">cljEvalDefn</a></li>
     <li><a href="commands.html#cljEvalLastExpression">cljEvalLastExpression</a></li>
     <li><a href="commands.html#cljEvalRegion">cljEvalRegion</a></li>
+    <li><a href="commands.html#cljInitializeNamespace">cljInitializeNamespace</a></li>
     <li><a href="commands.html#cljInterrupt">cljInterrupt</a></li>
     <li><a href="commands.html#cljLoadFile">cljLoadFile</a></li>
     <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
@@ -907,6 +908,12 @@ Evaluates the reader form immediately before the caret.
 
 <a name="cljEvalRegion">cljEvalRegion</a><dl><dd>
 Evaluates the selected source exactly.
+<br><br></dl><!--<hr>-->
+
+<a name="cljInitializeNamespace">cljInitializeNamespace</a><dl><dd>
+Initializes or retries the namespace at the caret in a Clojure source file.
+Runs its complete <code>ns</code> form on the project's tooling session, even
+when the namespace is already set up, and reports whether it is ready.
 <br><br></dl><!--<hr>-->
 
 <a name="cljInterrupt">cljInterrupt</a><dl><dd>

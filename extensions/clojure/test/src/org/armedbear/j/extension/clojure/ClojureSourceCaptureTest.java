@@ -58,6 +58,32 @@ class ClojureSourceCaptureTest {
     }
 
     @Test
+    void captureRecordsGoverningNamespaceForm(@TempDir Path directory) {
+        EditorHarness h = EditorHarness.create("(ns app.core\n  (:require [clojure.string :as str]))\n\n(defn f []\n  (str/upper-case \"x\"))\n")
+                .mode(ClojureMode.create(90145));
+        try {
+            Buffer buffer = h.buffer();
+            buffer.setFile(File.getInstance(directory.resolve("core.clj").toString()));
+            h.editor().setDot(buffer.getLine(4), 4);
+            var form = ClojureSourceCapture.capture(h.editor(), ClojureSourceCapture.Kind.DEFN);
+            assertEquals("(defn f []\n  (str/upper-case \"x\"))", form.source());
+            assertNotNull(form.namespace());
+            assertEquals("app.core", form.namespace().name());
+            assertEquals("(ns app.core\n  (:require [clojure.string :as str]))", form.namespace().form());
+            assertTrue(form.namespace().complete());
+            var file = ClojureSourceCapture.capture(h.editor(), ClojureSourceCapture.Kind.FILE);
+            assertEquals(form.namespace(), file.namespace());
+            buffer.setText("(defn f []\n  1)\n");
+            h.editor().setDot(buffer.getLine(1), 2);
+            var plain = ClojureSourceCapture.capture(h.editor(), ClojureSourceCapture.Kind.DEFN);
+            assertEquals("(defn f []\n  1)", plain.source());
+            assertNull(plain.namespace());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
     void regionRequiresNonemptyContiguousSelection(@TempDir Path directory) {
         EditorHarness h = EditorHarness.create("a\nb").mode(ClojureMode.create(90143));
         try {

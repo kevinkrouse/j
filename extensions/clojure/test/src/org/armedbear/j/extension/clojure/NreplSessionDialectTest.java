@@ -370,6 +370,68 @@ public class NreplSessionDialectTest {
         }
     }
 
+    /** A namespace setup request as the server saw it: tooling session, explicit namespace. */
+    private static Map<String, Object> setupSeen(FakeNreplServer server, Request request, String code) throws Exception {
+        Map<String, Object> seen = server.next("eval");
+        assertEquals(request.id(), seen.get("id"));
+        assertEquals(code, seen.get("code"));
+        assertEquals(FakeNreplServer.TOOL, seen.get("session"), "setup runs on the tooling session");
+        assertEquals("user", seen.get("ns"), "setup names its namespace explicitly");
+        return seen;
+    }
+
+    @Test
+    void namespaceSetupIsGatedOnTheUsersDialectAtEachDispatchAndLeavesItsEvidence() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = ready(connect(server, RuntimeProfile.SWITCH_CAPABLE, EndpointSource.GENERIC,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                Evaluation ns = new Evaluation("(ns app.core)", "user", null, 1, 0);
+                IOException unverified = failed(session.evalNamespaceSetup(ns).result());
+                assertTrue(unverified.getMessage().contains("cljVerifySession"), unverified.getMessage());
+                assertTrue(unverified.getMessage().contains("cljSetSessionDialect"), unverified.getMessage());
+                // The user's declaration admits setup although the tooling session, which no
+                // command declares, stays unclassified on a switch-capable endpoint.
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                for (int i = 0; i < 2; ++i) {
+                    Request setup = session.evalNamespaceSetup(ns);
+                    assertEquals(Dialect.CLJ, setup.dialect(), "setup records the user dialect it was gated under");
+                    Map<String, Object> seen = setupSeen(server, setup, "(ns app.core)");
+                    server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "ns", "user", "status", List.of("done"))));
+                    assertFalse(result(setup).error());
+                    // A tooling request neither spends nor moves the user's evidence or namespace.
+                    assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                    assertTrue(session.dialectDeclared(Role.USER));
+                    assertEquals(Dialect.UNKNOWN, session.dialect(Role.TOOLING));
+                    assertEquals("start-user", session.namespace(Role.USER).orElseThrow());
+                    assertEquals("start-tool", session.namespace(Role.TOOLING).orElseThrow());
+                }
+                // Direct REPL input between two setups could switch the evaluator: it spends
+                // the declaration at dispatch, so the next setup is refused before sending.
+                answer(server, session.eval(Role.USER, new Evaluation("(shadow/repl :app)")), "nil");
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER));
+                IOException switched = failed(session.evalNamespaceSetup(ns).result());
+                assertTrue(switched.getMessage().contains("cljSetSessionDialect"), switched.getMessage());
+                // Direct REPL input bypasses the gate while UNKNOWN, and the refused setup
+                // reached no session: the marker is the next eval the server sees.
+                Request marker = session.eval(Role.USER, new Evaluation(":marker"));
+                assertEquals(":marker", answer(server, marker, ":marker").get("code"));
+                // A CLJ profile reclassifies both sessions; a namespace-less evaluation
+                // still names one explicitly.
+                session.setRuntimeProfile(RuntimeProfile.CLJ);
+                Request setup = session.evalNamespaceSetup(new Evaluation("(ns app.util)"));
+                Map<String, Object> seen = setupSeen(server, setup, "(ns app.util)");
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "status", List.of("done"))));
+                assertFalse(result(setup).error());
+                // .cljs source is refused before CLJS selection exists, whatever the dialect.
+                IOException cljs = failed(session.evalNamespaceSetup(
+                        new Evaluation("(ns ui)", "user", "src/ui.cljs", 1, 0)).result());
+                assertTrue(cljs.getMessage().contains("CLJS session"), cljs.getMessage());
+            }
+            finally { shutdown(session); }
+        }
+    }
+
     @Test
     void userInputParsesOnlyDeclarableDialectsAndKnownProfiles() {
         assertEquals(Optional.of(Dialect.CLJ), Dialect.parse(" CLJ "));

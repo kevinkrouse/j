@@ -37,6 +37,8 @@ public final class ClojureRuntime implements AutoCloseable {
         // Set right after registration: the session's events are gated on this
         // connection being current, so it must be in the map before any can arrive.
         volatile NreplSession session;
+        // This generation's namespace setup gate and ordered source queue.
+        volatile NamespaceSetup setup;
         volatile long messagesCursor;
 
         Connection(NreplJournal journal, ClojureConsole output, ClojureConsole messages, ClojureReplBuffer repl) {
@@ -120,7 +122,7 @@ public final class ClojureRuntime implements AutoCloseable {
                 });
         connections.put(projectKey, connection);
         if (previous != null) {
-            previous.session.close();
+            retire(previous);
             consoleScheduler.accept(() -> {
                 if (connections.get(projectKey) == connection)
                     repl.sessionReplaced();
@@ -147,6 +149,10 @@ public final class ClojureRuntime implements AutoCloseable {
             throw failure;
         }
         connection.session = session;
+        NamespaceSetup setup = new NamespaceSetup(session, consoleScheduler);
+        connection.setup = setup;
+        // A connection the server drops fails its setup waiters at once.
+        session.closed().whenComplete((ignored, failure) -> setup.invalidate());
         // Once the user session is ready, open the live input so the REPL is
         // usable without waiting for a first evaluation's DONE.
         session.ready().whenComplete((s, failure) -> {
@@ -266,6 +272,17 @@ public final class ClojureRuntime implements AutoCloseable {
         return Optional.ofNullable(connections.get(projectKey)).map(c -> c.session);
     }
 
+    /**
+     * The namespace setup gate and source queue of {@code session}'s
+     * generation; empty unless it is still the project's live session.
+     */
+    Optional<NamespaceSetup> namespaceSetup(String projectKey, NreplSession session) {
+        Connection connection = connections.get(projectKey);
+        if (connection == null || connection.session != session)
+            return Optional.empty();
+        return Optional.ofNullable(connection.setup).filter(setup -> setup.session() == session);
+    }
+
     /** The protocol journal of {@code projectKey}'s current session, if connected. */
     public Optional<NreplJournal> journal(String projectKey) {
         return Optional.ofNullable(connections.get(projectKey)).map(c -> c.journal);
@@ -330,9 +347,17 @@ public final class ClojureRuntime implements AutoCloseable {
     public synchronized void disconnect(String projectKey) {
         Connection connection = connections.remove(projectKey);
         if (connection != null) {
-            connection.session.close();
+            retire(connection);
             kill(connection);
         }
+    }
+
+    /** Fails the generation's setup waiters, then closes its session. */
+    private static void retire(Connection connection) {
+        NamespaceSetup setup = connection.setup;
+        if (setup != null)
+            setup.invalidate();
+        connection.session.close();
     }
 
     private void route(ClojureConsole output, NreplSession.Event event) {
@@ -402,7 +427,7 @@ public final class ClojureRuntime implements AutoCloseable {
             connections.clear();
         }
         for (Connection connection : all)
-            connection.session.close();
+            retire(connection);
         // close() only queues the nREPL close ops on the writer thread; the JVM
         // can halt before they flush, leaving sessions behind on a long-running
         // server. Give them a bounded window to settle cleanly.

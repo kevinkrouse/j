@@ -57,7 +57,10 @@ public final class NreplSession implements AutoCloseable {
         }
 
         public String id() { return id; }
-        /** The session's classified dialect when this request was dispatched. */
+        /**
+         * The classified dialect this request was routed under when it was
+         * dispatched: its session's, or for namespace setup the user's.
+         */
         public Dialect dialect() { return dialect; }
         public CompletionStage<Reply> result() { return result; }
     }
@@ -85,11 +88,14 @@ public final class NreplSession implements AutoCloseable {
         boolean error;
         boolean interrupted;
         Set<String> status = Set.of();
+        final StringBuilder stderr; // namespace setup only: the tail of this request's err stream
+        boolean stderrTruncated;
 
-        Pending(Role role, Operation operation, boolean explicitNamespace) {
+        Pending(Role role, Operation operation, boolean explicitNamespace, boolean keepStderr) {
             this.role = role;
             this.operation = operation;
             this.explicitNamespace = explicitNamespace;
+            this.stderr = keepStderr ? new StringBuilder() : null;
         }
 
         void control(String key, Object value) {
@@ -100,12 +106,36 @@ public final class NreplSession implements AutoCloseable {
             }
         }
 
+        /** Keeps at most the last {@link #SETUP_STDERR_LIMIT} characters, where a failed require reports. */
+        void stderr(String text) {
+            if (text.length() >= SETUP_STDERR_LIMIT) {
+                stderrTruncated |= text.length() > SETUP_STDERR_LIMIT || !stderr.isEmpty();
+                stderr.setLength(0);
+                stderr.append(text, text.length() - SETUP_STDERR_LIMIT, text.length());
+                return;
+            }
+            stderr.append(text);
+            int excess = stderr.length() - SETUP_STDERR_LIMIT;
+            if (excess > 0) {
+                stderr.delete(0, excess);
+                stderrTruncated = true;
+            }
+        }
+
         Reply reply() {
-            return new Reply(status, control == null ? Map.of() : control, value, exception, error, interrupted);
+            Map<String, Object> data = control == null ? Map.of() : control;
+            if (stderr != null && !stderr.isEmpty()) {
+                data = new HashMap<>(data);
+                data.put("err", (stderrTruncated ? "\u2026" : "") + stderr);
+            }
+            return new Reply(status, data, value, exception, error, interrupted);
         }
 
         boolean internal() { return operation == Operation.CLONE || operation == Operation.DESCRIBE || operation == Operation.MIDDLEWARE; }
     }
+
+    /** The stderr a namespace setup reply keeps to explain a failure; the stream itself is unbounded. */
+    static final int SETUP_STDERR_LIMIT = 4096;
 
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private final Object lock = new Object();
@@ -271,6 +301,29 @@ public final class NreplSession implements AutoCloseable {
         }
     }
 
+    /**
+     * One automatic namespace-setup evaluation on the tooling session. It is
+     * gated on the user session's current dialect, the target of the source
+     * it prepares, in the same lock section that dispatches it, so a dialect
+     * change cannot slip between gate and send; the tooling session's own
+     * classification is no observation of the user's and is not consulted.
+     * Like automatic routing it also refuses {@code .cljs} source. It names
+     * its {@code :ns} explicitly — {@code user} unless the evaluation names
+     * another — so the user session's namespace, prompt and dialect evidence
+     * are untouched. Its reply keeps a bounded server stderr diagnostic under
+     * {@code err} to explain a failed require.
+     */
+    Request evalNamespaceSetup(Evaluation evaluation) {
+        Map<String, Object> message = evalMessage(evaluation);
+        message.putIfAbsent("ns", "user");
+        return send(Role.TOOLING, Operation.EVAL, message, false, true, cljsSource(evaluation.file()), true);
+    }
+
+    private static String dialectRefusal(Peer peer) {
+        return "Session dialect is " + peer.dialect.label()
+                + "; verify it with cljVerifySession or declare it with cljSetSessionDialect clj|cljs";
+    }
+
     public Request eval(Role role, Evaluation evaluation) {
         return eval(role, evaluation, false);
     }
@@ -280,7 +333,10 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private Request eval(Role role, Evaluation evaluation, boolean automatic) {
-        Objects.requireNonNull(evaluation);
+        return send(role, Operation.EVAL, evalMessage(evaluation), false, automatic, cljsSource(evaluation.file()), false);
+    }
+
+    private static Map<String, Object> evalMessage(Evaluation evaluation) {
         Map<String, Object> message = message("eval");
         message.put("code", evaluation.code());
         message.put("line", (long) evaluation.line());
@@ -290,7 +346,7 @@ public final class NreplSession implements AutoCloseable {
             message.put("ns", evaluation.namespace());
         if (evaluation.file() != null)
             message.put("file", evaluation.file());
-        return send(role, Operation.EVAL, message, false, automatic, cljsSource(evaluation.file()));
+        return message;
     }
 
     public Request loadFile(Role role, String source, String path, String name) {
@@ -308,7 +364,7 @@ public final class NreplSession implements AutoCloseable {
             message.put("file-path", path);
         if (name != null)
             message.put("file-name", name);
-        return send(role, Operation.LOAD, message, false, automatic, cljsSource(path) || cljsSource(name));
+        return send(role, Operation.LOAD, message, false, automatic, cljsSource(path) || cljsSource(name), false);
     }
 
     private static boolean cljsSource(String filename) {
@@ -335,26 +391,30 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal) {
-        return send(role, operation, message, internal, false, false);
+        return send(role, operation, message, internal, false, false, false);
     }
 
     /**
      * The shared request layer. Before CLJS session selection exists, any
      * eval/load of {@code .cljs} source is refused; automatic file routing also
      * requires a CLJ session. Every accepted eval/load on a switch-capable
-     * endpoint invalidates that session's verification at dispatch.
+     * endpoint invalidates that session's verification at dispatch. A {@code
+     * setup} request is gated on the user session's dialect, the target of
+     * the source it prepares, never on the tooling session's own
+     * classification, and keeps its bounded stderr for the reply.
      */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
-            boolean automatic, boolean cljsSource) {
+            boolean automatic, boolean cljsSource, boolean setup) {
         Objects.requireNonNull(role);
-        Pending item = new Pending(role, operation, message.containsKey("ns"));
+        Pending item = new Pending(role, operation, message.containsKey("ns"), setup);
         NreplConnection.Request raw;
         boolean dialectChanged = false;
         Dialect dispatched;
         String inputTarget;
         synchronized (lock) {
             Peer peer = peers.get(role);
-            dispatched = peer.dialect;
+            Peer gated = setup ? peers.get(Role.USER) : peer;
+            dispatched = gated.dialect;
             inputTarget = operation == Operation.STDIN ? peer.waiting : null;
             String op = (String) message.get("op");
             IOException failure = null;
@@ -369,9 +429,8 @@ public final class NreplSession implements AutoCloseable {
                 failure = new IOException("nREPL session does not advertise " + op);
             else if (operation != Operation.CLONE && peer.id == null)
                 failure = new IOException("nREPL session has not been cloned");
-            else if (automatic && peer.dialect != Dialect.CLJ)
-                failure = new IOException("Session dialect is " + peer.dialect.label()
-                        + "; verify it with cljVerifySession or declare it with cljSetSessionDialect clj|cljs");
+            else if (automatic && gated.dialect != Dialect.CLJ)
+                failure = new IOException(dialectRefusal(gated));
             if (failure == null) {
                 if (operation != Operation.CLONE)
                     message.put("session", peer.id);
@@ -598,6 +657,8 @@ public final class NreplSession implements AutoCloseable {
                     return;
                 Peer peer = peers.get(item.role);
                 item.status = message.status();
+                if (item.stderr != null && fields.get("err") instanceof String err)
+                    item.stderr(err);
                 if (item.operation == Operation.CLONE) {
                     String cloned = text(fields, "new-session");
                     if (cloned != null)
