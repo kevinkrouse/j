@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
+import org.armedbear.j.mode.clojure.ClojureMode;
 import org.junit.jupiter.api.Test;
 
 public class ClojureRuntimeTest {
@@ -388,6 +389,120 @@ public class ClojureRuntimeTest {
             } finally {
                 d.runtime.close();
             }
+        }
+    }
+
+    private static final String[] JOURNAL_PREFERENCES = {
+        ClojureMode.LOG_MESSAGES, ClojureMode.LOG_MESSAGES_MAX_BYTES,
+        ClojureMode.LOG_MESSAGES_MAX_ENTRIES, ClojureMode.LOG_MESSAGES_MAX_SNIPPET_BYTES,
+    };
+
+    private static void clearJournalPreferences() {
+        for (String key : JOURNAL_PREFERENCES)
+            Editor.preferences().removeProperty(key);
+    }
+
+    private static List<NreplJournal.Entry> entries(NreplJournal journal, NreplJournal.Kind kind) {
+        return journal.readAfter(0, 100_000).entries().stream().filter(e -> e.kind() == kind).toList();
+    }
+
+    @Test
+    void tracingIsOffByDefaultButOutputAndDiagnosticsAreRecorded() throws Exception {
+        clearJournalPreferences();
+        assertFalse(ClojureMode.logMessages());
+        assertEquals(2 * 1024 * 1024, ClojureMode.logMessagesMaxBytes());
+        assertEquals(10_000, ClojureMode.logMessagesMaxEntries());
+        assertEquals(16 * 1024, ClojureMode.logMessagesMaxSnippetBytes());
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplJournal journal = d.runtime.journal("proj").orElseThrow();
+                assertFalse(journal.tracing(), "tracing defaults off");
+                NreplSession.Request eval = session.eval(NreplSession.Role.USER,
+                        new NreplSession.Evaluation("(println \"hi\")"));
+                server.send(FakeNreplServer.reply(server.next("eval"),
+                        Map.of("out", "hi\n", "value", "nil", "status", List.of("done"))));
+                eval.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                journal.diagnostic("conn", "connection noteworthy");
+                assertTrue(entries(journal, NreplJournal.Kind.TRACE).isEmpty(), "no trace entries");
+                assertEquals(1, entries(journal, NreplJournal.Kind.OUT).size(), "ordinary output kept");
+                assertEquals(1, entries(journal, NreplJournal.Kind.DIAGNOSTIC).size(), "diagnostics kept");
+            } finally {
+                d.runtime.close();
+            }
+        }
+    }
+
+    @Test
+    void logMessagesPreferenceEnablesTracing() throws Exception {
+        clearJournalPreferences();
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES, "true");
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplJournal journal = d.runtime.journal("proj").orElseThrow();
+                assertTrue(journal.tracing());
+                List<NreplJournal.Entry> traces = entries(journal, NreplJournal.Kind.TRACE);
+                assertTrue(traces.stream().anyMatch(e -> e.text().contains("clone")),
+                        "the handshake is traced: " + traces);
+                assertTrue(traces.stream().anyMatch(e -> e.text().contains(" <- ")),
+                        "responses are traced: " + traces);
+            } finally {
+                d.runtime.close();
+            }
+        } finally {
+            clearJournalPreferences();
+        }
+    }
+
+    @Test
+    void journalLimitPreferencesTrimRetainedEntries() throws Exception {
+        clearJournalPreferences();
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES_MAX_ENTRIES, "3");
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES_MAX_SNIPPET_BYTES, "40");
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES_MAX_BYTES, "100");
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            Deferred d = new Deferred();
+            try {
+                NreplSession session = d.runtime.connect("proj", server.endpoint());
+                session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                NreplJournal journal = d.runtime.journal("proj").orElseThrow();
+                for (int i = 0; i < 10; ++i)
+                    journal.diagnostic("c", i + " " + "x".repeat(100));
+                NreplJournal.Batch batch = journal.readAfter(0, 100);
+                assertTrue(batch.entries().size() <= 3, "entry cap: " + batch.entries());
+                assertTrue(batch.dropped() >= 7, "older entries dropped: " + batch.dropped());
+                assertTrue(journal.retainedBytes() <= 100, "byte cap: " + journal.retainedBytes());
+                for (NreplJournal.Entry entry : batch.entries()) {
+                    assertTrue(entry.truncated(), "snippet cap: " + entry);
+                    assertTrue(entry.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 40,
+                            "snippet bounded: " + entry.text());
+                }
+                assertTrue(batch.entries().getLast().text().startsWith("c 9 "), "newest kept: " + batch.entries());
+            } finally {
+                d.runtime.close();
+            }
+        } finally {
+            clearJournalPreferences();
+        }
+    }
+
+    @Test
+    void malformedLimitPreferencesFallBackToDefaults() {
+        clearJournalPreferences();
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES_MAX_BYTES, "abc");
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES_MAX_ENTRIES, "0");
+        Editor.preferences().setProperty(ClojureMode.LOG_MESSAGES_MAX_SNIPPET_BYTES, "-1");
+        try {
+            assertEquals(2 * 1024 * 1024, ClojureMode.logMessagesMaxBytes());
+            assertEquals(10_000, ClojureMode.logMessagesMaxEntries());
+            assertEquals(16 * 1024, ClojureMode.logMessagesMaxSnippetBytes());
+        } finally {
+            clearJournalPreferences();
         }
     }
 

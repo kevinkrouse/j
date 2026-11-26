@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.armedbear.j.mode.clojure.ClojureMode;
 
 /**
  * Owns each project's nREPL session together with its output console, protocol
@@ -102,7 +103,11 @@ public final class ClojureRuntime implements AutoCloseable {
         ClojureReplBuffer repl = previous != null ? previous.repl : new ClojureReplBuffer(projectKey, lineCap);
         output.setProjectKey(projectKey);
         messages.setProjectKey(projectKey);
-        NreplJournal journal = new NreplJournal();
+        // Tracing and the journal's bounds come from preferences at connect;
+        // the switch gates only TRACE entries, never output or diagnostics.
+        NreplJournal journal = new NreplJournal(new NreplJournal.Limits(ClojureMode.logMessagesMaxBytes(),
+                ClojureMode.logMessagesMaxEntries(), ClojureMode.logMessagesMaxSnippetBytes()));
+        journal.setTracing(ClojureMode.logMessages());
         Connection connection = new Connection(journal, output, messages, repl);
         // A superseded session's late events (its DONE, its DISCONNECTED on
         // close) must not reach buffers that now belong to the new session.
@@ -149,15 +154,17 @@ public final class ClojureRuntime implements AutoCloseable {
                 consoleScheduler.accept(() -> {
                     if (connections.get(projectKey) != connection)
                         return;
-                    // The DIALECT event travels the coalesced event queue
-                    // and may land after this; seed the classification so the
+                    // The DIALECT and NAMESPACE events travel the coalesced
+                    // event queue and may land after this; seed the
+                    // classification and namespace from the session so the
                     // first prompt, or a prompt kept across a reconnect,
-                    // shows it. The later event is then a no-op.
+                    // shows them. The later events are then no-ops.
                     repl.observeDialect(s.dialect(NreplSession.Role.USER));
+                    repl.refreshNamespace(s);
                     if (!repl.hasLiveInput() && !repl.isEvaluating())
-                        // The handshake's describe reply already observed
-                        // the starting namespace (e.g. :init-ns); label the
-                        // first prompt with it, not a hard-coded "user".
+                        // The handshake's describe reply observed the starting
+                        // namespace (e.g. :init-ns); with no such metadata the
+                        // prompt stays explicitly unknown, never "user".
                         repl.showPrompt(repl.currentNamespace());
                 });
         });

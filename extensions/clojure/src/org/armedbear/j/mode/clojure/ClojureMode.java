@@ -66,6 +66,46 @@ public final class ClojureMode extends AbstractMode implements Mode {
         return Editor.getModeList().getModeFromModeName(NAME) instanceof ClojureMode mode ? mode : null;
     }
 
+    /** Preference keys for the nREPL protocol journal, read at each connect. */
+    public static final String LOG_MESSAGES = "ClojureMode.logMessages";
+    public static final String LOG_MESSAGES_MAX_BYTES = "ClojureMode.logMessagesMaxBytes";
+    public static final String LOG_MESSAGES_MAX_ENTRIES = "ClojureMode.logMessagesMaxEntries";
+    public static final String LOG_MESSAGES_MAX_SNIPPET_BYTES = "ClojureMode.logMessagesMaxSnippetBytes";
+
+    /** Whether full protocol tracing is recorded; off by default. */
+    public static boolean logMessages() {
+        return Editor.preferences().getBooleanProperty(LOG_MESSAGES, false);
+    }
+
+    /** Retained journal bytes; 2 MiB by default. */
+    public static int logMessagesMaxBytes() {
+        return positiveInteger(LOG_MESSAGES_MAX_BYTES, 2 * 1024 * 1024);
+    }
+
+    /** Retained journal entries; 10,000 by default. */
+    public static int logMessagesMaxEntries() {
+        return positiveInteger(LOG_MESSAGES_MAX_ENTRIES, 10_000);
+    }
+
+    /** Bytes kept per payload snippet; 16 KiB by default. */
+    public static int logMessagesMaxSnippetBytes() {
+        return positiveInteger(LOG_MESSAGES_MAX_SNIPPET_BYTES, 16 * 1024);
+    }
+
+    /** A positive integer preference; a missing, malformed or non-positive value reads as the default. */
+    private static int positiveInteger(String key, int defaultValue) {
+        String value = Editor.preferences().getStringProperty(key);
+        if (value == null)
+            return defaultValue;
+        try {
+            int parsed = Integer.parseInt(value.trim());
+            return parsed > 0 ? parsed : defaultValue;
+        }
+        catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
+
     /**
      * Build a prompt-free source view of the REPL's editable input. The
      * indentation spec is supplied here so the package-private

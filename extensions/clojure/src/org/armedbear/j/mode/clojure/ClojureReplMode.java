@@ -166,27 +166,63 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
 
     @Override
     public IndentationScope prepareIndentation(Buffer buffer) {
-        // The REPL reindents through the source view in replTab; the
-        // generic indentation scope is not used for the live input.
+        // Only live CODE continuation lines are reindented; transcript, the
+        // prompt line and raw stdin keep their text. The source view is read
+        // per line: it rebuilds lazily on the buffer's text revision, so a
+        // region indent sees the lines it has already reindented.
+        if (!(buffer instanceof ClojureReplBuffer repl) || !repl.hasLiveInput()
+                || repl.inputMode() != ClojureReplBuffer.InputMode.CODE) {
+            return new IndentationScope() {
+                @Override
+                public boolean preserve(Line line) {
+                    return true;
+                }
+            };
+        }
         return new IndentationScope() {
             @Override
-            public boolean preserve(Line line) {
-                return true;
-            }
-
-            @Override
             public int getCorrectIndentation(Line line, Buffer requestedBuffer) {
-                return requestedBuffer.getIndentation(line);
+                return replIndentColumn(repl, line);
             }
 
             @Override
-            public void indented(Line line) {
-            }
-
-            @Override
-            public void close() {
+            public boolean preserve(Line line) {
+                return replSourceLine(repl, line) < 0;
             }
         };
+    }
+
+    @Override
+    public int getCorrectIndentation(Line line, Buffer buffer) {
+        return buffer instanceof ClojureReplBuffer repl ? replIndentColumn(repl, line) : buffer.getIndentation(line);
+    }
+
+    /**
+     * The source line index of a reindentable continuation line, or -1. The
+     * prompt line (source line 0) is never reindented, its leading text being
+     * the protected prompt; nor is a line that starts inside a string or
+     * comment, whose leading whitespace is literal content.
+     */
+    private static int replSourceLine(ClojureReplBuffer repl, Line line) {
+        int sourceLine = repl.sourceLineIndexOf(line);
+        if (sourceLine <= 0)
+            return -1;
+        ClojureReplSourceView view = repl.sourceView();
+        if (view == null || sourceLine >= view.lineCount()
+                || view.contextAtSource(view.sourceOffset(sourceLine, 0)) != org.armedbear.j.LexicalContext.NEUTRAL)
+            return -1;
+        return sourceLine;
+    }
+
+    /**
+     * The display-column target for a live continuation line, as replTab
+     * computes it: the source view's display columns already include the
+     * prompt width on the first line. Any other line keeps its current
+     * indentation.
+     */
+    private static int replIndentColumn(ClojureReplBuffer repl, Line line) {
+        int sourceLine = replSourceLine(repl, line);
+        return sourceLine < 0 ? repl.getIndentation(line) : repl.sourceView().correctIndentColumn(sourceLine);
     }
 
     @Override

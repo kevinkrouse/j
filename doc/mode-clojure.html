@@ -119,6 +119,11 @@ The corresponding shared commands are <code>replEnter</code>,
 <code>replNextInput</code>, <code>replEof</code> and <code>replInterrupt</code>.
 Their behavior is selected by the active interpreter buffer.
 <p>
+The prompt names the user session's current namespace as reported by the
+server, for example <code>user [clj]=&gt;</code>. Until the server reports one,
+or after a load or reconnect leaves it unresolved, the prompt shows
+<code>??</code> in its place, for example <code>?? [clj]=&gt;</code>.
+<p>
 Closing and reopening the REPL preserves its transcript and any running
 evaluation. Reconnecting the project preserves the REPL and its history but
 replaces the session; an evaluation running on the old session is abandoned.
@@ -132,9 +137,28 @@ If a background tooling request asks for input, it is interrupted instead of
 using the REPL's input. If it cannot be interrupted, the connection is closed
 so that the request does not remain hidden and stuck.
 <p>
+<code>cljShowMessages</code> shows the project's protocol messages. Connection
+and error diagnostics always appear there. Full protocol tracing is off by
+default; set <code>ClojureMode.logMessages</code> to <code>true</code> in your
+preferences to record request and response summaries. The retained messages
+are bounded by <code>ClojureMode.logMessagesMaxBytes</code> (default 2097152),
+<code>ClojureMode.logMessagesMaxEntries</code> (default 10000) and, per payload
+snippet, <code>ClojureMode.logMessagesMaxSnippetBytes</code> (default 16384).
+These preferences apply to the next connection.
+<p>
 <h2><a name="evaluation">Evaluating Source</a></h2>
 <p>
 Connect the current project with <code>cljConnect</code> before evaluating.
+A buffer's project is the nearest enclosing <code>deps.edn</code>,
+<code>project.clj</code>, <code>shadow-cljs.edn</code> or <code>bb.edn</code>
+marker. A buffer outside any project is asked, on connect, for a directory to
+associate with the endpoint; buffers under that directory then share the
+connection, and the association is remembered in j's state directory. A nearer
+marker or association always wins: a project marker inside an associated
+directory keys to the marker, and an association below a project root keys to
+the association. Editing the <code>clojure-associations</code> file in j's
+state directory removes or changes an association; the next connect from a
+buffer under it repairs a damaged entry automatically.
 These commands use that project's user session and its current namespace:
 <ul>
 <li><code>cljEvalRegion</code> evaluates the exact selected text.</li>

@@ -25,7 +25,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
-| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–4 accepted; phase-level acceptance pending | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation are in place. Slice 4 adds exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands; the extension suite passes 1,620/1,620 and core 3,322/3,322. |
+| 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,676/1,676 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
@@ -749,7 +749,14 @@ merely narrate the code, restate names or duplicate nearby documentation.
   - Coexistence proof: loading the built extension tree leaves
     `Extensions.languageClient()` as `AbclClient` and all four `clj*`
     commands registered to `ClojureCommands`; the extension's runtime is
-    a separate instance, never the global slot.
+    a separate instance, never the global slot. The phase-level gate
+    found this was a one-order manual check without the CL Eval Region
+    isolation case; the repair added `ClojureAbclCoexistenceTest` (both
+    load orders, whole-tree load, command-only registration, CL Eval
+    Region/Defun report no shell with nothing sent to nREPL). The gate
+    also found the out-of-project directory association (spec 2140) was
+    not implemented despite this slice's "associations" claim; the repair
+    added `ClojureAssociations` and the connect-time directory prompt.
   - Round 1 (two independent reviewers): two P1s and seven P2s. The
     console lifecycle was broken — disposed consoles stayed in the buffer
     list and a console on screen crashed the next repaint with a null
@@ -836,6 +843,17 @@ merely narrate the code, restate names or duplicate nearby documentation.
     interrupted without disconnecting. GUI drives in both standard and Vim
     input modes exercised repeated raw reads, blank input and Ctrl-D EOF;
     a Vim drive also replayed code-mode Ctrl-D at a raw-input prompt.
+    The phase-level gate found this overstated: the indentation matrix
+    (region indent, Vim `o`, `useTabs`, long prompts) and the history
+    matrix (multiline string entries, prompt-width changes, exact
+    resubmission) were untested, the Vim raw-read drive had no committed
+    script, and region indent / Vim `o` / newline-and-indent were in fact
+    no-ops in the REPL. The repair implemented the real indentation scope
+    in `ClojureReplMode.prepareIndentation`, added the REPL menu Newline
+    item, and added `ClojureReplIndentTest`, `ClojureReplEnterTest`,
+    `ClojureReplHistoryTest`, `ClojureReplUndoRebaseTest` and
+    `ClojureReplFlagTest` covering those matrices plus undo rebasing per
+    record kind and physical-flag survival.
 - **Phase 3, slice 4 — accepted:** exact region/defn/last-form/file source
   evaluation with captured context, the per-session dialect classification
   and routing gate, runtime profiles and session verification/declaration
@@ -862,6 +880,40 @@ merely narrate the code, restate names or duplicate nearby documentation.
     `(read-line)` form opening the raw prompt from a source command, and
     profile persistence across reconnects. Slice 4 is accepted; Phase 3
     remains open pending phase-level acceptance.
+- **Phase 3 — accepted:** the phase-level two-review gate over the whole
+  nREPL client and REPL buffer.
+  - The gate pair audited the spec's requirement lists and Tests paragraph
+    against the code and test tree. Both reviewers requested changes: ten
+    P2 gaps, none recorded as accepted P3s or deferred anywhere.
+  - Implementation repairs: `ClojureAssociations` plus the connect-time
+    directory prompt implement the out-of-project association (spec 2140),
+    with nearest-marker-or-association precedence and canonical-path
+    agreement; the REPL prompt starts unknown (`??`) and re-reads the
+    session namespace at submit, DONE and connect, resetting on session
+    replacement (spec 2133/2208); `ClojureMode.logMessages` and the three
+    limit preferences are wired into every new journal, malformed values
+    falling back to defaults (spec 2058); `ClojureReplMode.prepareIndentation`
+    returns a real scope so region indent, `newlineAndIndent` and Vim
+    `o`/`O` behave as in a file buffer, and the REPL menu gained the
+    Newline item (spec 2226/2267).
+  - Test repairs: `ClojureAssociationTest`, `ClojureAbclCoexistenceTest`
+    (both load orders, whole-tree load, command-only registration, CL Eval
+    Region/Defun report no shell), `ClojureRuntimeIsolationTest` (unconnected
+    B, reconnect A, editor switch during connect, stdin never crosses
+    projects, disconnect isolation), `ClojureReplFlagTest`,
+    `ClojureReplUndoRebaseTest` (per undo-record kind, negative-delta trim,
+    second window), `ClojureReplHistoryTest`, `ClojureReplIndentTest` and
+    `ClojureReplEnterTest` close the spec's mandated matrices.
+  - The cider/legacy/bare operation-name mapping is explicitly deferred to
+    Phase 5b (recorded at the spec's describe bullet); Phase 3 records
+    advertised ops and gates the ops it sends itself.
+  - Post-repair pair: both reviewers approve with zero P1/P2. All six P3s
+    repaired (malformed-association repair on connect, relative directory
+    answers resolved against the buffer, association user docs, per-instance
+    runtime shutdown closing every pump, unclosed fake server, malformed
+    limit preference fallback test).
+  - Verification: core 3,322/3,322; Clojure extension 1,676/1,676 (56 new
+    tests). Phase 3 is accepted; Phase 4a may start.
 
 
 ### Phase 1 work slices
@@ -2050,6 +2102,12 @@ done`). Best practices the spec insists on, all adopted:
   Bare `lookup` and `completions` remain useful fallbacks. Keep an
   explicit per-operation mapping and parameter contract, not a blanket
   prefix transformation. Missing features report their own requirement.
+  Phase 3 records advertised ops and gates the ops it sends itself
+  (eval, load-file, stdin, interrupt, ls-middleware); the per-operation
+  cider/legacy/bare mapping and its bare-`completions`/`lookup`,
+  older-capability-set and modern-versus-legacy-name tests land with
+  their first consumers in Phase 5b, which must implement and test the
+  full mapping.
 - **A message log** (`*nrepl-messages*` equivalent): `cljShowMessages`
   opens the bounded `Clojure Messages` buffer described below, with
   project/connection identity and explicit truncation/drop markers.

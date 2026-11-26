@@ -722,9 +722,111 @@ public class ClojureReplBufferTest {
                     NreplSession.Role.USER, NreplSession.Kind.DONE, null, false));
             assertFalse(repl.isEvaluating());
             assertEquals(ClojureReplBuffer.InputMode.CODE, repl.inputMode());
-            assertTrue(text(repl).endsWith("user=> "), "one code prompt after DONE: " + text(repl));
+            assertTrue(text(repl).endsWith("??=> "),
+                    "one code prompt after DONE, its namespace still unknown: " + text(repl));
         } finally {
             repl.dispose();
+        }
+    }
+
+    @Test
+    void promptShowsAnExplicitUnknownNamespaceBeforeAnyObservation() {
+        ClojureReplBuffer repl = newRepl();
+        try {
+            assertNull(repl.currentNamespace(), "no namespace before server metadata");
+            repl.showPrompt(repl.currentNamespace());
+            assertEquals("??=> ", text(repl), "never a hard-coded user prompt");
+            assertEquals(5, repl.promptOrigin());
+            repl.commitInputAsTranscript();
+            repl.observeDialect(Dialect.CLJ);
+            repl.showPrompt(repl.currentNamespace());
+            assertEquals("?? [clj]=> ", repl.promptLine().getText());
+        } finally {
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void persistentNamespaceEventUpdatesTheNextPrompt() {
+        ClojureReplBuffer repl = newRepl();
+        try {
+            repl.handleEvent(new NreplSession.Event("c", "s", "r",
+                    NreplSession.Role.USER, NreplSession.Kind.NAMESPACE, "demo.core", true));
+            assertEquals("demo.core", repl.currentNamespace());
+            // An explicit-namespace eval reports its own ns; it never moves the session.
+            repl.handleEvent(new NreplSession.Event("c", "s", "r",
+                    NreplSession.Role.USER, NreplSession.Kind.NAMESPACE, "other", false));
+            assertEquals("demo.core", repl.currentNamespace());
+            repl.setPendingEvalId("r");
+            repl.setEvaluating(true);
+            repl.handleEvent(new NreplSession.Event("c", "s", "r",
+                    NreplSession.Role.USER, NreplSession.Kind.DONE, null, false));
+            assertEquals("demo.core=> ", repl.promptLine().getText());
+        } finally {
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void sessionReplacedResetsTheNamespaceToUnknown() {
+        ClojureReplBuffer repl = newRepl();
+        try {
+            repl.handleEvent(new NreplSession.Event("c", "s", "r",
+                    NreplSession.Role.USER, NreplSession.Kind.NAMESPACE, "demo.core", true));
+            repl.sessionReplaced();
+            assertNull(repl.currentNamespace(), "the old session's namespace is not carried over");
+            repl.showPrompt(repl.currentNamespace());
+            assertEquals("??=> ", repl.promptLine().getText());
+        } finally {
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void submitAndDoneReReadTheSessionNamespaceWithoutAnEvent() throws Exception {
+        java.lang.reflect.Field field = ClojureExtension.class.getDeclaredField("runtime");
+        field.setAccessible(true);
+        Object previous = field.get(null);
+        // Queued deliveries are never drained: the buffer sees no NAMESPACE
+        // event, so only the re-read can tell it what the session learned.
+        java.util.List<Runnable> undelivered = new java.util.ArrayList<>();
+        try (FakeNreplServer server = new FakeNreplServer();
+             ClojureRuntime runtime = new ClojureRuntime(undelivered::add, 100)) {
+            field.set(null, runtime);
+            NreplSession session = runtime.connect("ns-reread", server.endpoint());
+            session.ready().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            ClojureReplBuffer repl = runtime.replConsole("ns-reread").orElseThrow();
+            repl.setMode(ClojureReplMode.create(90520));
+            assertNull(repl.currentNamespace());
+            // Submission re-reads the handshake's current-ns.
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("r1");
+            assertEquals("start-user", repl.currentNamespace());
+            // The session learns a namespace from an eval reply; DONE re-reads it.
+            NreplSession.Request eval = session.eval(NreplSession.Role.USER,
+                    new NreplSession.Evaluation("(in-ns 'demo)"));
+            server.send(FakeNreplServer.reply(server.next("eval"),
+                    java.util.Map.of("ns", "demo", "value", "#namespace[demo]", "status", List.of("done"))));
+            eval.result().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("start-user", repl.currentNamespace(), "no event delivered yet");
+            repl.handleEvent(new NreplSession.Event("c", "s", "r1",
+                    NreplSession.Role.USER, NreplSession.Kind.DONE, null, false));
+            assertEquals("demo", repl.currentNamespace());
+            assertTrue(repl.promptLine().getText().startsWith("demo"), repl.promptLine().getText());
+            // A load clears the session namespace without an event; the
+            // completion re-read makes the next prompt unknown.
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("r2");
+            session.loadFile(NreplSession.Role.USER, "(ns elsewhere)", "/tmp/elsewhere.clj", "elsewhere.clj");
+            server.next("load-file");
+            assertEquals("demo", repl.currentNamespace());
+            repl.handleEvent(new NreplSession.Event("c", "s", "r2",
+                    NreplSession.Role.USER, NreplSession.Kind.DONE, null, false));
+            assertNull(repl.currentNamespace(), "unknown until authoritative metadata arrives");
+            assertTrue(repl.promptLine().getText().startsWith("??"), repl.promptLine().getText());
+        } finally {
+            field.set(null, previous);
         }
     }
 

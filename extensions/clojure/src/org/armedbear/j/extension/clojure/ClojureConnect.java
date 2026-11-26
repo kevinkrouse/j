@@ -5,6 +5,7 @@ package org.armedbear.j.extension.clojure;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.function.Function;
 
 /** Pure endpoint and project-key resolution for the connect command; no editor coupling. */
 public final class ClojureConnect {
@@ -134,13 +135,22 @@ public final class ClojureConnect {
         return true;
     }
 
+    /** Which rule supplied a buffer's project directory. */
+    public enum KeySource { MARKER, ASSOCIATION, FALLBACK }
+
+    /** A buffer's canonical project directory and the rule that supplied it. */
+    public record ProjectKey(Path directory, KeySource source) {}
+
     /**
-     * The project key for a buffer: the nearest marker at or above the buffer's
-     * file, or the file's own directory when no marker exists. A directory
-     * buffer starts the walk at the directory itself, so a marker in that
-     * directory is found. Empty if the buffer has no file.
+     * The project key for a buffer: the nearest marker at or above the
+     * buffer's file, unless a directory associated by an earlier connect lies
+     * strictly nearer; else that associated directory; else the file's own
+     * directory. {@code associated} maps a start directory to the nearest
+     * associated directory at or above it. A directory buffer starts the walk
+     * at the directory itself, so a marker in that directory is found. Empty
+     * if the buffer has no file.
      */
-    public static Optional<Path> projectDirectory(String filePath) {
+    public static Optional<ProjectKey> projectKey(String filePath, Function<Path, Optional<Path>> associated) {
         if (filePath == null)
             return Optional.empty();
         Path file = Path.of(filePath);
@@ -150,7 +160,15 @@ public final class ClojureConnect {
         if (start == null)
             return Optional.empty();
         // discover() returns canonicalized marker directories; match that for
-        // the no-marker fallback so the path is canonical either way.
-        return ProjectDiscovery.discover(start).or(() -> Optional.of(ProjectDiscovery.canonical(start)));
+        // the association and the no-marker fallback.
+        Optional<Path> marker = ProjectDiscovery.discover(start);
+        Optional<Path> association = associated.apply(start).map(ProjectDiscovery::canonical);
+        if (association.isPresent()
+                && (marker.isEmpty() || !association.get().equals(marker.get())
+                        && association.get().startsWith(marker.get())))
+            return Optional.of(new ProjectKey(association.get(), KeySource.ASSOCIATION));
+        if (marker.isPresent())
+            return Optional.of(new ProjectKey(marker.get(), KeySource.MARKER));
+        return Optional.of(new ProjectKey(ProjectDiscovery.canonical(start), KeySource.FALLBACK));
     }
 }

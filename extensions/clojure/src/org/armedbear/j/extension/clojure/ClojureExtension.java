@@ -18,6 +18,8 @@ import org.armedbear.j.extension.ExtensionContext;
  */
 public final class ClojureExtension implements Extension {
     private static volatile ClojureRuntime runtime;
+    /** The runtime this instance created; shutdown closes it, not the static. */
+    private volatile ClojureRuntime ownRuntime;
 
     static ClojureRuntime runtime() {
         return runtime;
@@ -38,6 +40,7 @@ public final class ClojureExtension implements Extension {
         ClojureRuntime instance = new ClojureRuntime();
         instance.startPump();
         runtime = instance;
+        ownRuntime = instance;
         context.registerCommand("cljConnect", ClojureCommands.class, "connect");
         context.registerCommand("cljDisconnect", ClojureCommands.class, "disconnect");
         context.registerCommand("cljShowOutput", ClojureCommands.class, "showOutput");
@@ -59,7 +62,9 @@ public final class ClojureExtension implements Extension {
 
     @Override
     public void shutdown() {
-        ClojureRuntime instance = runtime;
+        // Close the runtime this instance created: when several extensions
+        // directories each initialize one, the static names only the last.
+        ClojureRuntime instance = ownRuntime;
         if (instance != null) {
             instance.close();
             Log.debug("clojure extension shut down");

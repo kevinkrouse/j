@@ -29,6 +29,10 @@ public final class ClojureMenus {
             menu.add(editor, "Eval Top-Level Form", 'T', "cljEvalDefn", connected);
             menu.add(editor, "Eval Last Expression", 'E', "cljEvalLastExpression", connected);
             menu.add(editor, "Load File", 'L', "cljLoadFile", connected);
+        } else {
+            menu.addSeparator();
+            menu.add(editor, "Newline", 'N', "replNewline",
+                    editor.getBuffer() instanceof ClojureReplBuffer repl && repl.hasLiveInput());
         }
         menu.add(editor, "Interrupt", 'I', "cljInterrupt", connected);
         menu.addSeparator();

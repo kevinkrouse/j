@@ -464,6 +464,9 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                     currentNamespace = event.text();
                 break;
             case DONE:
+                // Completion re-reads the session namespace: a load clears it
+                // without an event, and the namespace observation may race it.
+                refreshNamespace();
                 // Only the in-flight eval's DONE ends the evaluation. A DONE
                 // from a stdin or interrupt reply carries a different id and
                 // must not finish the eval early. When no eval is tracked, a
@@ -515,7 +518,8 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         }
     }
 
-    private String currentNamespace = "user";
+    /** The user session's persistent namespace; null while the context is unknown. */
+    private String currentNamespace;
     /** The user session's classified dialect; null before the session reports one. */
     private volatile Dialect sessionDialect;
     /**
@@ -538,8 +542,28 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             sourceEvalId = null;
     }
 
+    /** The namespace the prompt shows; null while no server metadata has resolved one. */
     public String currentNamespace() {
         return currentNamespace;
+    }
+
+    /**
+     * Re-read the user session's persistent namespace, following the DIALECT
+     * handler: the event stream is not the only writer (a load clears the
+     * session namespace without an event), so the buffer re-reads on submit
+     * and on completion. With no runtime or session answering, the last
+     * observed value is kept; a session that knows no namespace leaves the
+     * context unknown.
+     */
+    public void refreshNamespace() {
+        ClojureRuntime runtime = ClojureExtension.runtime();
+        if (runtime != null)
+            runtime.session(projectKey()).ifPresent(this::refreshNamespace);
+    }
+
+    /** Take the prompt namespace from {@code session}'s user-session metadata. */
+    void refreshNamespace(NreplSession session) {
+        currentNamespace = session.namespace(NreplSession.Role.USER).orElse(null);
     }
 
     /** The classified dialect shown in the prompt; null before the session reports one. */
@@ -609,9 +633,11 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         sourceEvalId = null;
         evaluating = false;
         inputMode = InputMode.CODE;
-        // The new session reports its own classification; never carry the
-        // old session's dialect (or declaration) across a reconnect.
+        // The new session reports its own classification and namespace;
+        // never carry the old session's dialect (or declaration) or
+        // namespace across a reconnect.
         sessionDialect = null;
+        currentNamespace = null;
         if (rawPrompt)
             commitInputAsTranscript();
         transcriptWrite("(reconnected)\n");
@@ -670,10 +696,14 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             return;
         // The prompt shows the session's classified dialect so a wrong
         // classification is visible: "user [clj]=> ", "user [unknown]=> ".
+        // An unresolved namespace stays explicit: "?? [clj]=> ".
         Dialect dialect = sessionDialect;
-        showLiveInput((namespace == null ? "user" : namespace)
+        showLiveInput((namespace == null ? UNKNOWN_NAMESPACE : namespace)
                 + (dialect == null ? "" : " [" + dialect.label() + "]") + "=> ");
     }
+
+    /** The prompt's namespace label before server metadata resolves one. */
+    public static final String UNKNOWN_NAMESPACE = "??";
 
     /**
      * Append {@code promptText} as a new line and make it the live editable
@@ -1090,9 +1120,14 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         rebuildSourceView();
     }
 
-    /** Record the in-flight eval's request id so DONE can match it. */
+    /**
+     * Record the in-flight eval's request id so DONE can match it. Recording
+     * a submission re-reads the session namespace.
+     */
     public void setPendingEvalId(String requestId) {
         this.pendingEvalId = requestId;
+        if (requestId != null)
+            refreshNamespace();
     }
 
     /** The in-flight eval's request id, or null. */
