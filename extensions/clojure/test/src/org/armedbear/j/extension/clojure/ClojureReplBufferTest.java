@@ -4,6 +4,7 @@ package org.armedbear.j.extension.clojure;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.List;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
@@ -434,7 +435,7 @@ public class ClojureReplBufferTest {
             Editor editor = h.editor();
             editor.setDot(repl.promptLine(), 7);
             // Enter on empty input: no commit, prompt stays live.
-            ClojureReplCommands.enter();
+            editor.executeCommand("replEnter");
             assertTrue(repl.hasLiveInput(), "empty submit keeps the live prompt");
             assertEquals("user=> ", text(repl));
         } finally {
@@ -563,16 +564,20 @@ public class ClojureReplBufferTest {
             editor.setDot(repl.promptLine(), 7);
             editor.insertString("(+ 9 9)");
             // Recall the previous input; the live text is replaced.
-            ClojureReplCommands.previousInput();
+            editor.executeCommand("replPreviousInput");
             assertEquals("(def a 1)", repl.currentInputSource(),
                     "live input replaced by recall");
             // The prompt is intact.
             String t = text(repl);
             assertTrue(t.startsWith("user=> (def a 1)"), "prompt intact: " + t);
             // Recall next restores the stashed live input.
-            ClojureReplCommands.nextInput();
+            editor.executeCommand("replNextInput");
             assertEquals("(+ 9 9)", repl.currentInputSource(),
                     "stashed live input restored");
+            editor.executeCommand("shellPreviousInput");
+            assertEquals("(def a 1)", repl.currentInputSource());
+            editor.executeCommand("shellNextInput");
+            assertEquals("(+ 9 9)", repl.currentInputSource());
         } finally {
             h.close();
             repl.dispose();
@@ -594,7 +599,7 @@ public class ClojureReplBufferTest {
             editor.setDot(second, 2);
             editor.setMark(new Position(second.next(), 4));
             editor.setColumnSelection(true);
-            ClojureReplCommands.previousInput();
+            editor.executeCommand("replPreviousInput");
             assertEquals("(def value 1)", repl.currentInputSource());
             repl.undo();
             assertEquals("(first\n  second\n  third)", repl.currentInputSource());
@@ -927,7 +932,7 @@ public class ClojureReplBufferTest {
             editor.insertString("unfinished");
             String before = text(repl);
             editor.setDot(repl.getFirstLine(), 0);
-            ClojureReplCommands.enter();
+            editor.executeCommand("replEnter");
             assertEquals(before, text(repl));
             assertEquals("unfinished", repl.currentInputSource());
             assertTrue(repl.isEvaluating());
@@ -1178,7 +1183,7 @@ public class ClojureReplBufferTest {
             assertEquals("x", repl.currentInputSource());
         } finally {
             if (rawMap != null)
-                rawMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "cljReplEof");
+                rawMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "replEof");
             h.close();
             repl.dispose();
         }
@@ -1223,15 +1228,141 @@ public class ClojureReplBufferTest {
             Editor editor = h.editor();
             editor.setDot(repl.promptLine(), repl.promptOrigin());
             editor.insertString("(let [x 1");
-            ClojureReplCommands.enter();
+            editor.executeCommand("replEnter");
             assertEquals("(let [x 1\n             ", repl.currentInputSource());
             repl.undo();
             assertEquals("(let [x 1", repl.currentInputSource());
             editor.setMark(null);
             editor.setDot(repl.promptLine(), repl.promptLine().length());
             editor.insertString(" \"text");
-            ClojureReplCommands.enter();
+            editor.executeCommand("replEnter");
             assertEquals("(let [x 1 \"text\n", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void replKeysDriveClojureCodeInputThroughGenericCommands() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.setProperty(Property.USE_TABS, false);
+            repl.setProperty(Property.RESTRICT_CARET, true);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("(let [x 1");
+            // Enter (replEnter) on an incomplete form inserts a local newline
+            // indented through the source view.
+            h.keys("<Enter>");
+            String first = "(let [x 1\n";
+            String afterEnter = repl.currentInputSource();
+            assertTrue(afterEnter.startsWith(first), "local newline: " + afterEnter);
+            String indent = afterEnter.substring(first.length());
+            assertFalse(indent.isEmpty(), "continuation line indented");
+            assertTrue(indent.isBlank(), "indentation only: '" + indent + "'");
+            assertTrue(repl.history().isEmpty(), "incomplete input not submitted");
+            // Tab (replTab) reindents an unindented continuation line.
+            Line continuation = repl.promptLine().next();
+            editor.insertString("y");
+            editor.setDot(continuation, 0);
+            editor.setMark(new Position(continuation, indent.length()));
+            editor.deleteRegion();
+            editor.setMark(null);
+            assertEquals(first + "y", repl.currentInputSource());
+            editor.setDot(continuation, 0);
+            h.keys("<Tab>");
+            assertEquals(first + indent + "y", repl.currentInputSource());
+            editor.setDot(continuation, 0);
+            editor.setMark(new Position(continuation, indent.length()));
+            editor.deleteRegion();
+            editor.setMark(null);
+            editor.setDot(continuation, 0);
+            editor.executeCommand("shellTab");
+            assertEquals(first + indent + "y", repl.currentInputSource());
+            // Ctrl-J (replNewline) never submits, even a complete form.
+            editor.setDot(continuation, continuation.length());
+            editor.insertString("] x)");
+            String complete = repl.currentInputSource();
+            h.keys("<C-j>");
+            assertTrue(repl.currentInputSource().startsWith(complete + "\n"),
+                    "Ctrl-J inserts a newline: " + repl.currentInputSource());
+            assertTrue(repl.history().isEmpty(), "Ctrl-J does not submit");
+            repl.undo();
+            assertEquals(complete, repl.currentInputSource());
+            // Enter on the complete form at the end of input submits it.
+            editor.setMark(null);
+            editor.setDot(repl.lastLine(), repl.lastLine().length());
+            h.keys("<Enter>");
+            assertEquals(List.of(complete), repl.history());
+            assertTrue(text(repl).contains("(not connected)"), "submitted: " + text(repl));
+            assertEquals("", repl.currentInputSource(), "a fresh prompt is live");
+            // Ctrl-P / Ctrl-N (replPreviousInput / replNextInput) recall history.
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.insertString("(+ 9 9)");
+            h.keys("<C-p>");
+            assertEquals(complete, repl.currentInputSource());
+            h.keys("<C-n>");
+            assertEquals("(+ 9 9)", repl.currentInputSource());
+            // Ctrl-D (replEof) outside raw stdin reports instead of editing.
+            String before = text(repl);
+            h.keys("<C-d>");
+            assertEquals("Not waiting for input", h.status());
+            assertEquals(before, text(repl));
+            // Ctrl-Alt-C (replInterrupt) reaches the session interrupt.
+            h.keys("<C-A-c>");
+            assertEquals("Not connected", h.status());
+            assertEquals(before, text(repl));
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void replCommandsKeepRawStdinSemantics() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.addHistory("(def a 1)");
+            repl.showPrompt("user");
+            repl.commitInputAsTranscript();
+            repl.setEvaluating(true);
+            repl.setPendingEvalId("eval");
+            repl.handleEvent(new NreplSession.Event("c", "s", "eval",
+                    NreplSession.Role.USER, NreplSession.Kind.NEED_INPUT, "stdin> ", false));
+            assertEquals(ClojureReplBuffer.InputMode.RAW_STDIN, repl.inputMode());
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            // Tab is a literal tab in raw stdin, never a reindent.
+            editor.executeCommand("replTab");
+            assertEquals("\t", repl.currentInputSource());
+            // History recall does not apply to runtime input.
+            editor.executeCommand("replPreviousInput");
+            assertEquals("Raw input: no history recall", h.status());
+            assertEquals("\t", repl.currentInputSource());
+            // EOF requires an empty raw input.
+            editor.executeCommand("replEof");
+            assertEquals("Clear input before sending EOF", h.status());
+            assertEquals("\t", repl.currentInputSource());
+            repl.undo();
+            assertEquals("", repl.currentInputSource());
+            // Without a session neither EOF nor the raw line is sent, and the
+            // raw prompt stays live.
+            editor.setDot(repl.promptLine(), repl.promptOrigin());
+            editor.executeCommand("replEof");
+            assertEquals("Not connected", h.status());
+            assertTrue(repl.hasLiveInput());
+            assertEquals(ClojureReplBuffer.InputMode.RAW_STDIN, repl.inputMode());
+            editor.insertString("line");
+            editor.executeCommand("replEnter");
+            assertEquals("Not connected", h.status());
+            assertEquals("line", repl.currentInputSource());
+            assertTrue(repl.isEvaluating());
         } finally {
             h.close();
             repl.dispose();

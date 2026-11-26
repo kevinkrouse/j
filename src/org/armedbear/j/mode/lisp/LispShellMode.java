@@ -91,19 +91,19 @@ public final class LispShellMode extends LispMode implements Mode {
         km.mapKey(KeyEvent.VK_HOME, 0, "shellHome");
         km.mapKey(KeyEvent.VK_BACK_SPACE, 0, "shellBackspace");
         km.mapKey(KeyEvent.VK_ESCAPE, 0, "shellEscape");
-        km.mapKey(KeyEvent.VK_P, CTRL_MASK, "shellPreviousInput");
-        km.mapKey(KeyEvent.VK_N, CTRL_MASK, "shellNextInput");
+        km.mapKey(KeyEvent.VK_P, CTRL_MASK, "replPreviousInput");
+        km.mapKey(KeyEvent.VK_N, CTRL_MASK, "replNextInput");
         km.mapKey(KeyEvent.VK_P, CTRL_MASK | ALT_MASK, "shellPreviousPrompt");
         km.mapKey(KeyEvent.VK_N, CTRL_MASK | ALT_MASK, "shellNextPrompt");
-        km.mapKey(KeyEvent.VK_ENTER, 0, "lispShellEnter");
-        km.mapKey(KeyEvent.VK_ENTER, ALT_MASK, "newlineAndIndent");
+        km.mapKey(KeyEvent.VK_ENTER, 0, "replEnter");
+        km.mapKey(KeyEvent.VK_ENTER, ALT_MASK, "replNewline");
         km.mapKey(KeyEvent.VK_R, CTRL_MASK, "resetLisp");
-        km.mapKey(KeyEvent.VK_TAB, 0, "indentLineOrRegion");
+        km.mapKey(KeyEvent.VK_TAB, 0, "replTab");
         // No ) binding: a typed ) pairs like any other. electricCloseParen,
         // which sends a complete form as soon as its ) is typed, stays
         // opt-in through map-key-for-mode.
         if (!Platform.isPlatformWindows())
-            km.mapKey(KeyEvent.VK_C, CTRL_MASK | ALT_MASK, "shellInterrupt");
+            km.mapKey(KeyEvent.VK_C, CTRL_MASK | ALT_MASK, "replInterrupt");
         km.mapKey(KeyEvent.VK_F9, CTRL_MASK, "recompile");
         km.mapKey(KeyEvent.VK_F1, ALT_MASK, "hyperspec");
         km.mapKey(KeyEvent.VK_M, CTRL_MASK, "lispFindMatchingChar");
@@ -121,8 +121,8 @@ public final class LispShellMode extends LispMode implements Mode {
     public void populateModeMenu(Editor editor, Menu menu) {
         menu.add(editor, "Reset Lisp", 'L', "resetLisp", true);
         menu.addSeparator();
-        menu.add(editor, "Previous Input", 'P', "shellPreviousInput", true);
-        menu.add(editor, "Next Input", 'N', "shellNextInput", true);
+        menu.add(editor, "Previous Input", 'P', "replPreviousInput", true);
+        menu.add(editor, "Next Input", 'N', "replNextInput", true);
         menu.add(editor, "Goto Previous Prompt", 'R', "shellPreviousPrompt", true);
         menu.add(editor, "Goto Next Prompt", 'T', "shellNextPrompt", true);
     }
@@ -150,18 +150,6 @@ public final class LispShellMode extends LispMode implements Mode {
         return false;
     }
 
-    public static void enter() {
-        final Editor editor = Editor.currentEditor();
-        final Buffer buffer = editor.getBuffer();
-        if (buffer.getMode() != mode) {
-            Debug.bug();
-            return;
-        }
-        if (buffer instanceof LispShellBuffer lispShellBuffer)
-            lispShellBuffer.enter();
-        else
-            Debug.bug();
-    }
 
     public static void electricCloseParen() {
         final Editor editor = Editor.currentEditor();

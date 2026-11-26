@@ -114,6 +114,10 @@ word. Neither crosses a line or the prompt; killed text enters the kill ring.</l
 <li>Escape in ordinary editing clears the typed input back to the prompt. In
 vim editing it changes modes without clearing the input.</li>
 </ul>
+The corresponding shared commands are <code>replEnter</code>,
+<code>replNewline</code>, <code>replTab</code>, <code>replPreviousInput</code>,
+<code>replNextInput</code>, <code>replEof</code> and <code>replInterrupt</code>.
+Their behavior is selected by the active interpreter buffer.
 <p>
 Closing and reopening the REPL preserves its transcript and any running
 evaluation. Reconnecting the project preserves the REPL and its history but

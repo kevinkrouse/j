@@ -1697,9 +1697,10 @@ an interface/no-op test is insufficient. Further Scheme structural edits
 are separate work. Shared dispatch requires neither a universal reader
 nor capability claims for operations a mode has not implemented.
 
-The extension registers only Clojure-specific names such as `cljConnect`,
-`cljEvalDefn` and `cljReplEnter`; it must not globally re-register a
-shared editing name. Core deliberately changes existing command-table
+The extension registers only Clojure-specific names such as `cljConnect`
+and `cljEvalDefn`; it must not globally re-register a shared editing name.
+Core registers shared REPL commands such as `replEnter` and dispatches to
+the active interpreter buffer. Core deliberately changes existing command-table
 entries to the dispatcher, rather than an extension overriding them at
 load time. Test the same shared command in Lisp, Scheme and Clojure,
 with the extension absent/present and in both extension load orders.
@@ -2189,13 +2190,13 @@ treating reader completeness alone as an instruction to submit.
 the Clojure lexer/indentation to input without interpreting transcript
 flags as Clojure parser flags. No tagger is needed.
 
-**Code-input Enter.** `cljReplEnter` submits only with no selection, the
+**Code-input Enter.** In Clojure, `replEnter` submits only with no selection, the
 caret at the end of editable input, and complete reader forms. Otherwise
-it invokes `cljReplNewline`, which always edits locally without submitting:
+it invokes the Clojure behavior of `replNewline`, which edits locally without submitting:
 perform a plain split/indent or opted-in empty-pair expansion through the
 shared coordinator. Auto-inserted trailing closers are real text after
 the caret, so `(defn f [x]|)` starts a body line instead of submitting.
-`(|)` reaches expansion when opted in. Bind Ctrl-J to `cljReplNewline`
+`(|)` reaches expansion when opted in. Bind Ctrl-J to `replNewline`
 in CODE input and expose it in the REPL menu, so a complete input can
 always be continued even at its end. Enter in RAW_STDIN takes precedence
 over these rules and sends raw input; Ctrl-J inserts a literal newline
@@ -2287,7 +2288,7 @@ edit, updates the source view and text revision, and reproduces the
 entry's lines verbatim. Since continuation lines carry no padding, recalled
 input keeps its alignment when the prompt width is unchanged; when it has
 changed, leave the whitespace alone, because rewriting it could change a
-multiline string. `cljReplEnter` captures the whole input, not only the
+multiline string. `replEnter` captures the whole input, not only the
 inherited dot line. Test multiline entries containing strings, recall
 after a namespace switch changes the prompt width, undo of a recall and
 exact resubmission.
@@ -2313,7 +2314,7 @@ must never replace physical transcript flags or positions.
 input-wait state, not a completed or idle state. While waiting,
 switch the REPL input area to raw input: bypass reader completeness,
 indentation, auto-pairing, type-over and structural deletion. For a
-newline, `cljReplEnter` always submits the entered text, even an unmatched
+newline, `replEnter` always submits the entered text, even an unmatched
 quote or delimiter, with a newline; a blank line is input, not EOF.
 Apply this mode at the shared input coordinators so Vim replay sees it
 too. Revert to code-input policy only when that wait/eval ends.
@@ -2340,22 +2341,23 @@ structural strictness.
 Raw mode also disables language completion; transcript edits remain
 forbidden, including force-delete and replay paths. Test two windows of
 one waiting REPL and Phase 3 without Phase 2 installed.
-`cljReplEnter` sends the user's line plus newline through a `stdin`
+`replEnter` sends the user's line plus newline through a `stdin`
 request to that same project/session instead of evaluating it as code.
 Give the `stdin` request its own ID; its acknowledgement does not complete
 the original eval. Keep processing output and further input requests
-until the eval's `done`. `cljReplEof` sends the runtime's EOF indication
+until the eval's `done`. `replEof` sends the runtime's EOF indication
 (empty `stdin` for Clojure nREPL); `cljInterrupt` remains available.
 An input request from tooling opens a labeled prompt for that session
 or explicitly cancels it; never leave a hidden tooling eval hung or
 silently send user-session input there.
 
-**Commands** (registered via `ClojureExtension`), all under the short
-`clj` prefix: `cljConnect`, `cljEvalRegion`, `cljEvalDefn`,
-`cljEvalLastExpression`, `cljInterrupt`, `cljLoadFile`, `cljReplEnter`,
-`cljReplEof`, `cljReplNewline`, `cljDisconnect`, `cljShowRepl`,
-`cljShowOutput`, `cljShowMessages`, `cljSetRuntimeProfile`,
-`cljVerifySession` and `cljSetSessionDialect`. Phase 4 adds
+**Commands:** core registers `replEnter`, `replNewline`, `replTab`,
+`replEof`, `replPreviousInput`, `replNextInput`, and `replInterrupt`,
+dispatching to the active interpreter's implementation. `ClojureExtension`
+registers Clojure-specific commands: `cljConnect`, `cljEvalRegion`,
+`cljEvalDefn`, `cljEvalLastExpression`, `cljInterrupt`, `cljLoadFile`,
+`cljDisconnect`, `cljShowRepl`, `cljShowOutput`, `cljShowMessages`,
+`cljSetRuntimeProfile`, `cljVerifySession` and `cljSetSessionDialect`. Phase 4 adds
 `cljJackIn`, `cljInitializeNamespace`, `cljSwitchNamespace`, `cljReload`,
 `cljReloadAll`, `cljReloadClear`, `cljRunTests`, `cljRestart` and
 `cljShowProcess`. Phase 5a supplies the shared, unprefixed core command

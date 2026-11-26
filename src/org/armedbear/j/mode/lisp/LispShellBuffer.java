@@ -276,6 +276,16 @@ public class LispShellBuffer extends ShellBuffer {
     }
 
     @Override
+    protected void onReplTab() {
+        IndentCommands.indentLineOrRegion(Editor.currentEditor());
+    }
+
+    @Override
+    protected void onReplNewline() {
+        EditCommands.newlineAndIndent(Editor.currentEditor());
+    }
+
+    @Override
     public void enter() {
         if (!checkProcess())
             return;

@@ -62,7 +62,7 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         super(id, NAME);
         ReadlineCommands.bind(insertKeyMap);
         ReadlineCommands.bind(rawInsertKeyMap);
-        rawInsertKeyMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "cljReplEof");
+        rawInsertKeyMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "replEof");
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
         setProperty(Property.RAINBOW_DELIMITERS, true);
@@ -119,15 +119,15 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
         ReadlineCommands.bind(km);
-        km.mapKey(java.awt.event.KeyEvent.VK_ENTER, 0, "cljReplEnter");
-        km.mapKey(java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.CTRL_MASK, "cljReplNewline");
-        km.mapKey(java.awt.event.KeyEvent.VK_J, java.awt.event.KeyEvent.CTRL_MASK, "cljReplNewline");
-        km.mapKey(java.awt.event.KeyEvent.VK_TAB, 0, "cljReplTab");
-        km.mapKey(java.awt.event.KeyEvent.VK_P, java.awt.event.KeyEvent.CTRL_MASK, "cljReplPreviousInput");
-        km.mapKey(java.awt.event.KeyEvent.VK_N, java.awt.event.KeyEvent.CTRL_MASK, "cljReplNextInput");
-        km.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "cljReplEof");
+        km.mapKey(java.awt.event.KeyEvent.VK_ENTER, 0, "replEnter");
+        km.mapKey(java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.CTRL_MASK, "replNewline");
+        km.mapKey(java.awt.event.KeyEvent.VK_J, java.awt.event.KeyEvent.CTRL_MASK, "replNewline");
+        km.mapKey(java.awt.event.KeyEvent.VK_TAB, 0, "replTab");
+        km.mapKey(java.awt.event.KeyEvent.VK_P, java.awt.event.KeyEvent.CTRL_MASK, "replPreviousInput");
+        km.mapKey(java.awt.event.KeyEvent.VK_N, java.awt.event.KeyEvent.CTRL_MASK, "replNextInput");
+        km.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "replEof");
         km.mapKey(java.awt.event.KeyEvent.VK_C, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
-                "cljInterrupt");
+                "replInterrupt");
         km.mapKey(java.awt.event.KeyEvent.VK_ESCAPE, 0, "shellEscape");
     }
 
@@ -165,7 +165,7 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
 
     @Override
     public IndentationScope prepareIndentation(Buffer buffer) {
-        // The REPL reindents through the source view in cljReplTab; the
+        // The REPL reindents through the source view in replTab; the
         // generic indentation scope is not used for the live input.
         return new IndentationScope() {
             @Override

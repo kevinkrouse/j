@@ -619,15 +619,14 @@ public class ShellBuffer extends CommandInterpreterBuffer {
         }
     }
 
-    public static void shellTab() {
-        final Buffer buffer = Editor.currentEditor().getBuffer();
-        if (buffer instanceof ShellBuffer shellBuffer && !(buffer instanceof RemoteShellBuffer))
-            shellBuffer.tab();
+    @Override
+    protected void onReplTab() {
+        if (!(this instanceof RemoteShellBuffer))
+            tab();
     }
 
-    public static void shellInterrupt() {
-        final Buffer buffer = Editor.currentEditor().getBuffer();
-        if (buffer instanceof ShellBuffer shellBuffer)
-            shellBuffer.sendChar(3);
+    @Override
+    protected void onReplInterrupt() {
+        sendChar(3);
     }
 }

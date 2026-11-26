@@ -413,20 +413,20 @@
   '(("Home"                     "shellHome")
     ("Ctrl A"                   "shellHome")
     ("Backspace"                "shellbackspace")
-    ("Alt P"                    "shellPreviousInput")
-    ("Alt N"                    "shellNextInput")
-    ("Enter"                    "lispShellEnter")
-    ("Alt Enter"                "newlineandindent")
+    ("Alt P"                    "replPreviousInput")
+    ("Alt N"                    "replNextInput")
+    ("Enter"                    "replEnter")
+    ("Alt Enter"                "replNewline")
     ("Ctrl R"                   "resetLisp")
-    ("Tab"                      "indentLineOrRegion")
+    ("Tab"                      "replTab")
     ("Alt F1"                   "hyperspec")))
 
 (define-keys *lisp-shell-mode-esc-map*
-  '((#\p                        "shellPreviousInput")
-    (#\n                        "shellNextInput")))
+  '((#\p                        "replPreviousInput")
+    (#\n                        "replNextInput")))
 
 (define-keys *lisp-shell-mode-control-c-map*
-  '(("Ctrl C"                   "shellInterrupt")
+  '(("Ctrl C"                   "replInterrupt")
     ("Ctrl P"                   "shellPreviousPrompt")
     ("Ctrl N"                   "shellNextPrompt")))
 

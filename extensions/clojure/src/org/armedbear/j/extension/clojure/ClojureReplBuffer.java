@@ -343,6 +343,45 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         return false;
     }
 
+    // ------------------------------------------------------------------
+    // Generic REPL command hooks (replEnter, replNewline, ...)
+    // ------------------------------------------------------------------
+
+    @Override
+    protected void enter() {
+        ClojureReplCommands.enter(Editor.currentEditor(), this);
+    }
+
+    @Override
+    protected void previousInput() {
+        ClojureReplCommands.previousInput(Editor.currentEditor(), this);
+    }
+
+    @Override
+    protected void nextInput() {
+        ClojureReplCommands.nextInput(Editor.currentEditor(), this);
+    }
+
+    @Override
+    protected void onReplTab() {
+        ClojureReplCommands.tab(Editor.currentEditor(), this);
+    }
+
+    @Override
+    protected void onReplNewline() {
+        ClojureReplCommands.newline(Editor.currentEditor(), this);
+    }
+
+    @Override
+    protected void onReplEof() {
+        ClojureReplCommands.eof(Editor.currentEditor(), this);
+    }
+
+    @Override
+    protected void onReplInterrupt() {
+        ClojureReplCommands.interrupt(Editor.currentEditor(), this);
+    }
+
     /**
      * Handle a coalesced batch of session events on the EDT in order. A
      * drop marker is written first so the user sees output was lost, then

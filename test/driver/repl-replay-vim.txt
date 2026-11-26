@@ -14,7 +14,7 @@ key ctrl D
 type (read-line)
 key ESCAPE
 exec eol
-exec cljReplEnter
+exec replEnter
 expect line input>
 type .
 expect bottom input> (read-line)

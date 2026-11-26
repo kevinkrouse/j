@@ -303,12 +303,28 @@ public class CommandInterpreterBuffer extends Buffer {
             EditCommands.backspace(editor);
     }
 
-    private void previousInput() {
+    protected void previousInput() {
         getInputFromHistory(-1);
     }
 
-    private void nextInput() {
+    protected void nextInput() {
         getInputFromHistory(1);
+    }
+
+    protected void onReplTab() {
+        Editor.currentEditor().status("Tab is not supported by this interpreter");
+    }
+
+    protected void onReplNewline() {
+        Editor.currentEditor().status("Newline is not supported by this interpreter");
+    }
+
+    protected void onReplEof() {
+        Editor.currentEditor().status("EOF is not supported by this interpreter");
+    }
+
+    protected void onReplInterrupt() {
+        Editor.currentEditor().status("Interrupt is not supported by this interpreter");
     }
 
     private String currentInput;
@@ -484,10 +500,18 @@ public class CommandInterpreterBuffer extends Buffer {
     }
 
     // Commands.
-    public static void shellEnter() {
-        final Buffer buffer = Editor.currentEditor().getBuffer();
-        if (buffer instanceof CommandInterpreterBuffer commandInterpreterBuffer)
-            commandInterpreterBuffer.enter();
+    private static CommandInterpreterBuffer currentRepl() {
+        Editor editor = Editor.currentEditor();
+        if (editor.getBuffer() instanceof CommandInterpreterBuffer interpreter)
+            return interpreter;
+        editor.status("Not in an interpreter buffer");
+        return null;
+    }
+
+    public static void replEnter() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.enter();
     }
 
     public static void shellEscape() {
@@ -508,16 +532,40 @@ public class CommandInterpreterBuffer extends Buffer {
             commandInterpreterBuffer.backspace();
     }
 
-    public static void shellPreviousInput() {
-        final Buffer buffer = Editor.currentEditor().getBuffer();
-        if (buffer instanceof CommandInterpreterBuffer commandInterpreterBuffer)
-            commandInterpreterBuffer.previousInput();
+    public static void replPreviousInput() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.previousInput();
     }
 
-    public static void shellNextInput() {
-        final Buffer buffer = Editor.currentEditor().getBuffer();
-        if (buffer instanceof CommandInterpreterBuffer commandInterpreterBuffer)
-            commandInterpreterBuffer.nextInput();
+    public static void replNextInput() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.nextInput();
+    }
+
+    public static void replTab() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.onReplTab();
+    }
+
+    public static void replNewline() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.onReplNewline();
+    }
+
+    public static void replEof() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.onReplEof();
+    }
+
+    public static void replInterrupt() {
+        CommandInterpreterBuffer interpreter = currentRepl();
+        if (interpreter != null)
+            interpreter.onReplInterrupt();
     }
 
     public static void shellPreviousPrompt() {

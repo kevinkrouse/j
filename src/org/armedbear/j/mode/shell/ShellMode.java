@@ -50,13 +50,13 @@ public final class ShellMode extends AbstractMode implements Mode {
         km.mapKey(KeyEvent.VK_HOME, 0, "shellHome");
         km.mapKey(KeyEvent.VK_BACK_SPACE, 0, "shellBackspace");
         km.mapKey(KeyEvent.VK_ESCAPE, 0, "shellEscape");
-        km.mapKey(KeyEvent.VK_P, CTRL_MASK, "shellPreviousInput");
-        km.mapKey(KeyEvent.VK_N, CTRL_MASK, "shellNextInput");
+        km.mapKey(KeyEvent.VK_P, CTRL_MASK, "replPreviousInput");
+        km.mapKey(KeyEvent.VK_N, CTRL_MASK, "replNextInput");
         km.mapKey(KeyEvent.VK_P, CTRL_MASK | ALT_MASK, "shellPreviousPrompt");
         km.mapKey(KeyEvent.VK_N, CTRL_MASK | ALT_MASK, "shellNextPrompt");
-        km.mapKey(KeyEvent.VK_ENTER, 0, "shellEnter");
-        km.mapKey(KeyEvent.VK_TAB, 0, "shellTab");
-        km.mapKey(KeyEvent.VK_C, CTRL_MASK | ALT_MASK, "shellInterrupt");
+        km.mapKey(KeyEvent.VK_ENTER, 0, "replEnter");
+        km.mapKey(KeyEvent.VK_TAB, 0, "replTab");
+        km.mapKey(KeyEvent.VK_C, CTRL_MASK | ALT_MASK, "replInterrupt");
         km.mapKey(KeyEvent.VK_F9, CTRL_MASK, "recompile");
     }
 

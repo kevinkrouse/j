@@ -30,9 +30,12 @@ import org.armedbear.j.SimpleEdit;
 import org.armedbear.j.mode.clojure.ClojureReplSourceView;
 
 /**
- * The interactive REPL commands: Enter, Ctrl-J, Tab, EOF, history recall,
- * interrupt and show. Each captures the REPL buffer before any asynchronous
- * work, so an editor switch cannot redirect the request.
+ * The interactive REPL behavior: Enter, Ctrl-J, Tab, EOF, history recall,
+ * interrupt and show. {@link ClojureReplBuffer} reaches the editing behavior
+ * through the generic {@code repl*} command hooks; only {@code cljShowRepl}
+ * and {@code cljInterrupt} are Clojure commands. Each captures the REPL
+ * buffer before any asynchronous work, so an editor switch cannot redirect
+ * the request.
  */
 public final class ClojureReplCommands {
     private ClojureReplCommands() {}
@@ -43,13 +46,7 @@ public final class ClojureReplCommands {
      * at the end of the editable input, and complete reader forms; otherwise
      * insert a newline locally.
      */
-    public static void enter() {
-        Editor editor = Editor.currentEditor();
-        ClojureReplBuffer repl = replFor(editor);
-        if (repl == null) {
-            editor.status("Not in a Clojure REPL");
-            return;
-        }
+    static void enter(Editor editor, ClojureReplBuffer repl) {
         if (repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN) {
             if (!repl.hasLiveInput() || !inputEditAllowed(editor, repl))
                 return;
@@ -68,32 +65,11 @@ public final class ClojureReplCommands {
         submit(editor, repl);
     }
 
-    /** Ctrl-J: always a local newline, never a submit. */
-    public static void newline() {
-        Editor editor = Editor.currentEditor();
-        ClojureReplBuffer repl = replFor(editor);
-        if (repl == null) {
-            editor.status("Not in a Clojure REPL");
-            return;
-        }
-        newline(editor, repl);
-    }
-
     /**
      * Tab in the REPL. In raw stdin, insert a literal tab. In code input,
      * reindent a continuation line and leave the first line alone.
      */
-    public static void tab() {
-        Editor editor = Editor.currentEditor();
-        ClojureReplBuffer repl = replFor(editor);
-        if (repl == null) {
-            editor.status("Not in a Clojure REPL");
-            return;
-        }
-        tab(editor, repl);
-    }
-
-    private static void tab(Editor editor, ClojureReplBuffer repl) {
+    static void tab(Editor editor, ClojureReplBuffer repl) {
         if (repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN) {
             editor.insertString("\t");
             return;
@@ -164,13 +140,7 @@ public final class ClojureReplCommands {
     }
 
     /** Ctrl-D in raw stdin: send the runtime's EOF indication. */
-    public static void eof() {
-        Editor editor = Editor.currentEditor();
-        ClojureReplBuffer repl = replFor(editor);
-        if (repl == null) {
-            editor.status("Not in a Clojure REPL");
-            return;
-        }
+    static void eof(Editor editor, ClojureReplBuffer repl) {
         if (repl.inputMode() != ClojureReplBuffer.InputMode.RAW_STDIN) {
             editor.status("Not waiting for input");
             return;
@@ -190,7 +160,7 @@ public final class ClojureReplCommands {
         editor.status("Sending EOF");
     }
 
-    /** Ctrl-C Ctrl-C: interrupt the running evaluation. */
+    /** The {@code cljInterrupt} command: interrupt the running evaluation. */
     public static void interrupt() {
         Editor editor = Editor.currentEditor();
         ClojureReplBuffer repl = replFor(editor);
@@ -198,6 +168,11 @@ public final class ClojureReplCommands {
             editor.status("Not in a Clojure REPL");
             return;
         }
+        interrupt(editor, repl);
+    }
+
+    /** Interrupt the REPL's running evaluation. */
+    static void interrupt(Editor editor, ClojureReplBuffer repl) {
         Optional<NreplSession> session = sessionFor(repl);
         if (session.isEmpty()) {
             editor.status("Not connected");
@@ -236,13 +211,7 @@ public final class ClojureReplCommands {
     // ------------------------------------------------------------------
 
     /** Ctrl-P: recall the previous submitted input. */
-    public static void previousInput() {
-        Editor editor = Editor.currentEditor();
-        ClojureReplBuffer repl = replFor(editor);
-        if (repl == null) {
-            editor.status("Not in a Clojure REPL");
-            return;
-        }
+    static void previousInput(Editor editor, ClojureReplBuffer repl) {
         if (repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN) {
             editor.status("Raw input: no history recall");
             return;
@@ -260,13 +229,7 @@ public final class ClojureReplCommands {
     }
 
     /** Ctrl-N: recall the next submitted input, or the stashed live input. */
-    public static void nextInput() {
-        Editor editor = Editor.currentEditor();
-        ClojureReplBuffer repl = replFor(editor);
-        if (repl == null) {
-            editor.status("Not in a Clojure REPL");
-            return;
-        }
+    static void nextInput(Editor editor, ClojureReplBuffer repl) {
         if (repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN) {
             editor.status("Raw input: no history recall");
             return;
@@ -401,7 +364,8 @@ public final class ClojureReplCommands {
         }
     }
 
-    private static void newline(Editor editor, ClojureReplBuffer repl) {
+    /** Ctrl-J: always a local newline, never a submit. */
+    static void newline(Editor editor, ClojureReplBuffer repl) {
         repl.withWriteLock(() -> {
             if (!editor.checkEditAllowed())
                 return;

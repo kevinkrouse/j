@@ -340,6 +340,13 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#redo">redo</a></li>
     <li><a href="commands.html#reloadKeyMaps">reloadKeyMaps</a></li>
     <li><a href="commands.html#renumberRegion">renumberRegion</a></li>
+    <li><a href="commands.html#replEnter">replEnter</a></li>
+    <li><a href="commands.html#replEof">replEof</a></li>
+    <li><a href="commands.html#replInterrupt">replInterrupt</a></li>
+    <li><a href="commands.html#replNewline">replNewline</a></li>
+    <li><a href="commands.html#replNextInput">replNextInput</a></li>
+    <li><a href="commands.html#replPreviousInput">replPreviousInput</a></li>
+    <li><a href="commands.html#replTab">replTab</a></li>
     <li><a href="commands.html#replace">replace</a></li>
     <li><a href="commands.html#replaceInFiles">replaceInFiles</a></li>
     <li><a href="commands.html#rescanProject">rescanProject</a></li>
@@ -4846,6 +4853,34 @@ numeric argument with the command. For example, if you do Alt X,
 <br><br>
 </dl><!--<hr>-->
 
+<a name="replEnter">replEnter</a><dl><dd>
+Submits or continues input according to the active interpreter's rules.
+<br><br></dl><!--<hr>-->
+
+<a name="replEof">replEof</a><dl><dd>
+Sends end-of-input when supported by the active interpreter.
+<br><br></dl><!--<hr>-->
+
+<a name="replInterrupt">replInterrupt</a><dl><dd>
+Interrupts the active interpreter's process or evaluation.
+<br><br></dl><!--<hr>-->
+
+<a name="replNewline">replNewline</a><dl><dd>
+Inserts a newline using the active interpreter's input rules, without submitting.
+<br><br></dl><!--<hr>-->
+
+<a name="replNextInput">replNextInput</a><dl><dd>
+Recalls the next entry from the active interpreter's input history.
+<br><br></dl><!--<hr>-->
+
+<a name="replPreviousInput">replPreviousInput</a><dl><dd>
+Recalls the previous entry from the active interpreter's input history.
+<br><br></dl><!--<hr>-->
+
+<a name="replTab">replTab</a><dl><dd>
+Completes or indents input according to the active interpreter's rules.
+<br><br></dl><!--<hr>-->
+
 <a name="replace">replace</a><dl><dd>
 <p>
 Replaces one or more occurrences of one pattern with another.
@@ -5356,14 +5391,8 @@ moves the caret to the beginning of the current line.
 </dl><!--<hr>-->
 
 <a name="shellNextInput">shellNextInput</a><dl><dd>
-<p>
-Retrieves the next command from input history in a shell buffer.
-<p>
-<b>Default key mapping:</b> Ctrl N in Shell mode
-<p>
-<b>See also:</b> <a href="#shellPreviousInput">shellPreviousInput</a>
-<br><br>
-</dl><!--<hr>-->
+Compatibility alias for <a href="#replNextInput">replNextInput</a>.
+<br><br></dl><!--<hr>-->
 
 <a name="shellNextPrompt">shellNextPrompt</a><dl><dd>
 <p>
@@ -5376,14 +5405,8 @@ Moves the caret to the next prompt in a shell buffer.
 </dl><!--<hr>-->
 
 <a name="shellPreviousInput">shellPreviousInput</a><dl><dd>
-<p>
-Retrieves the previous command from input history in a shell buffer.
-<p>
-<b>Default key mapping:</b> Ctrl P in Shell mode
-<p>
-<b>See also:</b> <a href="#shellNextInput">shellNextInput</a>
-<br><br>
-</dl><!--<hr>-->
+Compatibility alias for <a href="#replPreviousInput">replPreviousInput</a>.
+<br><br></dl><!--<hr>-->
 
 <a name="shellPreviousPrompt">shellPreviousPrompt</a><dl><dd>
 <p>
@@ -5396,12 +5419,8 @@ Moves the caret to the previous prompt in a shell buffer.
 </dl><!--<hr>-->
 
 <a name="shellTab">shellTab</a><dl><dd>
-<p>
-Completes pending input.
-<br><br>
-<b>Default key mapping:</b> Tab in Shell mode
-<br><br>
-</dl><!--<hr>-->
+Compatibility alias for <a href="#replTab">replTab</a>.
+<br><br></dl><!--<hr>-->
 
 <a name="shrinkWindowIfLargerThanBuffer">shrinkWindowIfLargerThanBuffer</a><dl><dd>
 <p>

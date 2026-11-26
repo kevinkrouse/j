@@ -62,7 +62,7 @@ public class ClojureReplStdinFailureTest {
                 SwingUtilities.invokeAndWait(() -> {
                     editor.setDot(repl.promptLine(), repl.promptOrigin());
                     editor.insertString("unfinished");
-                    ClojureReplCommands.enter();
+                    editor.executeCommand("replEnter");
                 });
                 Map<String, Object> input = server.next("stdin");
                 assertEquals("unfinished\n", input.get("stdin"));
@@ -70,7 +70,7 @@ public class ClojureReplStdinFailureTest {
                 await(() -> repl.hasLiveInput() && "unfinished".equals(repl.currentInputSource()));
                 assertTrue(repl.isEvaluating());
                 assertTrue(session.inputWaiting(NreplSession.Role.USER));
-                SwingUtilities.invokeAndWait(ClojureReplCommands::enter);
+                SwingUtilities.invokeAndWait(() -> editor.executeCommand("replEnter"));
                 Map<String, Object> retry = server.next("stdin");
                 assertEquals("unfinished\n", retry.get("stdin"));
                 server.send(FakeNreplServer.reply(retry, Map.of("status", List.of("done"))));
