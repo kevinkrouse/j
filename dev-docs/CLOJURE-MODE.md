@@ -25,7 +25,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 |---|---|---|---|
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
-| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–3 accepted; slice 4 implemented, review pending | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation are in place. Slice 4 adds exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands; the extension suite passes 1,617/1,617. |
+| 3 | 3 — nREPL client and REPL buffer | In progress — slices 1–4 accepted; phase-level acceptance pending | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation are in place. Slice 4 adds exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands; the extension suite passes 1,620/1,620 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Not started | Requires Phase 3. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
@@ -836,6 +836,32 @@ merely narrate the code, restate names or duplicate nearby documentation.
     interrupted without disconnecting. GUI drives in both standard and Vim
     input modes exercised repeated raw reads, blank input and Ctrl-D EOF;
     a Vim drive also replayed code-mode Ctrl-D at a raw-input prompt.
+- **Phase 3, slice 4 — accepted:** exact region/defn/last-form/file source
+  evaluation with captured context, the per-session dialect classification
+  and routing gate, runtime profiles and session verification/declaration
+  commands.
+  - Three sequential independent review pairs and post-repair pairs covered
+    the selection rules, capture race, gate placement, classification and
+    profile persistence. P2 repairs include source-eval need-input tracking
+    (registered on the EDT before the response can arrive, live prompt
+    committed before the raw prompt), unclosed-`comment` and discard-before-
+    head refusals, spaced `cljConnect` option forms, the DIALECT event
+    re-read under session replacement, declared-versus-classified reporting,
+    loopback-normalized profile keys, and order-independent `:refer-clojure`
+    filters whose rename alias is referred only when `comment` is actually
+    referred. The final pairs found no P1/P2.
+  - Accepted P3s: a second concurrent source command can overwrite the
+    tracked source-eval id (recovery via `cljInterrupt`); a source eval's
+    need-input behind a later REPL eval waits for `cljInterrupt`; repeated
+    `:exclude`/`:rename` options, set-literal `:exclude`, `:refer`, multiple
+    `:refer-clojure` clauses and CLJS rename/exclude merging keep
+    conservative behavior.
+  - Verification: 39 focused source/dialect tests pass on the final code;
+    the full suites pass 3,322 core and 1,620 Clojure-extension tests.
+    Live nREPL drives exercised region/defn/last-form/file eval, a
+    `(read-line)` form opening the raw prompt from a source command, and
+    profile persistence across reconnects. Slice 4 is accepted; Phase 3
+    remains open pending phase-level acceptance.
 
 
 ### Phase 1 work slices

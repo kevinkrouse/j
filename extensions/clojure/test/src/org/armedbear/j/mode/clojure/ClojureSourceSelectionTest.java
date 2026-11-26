@@ -57,6 +57,15 @@ class ClojureSourceSelectionTest {
         assertEquals("(live)", defn(renamedCore, renamedCore.indexOf("live")));
         String aliased = "(ns example (:require [clojure.core :as core]))\n(core/comment (live))";
         assertEquals("(live)", defn(aliased, aliased.indexOf("live")));
+        String renameBeforeOnly =
+                "(ns example (:refer-clojure :rename {comment core-comment} :only [comment]))\n(comment (danger))";
+        assertEquals("(comment (danger))", defn(renameBeforeOnly, renameBeforeOnly.indexOf("danger")));
+        String excludeBeforeOnly =
+                "(ns example (:refer-clojure :exclude [comment] :only [comment]))\n(comment (danger))";
+        assertEquals("(comment (danger))", defn(excludeBeforeOnly, excludeBeforeOnly.indexOf("danger")));
+        String excludedRename =
+                "(ns example (:refer-clojure :exclude [comment] :rename {comment c}))\n(c (danger))";
+        assertEquals("(c (danger))", defn(excludedRename, excludedRename.indexOf("danger")));
     }
 
     @Test
@@ -73,6 +82,16 @@ class ClojureSourceSelectionTest {
         assertEquals("'alpha", last(text, text.indexOf(" ;")));
         String incomplete = "(complete) (unfinished";
         assertThrows(IllegalArgumentException.class, () -> last(incomplete, incomplete.length()));
+        String dangling = "(a) #_";
+        assertThrows(IllegalArgumentException.class, () -> last(dangling, dangling.length()));
+        String incompleteDiscard = "(a) #_(b";
+        assertThrows(IllegalArgumentException.class, () -> last(incompleteDiscard, incompleteDiscard.length()));
+        String doubleDiscard = "#_ #_ a b";
+        assertThrows(IllegalArgumentException.class, () -> last(doubleDiscard, doubleDiscard.length()));
+        assertThrows(IllegalArgumentException.class, () -> last(doubleDiscard, doubleDiscard.indexOf("a ") + 1));
+        String prefixed = "#_'x y";
+        assertEquals("y", last(prefixed, prefixed.length()));
+        assertThrows(IllegalArgumentException.class, () -> last(prefixed, prefixed.indexOf("'x") + 2));
     }
 
     @Test

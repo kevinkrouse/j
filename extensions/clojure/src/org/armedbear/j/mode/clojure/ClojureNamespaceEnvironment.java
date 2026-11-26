@@ -127,30 +127,43 @@ final class ClojureNamespaceEnvironment {
 
     private static void parseReferClojure(ClojureForms forms, List<ClojureForms.Value> elements,
             String dialect, Builder builder) {
+        // clojure.core/refer applies filters as a set, not in source order: :only
+        // restricts the refer, :exclude and :rename still remove from it.
+        Boolean onlyComment = null;
+        boolean excludedComment = false;
+        boolean renamedComment = false;
+        String renamedTo = null;
         for (int i = 1; i + 1 < elements.size(); i += 2) {
             String option = keyword(elements.get(i));
             ClojureForms.Value argument = elements.get(i + 1);
             if ("exclude".equals(option) && sequence(argument)) {
                 for (ClojureForms.Value value : expandedValues(forms, argument.form(), dialect))
                     if ("comment".equals(symbol(value)))
-                        builder.coreCommentAvailable = false;
+                        excludedComment = true;
             } else if ("only".equals(option) && sequence(argument)) {
-                builder.coreCommentAvailable = false;
+                boolean listed = false;
                 for (ClojureForms.Value value : expandedValues(forms, argument.form(), dialect))
                     if ("comment".equals(symbol(value)))
-                        builder.coreCommentAvailable = true;
+                        listed = true;
+                onlyComment = listed;
             } else if ("rename".equals(option) && argument.collection('{')) {
                 List<ClojureForms.Value> entries = expandedValues(forms, argument.form(), dialect);
                 for (int j = 0; j + 1 < entries.size(); j += 2) {
                     if ("comment".equals(symbol(entries.get(j)))) {
-                        builder.coreCommentAvailable = false;
+                        renamedComment = true;
                         String renamed = symbol(entries.get(j + 1));
                         if (renamed != null)
-                            builder.refer(renamed, "clojure.core/comment");
+                            renamedTo = renamed;
                     }
                 }
             }
         }
+        if (onlyComment != null)
+            builder.coreCommentAvailable = onlyComment;
+        if (excludedComment || renamedComment)
+            builder.coreCommentAvailable = false;
+        if (renamedTo != null && !excludedComment && !Boolean.FALSE.equals(onlyComment))
+            builder.refer(renamedTo, "clojure.core/comment");
     }
 
     private static final class Requires {
