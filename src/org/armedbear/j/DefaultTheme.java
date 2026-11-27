@@ -271,6 +271,31 @@ public final class DefaultTheme {
                     return new Color(dark ? 0xf778ba : 0xbf3989);
                 if (thing == "heading6")
                     return new Color(dark ? 0x8b949e : 0x6e7781);
+            } else if (mode == "SudokuMode") {
+                // The board: clues bold blue, and the digits you enter
+                // colored by value -- red, orange, yellow, green, blue,
+                // purple, pink, brown, gray -- deep shades on a light
+                // ground, bright ones on a dark one.
+                if (thing == "given")
+                    return new Color(dark ? 0x79c0ff : 0x0550ae);
+                if (thing == "digit1")
+                    return new Color(dark ? 0xef5350 : 0xd32f2f);
+                if (thing == "digit2")
+                    return new Color(dark ? 0xffa726 : 0xf57c00);
+                if (thing == "digit3")
+                    return new Color(dark ? 0xffee58 : 0xbf9300);
+                if (thing == "digit4")
+                    return new Color(dark ? 0x66bb6a : 0x2e7d32);
+                if (thing == "digit5")
+                    return new Color(dark ? 0x42a5f5 : 0x1976d2);
+                if (thing == "digit6")
+                    return new Color(dark ? 0xce93d8 : 0x6a1b9a);
+                if (thing == "digit7")
+                    return new Color(dark ? 0xf06292 : 0xd81b60);
+                if (thing == "digit8")
+                    return new Color(dark ? 0xa1887f : 0x8d6e63);
+                if (thing == "digit9")
+                    return new Color(dark ? 0x9e9e9e : 0x757575);
             } else if (mode == "HtmlMode") {
                 if (thing == "tag")
                     return new Color(0, 0, 153);
@@ -532,10 +557,12 @@ public final class DefaultTheme {
                 if (thing == "directory")
                     return Font.BOLD;
                 if (thing == "marked")
-                    return Font.BOLD;
-                // A name git ignores, shown.
+                    return Font.BOLD; // A name git ignores, shown.
                 if (thing == "ignored")
                     return Font.ITALIC;
+            } else if (mode == "SudokuMode") {
+                if (thing == "given")
+                    return Font.BOLD;
             } else if (mode == "TclMode") {
                 if (thing == "brace")
                     return Font.BOLD;

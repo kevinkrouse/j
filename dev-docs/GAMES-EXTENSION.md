@@ -1,0 +1,449 @@
+# Games extension: design plan
+
+A new extension, `games`, that adds playable games to j. It is written in
+**Clojure**, compiled ahead-of-time to JVM bytecode, and packaged exactly like
+the other extensions under `extensions/`. The first game is **Sudoku**.
+
+This is the design: how a Clojure extension plugs into j's extension system,
+how a game is rendered and driven inside a text editor that has no notion of a
+"board", and what the build has to learn to compile it. The verified facts
+below come from compiling the exact bridge shapes against `build/classes`; the
+traps section records what bit during that verification.
+
+- [Why Clojure, and what it buys](#why-clojure-and-what-it-buys)
+- [The bridge: what j sees](#the-bridge-what-j-sees)
+- [Architecture](#architecture)
+- [Extension layout](#extension-layout)
+- [Clojure↔Java: which construct to use](#clojurejava-which-construct-to-use)
+- [Sudoku: the game](#sudoku-the-game)
+- [Interaction: keys without an input handler](#interaction-keys-without-an-input-handler)
+- [Rendering: a board made of text](#rendering-a-board-made-of-text)
+- [Build integration](#build-integration)
+- [Testing](#testing)
+- [Traps](#traps)
+- [Phased plan](#phased-plan)
+
+## Why Clojure, and what it buys
+
+Sudoku's interesting half — generation, solving, uniqueness checking,
+difficulty rating — is pure, recursive, backtracking-heavy logic over small
+immutable data. That is the shape Clojure is good at and Java is verbose at.
+The other half — a `Buffer`, a `Mode`, a keymap, a formatter — is j's fixed
+Java surface that has to be named and subclassed exactly.
+
+The design keeps those halves apart:
+
+- **Pure Clojure** (`core.clj`, `render.clj`): no `org.armedbear.j` imports.
+  Board representation, generation, solving, validation, and board→text
+  rendering. Testable with `clojure.test` on a bare JVM, no editor.
+- **Thin Java-named glue** (`extension.clj`, `mode.clj`, `buffer.clj`):
+  `gen-class` shells that extend/implement j's types and delegate to the pure
+  namespaces. This is the only code that touches `Editor`, `Buffer`, `KeyMap`.
+
+The pure half is where the game lives; the glue is where it meets the editor.
+A second game later reuses the same glue shape and brings its own pure core.
+
+## The bridge: what j sees
+
+j discovers extensions with `java.util.ServiceLoader` from jars under
+`lib/extensions/<name>/`, each in its own `URLClassLoader` (see
+`org.armedbear.j.extension.Extensions`). A Clojure extension is invisible to
+that mechanism *unless* it is AOT-compiled: `ServiceLoader` reads
+`META-INF/services/...` from the jar and `Class.forName`s the named class, so
+the class must exist as bytecode in the jar. Clojure's REPL/`load` model does
+not produce that; `gen-class` does.
+
+Three verified properties make the whole thing work:
+
+1. **`gen-class` emits a stable-named class** that can `:extends` a Java class
+   and `:implements` a Java interface, with the super constructor called
+   correctly. `org.armedbear.j.game.SudokuMode extends AbstractMode` with a
+   `(int, String)` super call works from Clojure (Clojure primitives are
+   `long`/`double`, so the ctor signature is `[long String]` and `-init`
+   narrows to the super's `int`).
+2. **`gen-class` exposes `public static` methods** — exactly the shape
+   `CommandTable.registerCommand(name, owner, methodName)` and `Command.run`
+   reflect on. A `^{:static true}` method on a `gen-class` is a real static
+   that core can invoke with no instance.
+3. **The class's static initializer loads its namespace.** Top-level `def`s
+   are bound by the time any `gen-class` method runs, so a command can read
+   game state and call sibling functions without a separate `require`. (A
+   bare `deftype` does *not* do this — see [Traps](#traps).)
+
+At runtime the extension's `URLClassLoader` contains `j-games.jar` **and**
+the Clojure jars staged beside it, with core's loader as parent. So
+`clojure.lang.*` resolves, core classes resolve, and the games classes
+resolve — all from one loader, with no core dependency on Clojure.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph boot["Startup (cheap)"]
+        SL["ServiceLoader<br/>META-INF/services"] --> GE["GamesExtension<br/>:implements Extension"]
+        GE -->|registerCommand| CT["CommandTable"]
+        GE -->|register ModeProvider| ML["ModeList"]
+    end
+
+    subgraph run["User runs :sudoku"]
+        CT -->|reflect static| CMD["GamesExtension.sudoku()"]
+        CMD -->|new| SB["SudokuBuffer<br/>:extends Buffer (read-only)"]
+        CMD -->|setMode| SM["SudokuMode<br/>:extends AbstractMode"]
+        SB -->|pure| CORE["sudoku.core<br/>generate / solve / validate"]
+        SB -->|pure| RND["sudoku.render<br/>board → text + cell map"]
+        RND -->|setText| SB
+        SB -->|repaint| DISP["Display"]
+    end
+
+    subgraph keys["Key handling (no InputHandler)"]
+        KE["JEvent"] -->|getKeyMapForMode| KM["SudokuMode keymap"]
+        KM -->|digit / hjkl / n| CMD2["sudoku commands"]
+        CMD2 -->|mutate state| SB
+        CMD2 -->|re-render| RND
+    end
+```
+
+The buffer is the single source of truth for game state. Every command reads
+and mutates the Clojure state held in the buffer, re-renders the board to
+text via the pure render namespace, and calls `setText` + `repaint`. The
+editor caret is parked on the current cell's text position; the buffer asks
+for a block caret, so the caret itself marks the cursor cell.
+
+## Extension layout
+
+Mirrors the existing extensions (`mail`, `scheme`, `abcl`): a `deps.edn`, a
+`src` tree under `org/armedbear/j/game/`, a `META-INF/services` pair, and a
+`test` tree.
+
+```
+extensions/games/
+  deps.edn                              # org.clojure/clojure only
+  games.iml                             # IDEA module, like the others
+  src/
+    META-INF/services/
+      org.armedbear.j.extension.Extension        # → org.armedbear.j.game.GamesExtension
+      org.armedbear.j.extension.ModeProvider     # → org.armedbear.j.game.GamesModes
+    org/armedbear/j/game/
+      extension.clj        # GamesExtension  (gen-class implements Extension)
+      modes.clj            # GamesModes      (gen-class implements ModeProvider)
+      sudoku/
+        core.clj           # PURE: board, generate, solve, validate, difficulty
+        render.clj         # PURE: board → lines + cell→(line,col) + styles
+        mode.clj           # SudokuMode      (gen-class extends AbstractMode)
+        buffer.clj         # SudokuBuffer    (gen-class extends Buffer)
+  test/
+    src/
+      org/armedbear/j/game/sudoku/
+        core_test.clj      # clojure.test: pure logic
+        render_test.clj    # clojure.test: board→text invariants
+        ModeWiringTest.java   # JUnit: mode registers, keymap binds
+        BufferRenderTest.java # JUnit: buffer renders, read-only, caret snap
+```
+
+The namespace name equals the file path under `src` (e.g.
+`src/org/armedbear/j/game/sudoku/core.clj` → `org.armedbear.j.game.sudoku.core`),
+which is what the build's namespace discovery relies on. `:gen-class :name`
+matches the namespace so the emitted `.class` lands where the package
+convention expects.
+
+## Clojure↔Java: which construct to use
+
+Verified against `build/classes`:
+
+| Need | Construct | Why |
+|---|---|---|
+| Implement an interface (`Extension`, `ModeProvider`, `Opener`) | `gen-class :implements` | Stable name for `ServiceLoader`; static methods for commands. `deftype` also works but has no static-method story. |
+| Extend a class (`Buffer`, `AbstractMode`) | `gen-class :extends` | Only `gen-class`/`proxy` can extend a class; `gen-class` gives a **stable name**, which `AbstractMode` needs because preferences key on the class's simple name (`SudokuMode.files` style). |
+| Extend a class with an unstable name | `proxy` | Works, but the generated name (`...proxy$org.armedbear.j.AbstractMode$ff19274a`) breaks preference keying and stack traces. Avoid for anything user-facing. |
+| Pure data / value types in the game core | `deftype` or plain maps/vectors | No J superclass; use whatever reads best. |
+
+Rule of thumb: **anything j names, `gen-class`.** The pure core uses ordinary
+Clojure data.
+
+## Sudoku: the game
+
+### Board representation (pure)
+
+An 81-element vector, index `= row*9 + col`, value `0` for empty and `1..9`
+otherwise. Everything else derives from it:
+
+- `solution` — a full, valid 81-vector.
+- `givens` — the set of indices that are clues (never editable).
+- `notes` — a map `index → #{candidates}` for pencil marks (phase 2).
+- `cursor` — the current cell index.
+- `difficulty` — `:easy :medium :hard :expert`.
+- `history` — a stack of prior states for in-game undo (`u`), independent of
+  j's text undo (which `setText` resets anyway).
+
+### Generation
+
+1. Fill a solved grid by backtracking with a **randomized digit order** per
+   cell, so boards vary.
+2. Dig holes: remove cells one at a time (random order), and after each
+   removal **count solutions**; keep the removal only if the puzzle still has
+   exactly one solution. Stop at the target clue count for the difficulty.
+3. Difficulty is the target clue count plus, in phase 2, the depth of the
+   solving techniques required (naked/hidden singles vs. pairs/trials).
+
+Counting solutions with an early cutoff at 2 keeps generation fast: the
+uniqueness test never explores the full space once two solutions are found.
+
+### Validation
+
+A move is legal if the digit doesn't repeat in the cell's row, column, or
+3×3 box among the *committed* digits. Conflicts are not blocked (the player
+may want to see them); they are **highlighted** by the formatter. The puzzle
+is solved when every cell matches the solution.
+
+## Interaction: keys without an input handler
+
+j's `Editor.getInputHandler()` only recognizes `editMode == "vim"`, so an
+extension cannot install a custom `InputHandler`. The game therefore uses the
+**mode keymap**, which `handleKeyMapEvent` consults for every buffer via
+`buffer.getKeyMapForMode() → mode.getKeyMap(buffer)`.
+
+The buffer is **read-only**. Clojure cannot set the protected `readOnly`
+field (the Reflector only reaches public members), so `SudokuBuffer`
+overrides the `isReadOnly()` method to return `true` instead. This is
+load-bearing and verified: `Editor.checkReadOnly()` calls `buffer.isReadOnly()`,
+so an unmapped keystroke falls through to `dispatchKeyTyped`'s insert path,
+hits `insertNormalChar → checkReadOnly()`, and is blocked — a stray letter
+can never corrupt the board. Programmatic writes are unaffected: `setText`
+has no read-only guard, so the game still re-renders freely. Every key the
+game wants is bound explicitly in `SudokuMode.setKeyMapDefaults`.
+
+| Key | Command | Effect |
+|---|---|---|
+| `↑ ↓ ← →` / `k j h l` | `sudokuUp/Down/Left/Right` | Move cursor cell (wraps within the grid) |
+| `1`–`9` | `sudokuSetCell(n)` | Enter digit at cursor if legal |
+| `0` / `Space` / `⌫` / `Delete` | `sudokuErase` | Clear the cell (if not a given) |
+| `n` | `sudokuNew` | New game, default difficulty |
+| `:sudoku easy\|medium\|hard\|expert` | `sudoku(String)` | New game at a difficulty |
+| `u` | `sudokuUndo` | Undo last move (game history) |
+| `r` | `sudokuRedo` | Redo last undo move (game history) |
+| `h` (phase 2) | `sudokuHint` | Fill/reveal one cell |
+| `?` | `sudokuHelp` | Open the transient help popup |
+
+Digit entry uses the keymap's argument form: `mapKey('1', "sudokuSetCell(1)")`.
+`KeyMapping.createKeyMapping` splits the `(...)` into the command's parameter,
+and `Editor.parseCommand` hands it to the static method as a `String`. One
+command, nine bindings — no nine near-identical methods.
+
+Movement is by **cell**, not character: the command computes the target cell's
+text position from the render's cell map and moves the caret there. Arrow keys
+are `KEY_PRESSED` events bound in the mode keymap, so they never reach the
+buffer's normal character-wise caret motion.
+
+## Rendering: a board made of text
+
+j renders buffers as text lines through a `Formatter` that emits
+`LineSegment`s. The board is drawn with Unicode box-drawing characters,
+three cells wide and three rows tall per block, empty cells as `·` —
+14 lines, 25 columns:
+
+```
+┌───────┬───────┬───────┐
+│ 5 3 · │ 7 · · │ · · · │
+│ 6 · · │ · · · │ · · · │
+│ 6 · · │ · · 1 │ 9 · 5 │
+├───────┼───────┼───────┤
+```
+
+Cell `(r, c)`'s digit sits at line `2 + 4*(r/3) + r%3`, column
+`2 + 2*c + 2*(c/3)` (the block borders shift the columns).
+
+`sudoku.render` is pure and returns, for a board state:
+
+- `lines` — the strings to `setText`.
+- `cell-pos` — a map `cell-index → [line col]` of the character the cursor
+  sits on, so movement commands can park the caret.
+- `cell-style` — a map `cell-index → style` (`:given`, the digit itself for
+  a user entry, `:conflict`, `:cursor`, or `:empty`), consumed by the
+  formatter.
+
+`SudokuMode.getFormatter` returns a formatter whose `formatLine` consults
+`cell-style` by `(line, col)` and colors accordingly: givens in one bold
+face, user digits colored **by value** — 1 red, 2 orange, 3 yellow, 4
+green, 5 blue, 6 purple, 7 pink, 8 brown, 9 gray. Each digit value is its
+own format (10..18) with its own face (`digit1..digit9`), resolved
+through the format table like any mode's colors: the theme's
+`SudokuMode.color.digit6`, then `color.digit6`, then `DefaultTheme`'s
+built-in light and dark variants — the same mechanism BinaryMode's byte
+colors use, so a theme can override any single digit's color with no
+code. The formatter caches its table in the superclass through
+`Formatter.cachedFormatTable`/`setCachedFormatTable` — the same field
+`Formatter.reset()` nulls on every theme change, so the board recolors
+with the new theme; the accessors exist because a Clojure `gen-class`
+subclass cannot assign the protected field itself (Reflector is
+public-only), and `Formatter(Buffer)` plays the same role for the buffer
+field every inherited color reads. A
+conflict takes the error color on a light-red ground:
+`Formatter.getBackground(int)` (null by default) is a core hook
+`Display.drawText` fills under a run before drawing it, and the formatter
+answers with the error color washed 75% toward the background for the
+conflict format, which covers the whole cell. The cursor is not a format:
+`SudokuBuffer` overrides
+`getCaretShape()` to return `BLOCK`, so the caret itself covers the cursor
+cell and redraws its digit inverted. That hook is new in core:
+`Buffer.getCaretShape()` (null by default, "use the input handler's") is
+consulted by `Display.caretShape()` before the handler fallback — a buffer
+that drives its own cursor can ask for a block caret without an
+`InputHandler`.
+
+The box-drawing characters are drawn as geometry, not font glyphs, the way
+kitty does it: `Display.drawBoxCell` fills rectangles from the cell edges
+to the cell center for the arms each of the eleven light box characters
+(U+2500–U+253C) connects, so vertical bars abut across rows and junctions
+meet exactly — font glyphs leave gaps. A box cell takes one fixed cell
+(like a control character) in `drawText`, `measureLine`, and the block
+caret's glyph redraw, so every measurement agrees.
+
+Re-render is whole-board: a 9×9 board is 14 lines and trivial to rebuild.
+Each command calls `render` → `setText` → `repaint`. `setText` resets the
+buffer's modified/undo state, which is fine — game undo is internal.
+
+## Build integration
+
+`bb extensions` today compiles each extension with `javac` and copies a fixed
+set of resources. A Clojure extension needs an AOT step instead of `javac`.
+Changes to `build.clj`:
+
+1. **Detect Clojure.** An extension is Clojure if `src/**/*.clj` is non-empty.
+   Branch in `extensions`: Clojure → `clojure-aot!`; otherwise the existing
+   `javac-against!`. (A games extension has no `.java`, so the branch avoids
+   running `javac` on an empty source set.)
+
+2. **`clojure-aot!` helper.** Shell to a real `java` (babashka's Sci cannot
+   `compile`) with the classpath assembled from core classes + the extension's
+   Clojure deps, mirroring how `run` shells to `java`:
+
+   ```clojure
+   (defn- clojure-namespaces [src]
+     "ns symbols from .clj files under src: path → dotted ns."
+     (->> (fs/glob src "**.clj")
+          (map (fn [f]
+                 (-> (fs/relativize (fs/path src) (fs/path f))
+                     str
+                     (clojure.string/replace #"\.clj$" "")
+                     (clojure.string/replace "/" "."))))
+          sort))
+
+   (defn- clojure-aot! [{:keys [src classes basis]}]
+     (let [cp (join-paths (concat [(abs-path classes-dir)]   ; core classes
+                                  (lib-jars basis)            ; clojure + deps
+                                  [(abs-path classes)]))
+           nss (clojure-namespaces src)]
+       (b/shell "java" "-cp" cp
+                "-Dclojure.compile.path" (abs-path classes)
+                "clojure.main" "-e"
+                (str "(doseq [n '" nss "] (compile n))"))))
+   ```
+
+   `compile` loads each namespace's dependencies, so order among the
+   extension's own namespaces doesn't matter. The `META-INF/services` copy,
+   the `b/jar`, and the `lib-jars` staging loop all stay as they are — the
+   Clojure jars land beside `j-games.jar` and the extension's loader picks
+   them up at runtime.
+
+3. **`check-core` guard.** Add the games packages to `extension-packages` so
+   core can never reference them:
+   `"game"` in the `j` vector, which yields `org/armedbear/j/game/` and
+   `org.armedbear.j.game.`. (Games classes live in `build/extensions/games`,
+   not `build/classes`, so this is defensive and consistent with the other
+   extensions.)
+
+4. **`bb fmt`.** `fmt-paths` globs the repo root only, so extension `.clj`
+   is currently unformatted. Extend it to include `extensions/**/*.clj` so
+   `bb fmt` / `bb fmt-check` cover the Clojure sources.
+
+5. **`bb deps` / flake.** No new toolchain: `java` (JDK 25) and the Clojure
+   jars from Maven Central are enough. `deps.edn` names `org.clojure/clojure`
+   (1.12.x) and the `central` repo, exactly like `abcl/deps.edn` names ABCL.
+
+## Testing
+
+Two layers, matching the two halves:
+
+- **Pure logic — `clojure.test`.** `core_test.clj` and `render_test.clj` run
+  on a bare JVM with no editor: generation always yields a valid full grid;
+  every generated puzzle has exactly one solution; the solver solves what the
+  generator makes; validation flags row/column/box conflicts; render produces
+  a fixed line count and a cell map covering all 81 cells. Run via a
+  `clojure-test!` build step (a `clojure.main` that calls
+  `clojure.test/run-all-tests` and exits non-zero on failure), invoked from
+  `test-extensions` when the extension has `test/**/*_test.clj`.
+
+- **Glue — JUnit, on the existing harness.** `ModeWiringTest` and
+  `BufferRenderTest` use `EditorHarness` like the other extension tests: the
+  mode registers under "Sudoku", its keymap binds the digits and movement
+  keys, the buffer is read-only, `setText` produces the expected board, and
+  the caret snaps to the right cell position. These prove the `gen-class`
+  bridge actually wires into j, which the pure tests cannot.
+
+## Traps
+
+Verified during the bridge probes; each is a real failure mode:
+
+- **`deftype` referencing top-level `def`s throws `Var$Unbound`** at runtime
+  unless the namespace's `__init` is loaded first. `gen-class` avoids this:
+  its static initializer loads the namespace, so a `gen-class` command can
+  read top-level state immediately. This is the reason the glue uses
+  `gen-class`, not `deftype`.
+- **`gen-class` super-constructor types are `long`/`double`, not `int`.**
+  `AbstractMode(int, String)` must be declared `[long String]` in
+  `:constructors` and narrowed inside `-init` (`[(int id) name]`), or you
+  get `method 'void <init>()' not found` / "Only long and double primitives
+  are supported".
+- **`proxy` names are unstable.** They work but break preference keying
+  (`AbstractMode` keys preferences on the class's simple name) and stack
+  traces. Use `gen-class` for anything j or the user names.
+- **No `InputHandler` for extensions.** `getInputHandler()` is hardcoded to
+  `editMode == "vim"`. Setting `editMode=games` yields `null` and an
+  "unknown editMode" log line. Drive input through the mode keymap instead.
+- **Read-only is what makes stray keys safe — but set it by overriding
+  `isReadOnly()`, not the field.** Clojure's `set!` cannot reach the
+  protected `readOnly` field (Reflector is public-only). Override the method;
+  `checkReadOnly()` calls it. `setText` has no guard, so the game still
+  writes its own board.
+- **Caret stays a bar — unless the buffer says otherwise.** No
+  `InputHandler` means `Display.caretShape()` returns `BAR`. `Buffer` now
+  has a `getCaretShape()` hook (null = the handler's); `SudokuBuffer`
+  returns `BLOCK` and the caret covers the cursor cell.
+- **`setDot` does not move the painted caret.** The caret's column is a
+  `Display` field (`caretCol`) that every core caret command syncs with
+  `Editor.moveCaretToDotCol()` after moving the dot. A buffer that parks
+  the caret itself must call it too, or the block caret stays where it was
+  drawn while the dot moves invisibly.
+- **`bb` cannot AOT-compile.** Babashka is a Sci interpreter with no
+  `compile`. The AOT step must shell to a real `java` with Clojure on the
+  classpath.
+- **`bb fmt` misses extension Clojure** until `fmt-paths` is widened.
+
+## Phased plan
+
+**Phase 1 — skeleton + playable board (the vertical slice).**
+1. `extensions/games/deps.edn` (Clojure), `META-INF/services` pair.
+2. `extension.clj` (`GamesExtension`) registering the `sudoku` command and
+   the mode provider; `modes.clj` (`GamesModes`).
+3. `sudoku/core.clj`: board vector, valid-solution generator, unique-solution
+   digger, validation.
+4. `sudoku/render.clj`: board → lines + cell map + styles.
+5. `sudoku/mode.clj` (`SudokuMode`): keymap (digits, movement, new, erase),
+   formatter (cell colors).
+6. `sudoku/buffer.clj` (`SudokuBuffer`): holds state, read-only, render +
+   caret snap; `sudoku()` command opens/activates it.
+7. Build: `clojure-aot!`, `check-core` guard, `fmt-paths` widening.
+8. Tests: pure `clojure.test` for core/render; JUnit glue tests for wiring.
+
+**Phase 2 — depth.**
+- Pencil-mark notes (`notes` map, `n`-toggle, render notes in-cell).
+- Hint (`h`) and reveal; conflict auto-clear option.
+- Difficulty by solving-technique depth, not just clue count.
+- In-game timer and best-times per difficulty (persisted under
+  `~/.config/j/games/sudoku/`).
+- `sudokuHelp` overlay.
+
+**Phase 3 — more games.**
+- Generalize the glue: a `GameBuffer`/`GameMode` base shape and a game
+  registry, so the next game (2048, Minesweeper) is a new pure core +
+  render + a keymap, reusing the buffer/mode/extension scaffolding.
