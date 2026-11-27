@@ -2582,50 +2582,14 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         return (c < 0x20 && c != '\t') || c == 0x7F;
     }
 
-    // The light box-drawing characters, as the arms that meet at the cell's
-    // center: bit 0 up, 1 right, 2 down, 3 left. Heavy and double variants
-    // are left to the font; the light set is what boards and tables draw.
-    private static int boxArms(char c) {
-        return switch (c) {
-            case '\u2500' -> 0b1010; // ─
-            case '\u2502' -> 0b0101; // │
-            case '\u250C' -> 0b0110; // ┌
-            case '\u2510' -> 0b1100; // ┐
-            case '\u2514' -> 0b0011; // └
-            case '\u2518' -> 0b1001; // ┘
-            case '\u251C' -> 0b0111; // ├
-            case '\u2524' -> 0b1101; // ┤
-            case '\u252C' -> 0b1110; // ┬
-            case '\u2534' -> 0b1011; // ┴
-            case '\u253C' -> 0b1111; // ┼
-            default -> 0;
-        };
-    }
-
+    // Box drawing drawn as geometry, not font glyphs: see BoxDrawing. A box
+    // cell takes one fixed cell, like a control, so every measurement agrees.
     static boolean isBoxCell(char c) {
-        return boxArms(c) != 0;
+        return BoxDrawing.isBox(c);
     }
 
-    // Box drawing drawn as geometry, not font glyphs (the way kitty does
-    // it): each arm is a rectangle from the cell edge to the center, so
-    // bars reach the cell edges and junctions meet exactly -- font glyphs
-    // leave gaps between rows and at corners. A box cell takes one fixed
-    // cell, like a control, so every measurement agrees.
     private void drawBoxCell(Graphics2D g2d, char c, double x, int y) {
-        final int arms = boxArms(c);
-        final int cell = controlAdvance();
-        final int left = (int) Math.round(x);
-        final int t = Math.max(1, charHeight / 16);
-        final int cx = left + cell / 2;
-        final int cy = y + charHeight / 2;
-        if ((arms & 1) != 0)
-            g2d.fillRect(cx - t / 2, y, t, cy - y);
-        if ((arms & 2) != 0)
-            g2d.fillRect(cx, cy - t / 2, left + cell - cx, t);
-        if ((arms & 4) != 0)
-            g2d.fillRect(cx - t / 2, cy, t, y + charHeight - cy);
-        if ((arms & 8) != 0)
-            g2d.fillRect(left, cy - t / 2, cx - left, t);
+        BoxDrawing.draw(g2d, c, (int) Math.round(x), y, controlAdvance(), charHeight);
     }
 
     // The picture for a control: U+2400 + code, DEL as U+2421.
@@ -2751,6 +2715,13 @@ public final class Display extends JComponent implements ActionListener, FocusLi
                 ++i;
                 continue;
             }
+            if (isBoxCell(textArray[i])) {
+                // No shade, but the same fixed cell drawText gives it, so
+                // the walk stays aligned with where the glyphs land.
+                x += controlAdvance();
+                ++i;
+                continue;
+            }
             // Mirror drawText's run boundaries, so an endsOnColumn run's
             // share of the whole width lines up with where it is drawn.
             final boolean onColumn = formatter.endsOnColumn(formatterFormat(format));
@@ -2760,6 +2731,7 @@ public final class Display extends JComponent implements ActionListener, FocusLi
             } while (i < totalChars
                     && formatArray[i] == format
                     && !isControlCell(textArray[i])
+                    && !isBoxCell(textArray[i])
                     && (i != breakCol || onColumn));
             final Font font = fontFor(formatter.getStyle(formatterFormat(format)));
             GlyphVector gv = glyphs(font, frc, textArray, start, i);
@@ -2949,11 +2921,11 @@ public final class Display extends JComponent implements ActionListener, FocusLi
     private double plainTextWidth;
 
     // How wide textArray's first end characters are in the plain font. A
-    // control takes its fixed cell, not its glyph's advance, so that an
-    // endsOnColumn run's share agrees with how the cell is drawn.
+    // control or box cell takes its fixed cell, not its glyph's advance, so
+    // that an endsOnColumn run's share agrees with how the cell is drawn.
     private double plainWidth(FontRenderContext frc, char[] textArray, int end) {
         for (int c = 0; c < end; c++)
-            if (isControlCell(textArray[c]))
+            if (isControlCell(textArray[c]) || isBoxCell(textArray[c]))
                 return plainWidthWithControls(frc, textArray, end);
         final String text = new String(textArray, 0, end);
         if (!text.equals(plainText) || !frc.equals(plainFrc)) {
@@ -2964,19 +2936,19 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         return plainTextWidth;
     }
 
-    // The plain width with controls as fixed cells: per run of ordinary
-    // characters, plus a cell for each control.
+    // The plain width with controls and box cells as fixed cells: per run
+    // of ordinary characters, plus a cell for each.
     private double plainWidthWithControls(FontRenderContext frc, char[] textArray, int end) {
         double total = 0;
         int i = 0;
         while (i < end) {
-            if (isControlCell(textArray[i])) {
+            if (isControlCell(textArray[i]) || isBoxCell(textArray[i])) {
                 total += controlAdvance();
                 ++i;
                 continue;
             }
             final int start = i;
-            while (i < end && !isControlCell(textArray[i]))
+            while (i < end && !isControlCell(textArray[i]) && !isBoxCell(textArray[i]))
                 ++i;
             total += glyphs(plainFont, frc, textArray, start, i).getLogicalBounds().getWidth();
         }
