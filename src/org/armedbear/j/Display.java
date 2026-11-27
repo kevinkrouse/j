@@ -1293,6 +1293,12 @@ public final class Display extends JComponent implements ActionListener, FocusLi
             drawControlCell(g2d, c, x, y, style, editor.getFormatter().getBackgroundColor());
             return;
         }
+        if (isBoxCell(c)) {
+            // The same geometry, in the caret's inverted foreground.
+            g2d.setColor(editor.getFormatter().getBackgroundColor());
+            drawBoxCell(g2d, c, x, y);
+            return;
+        }
         g2d.setColor(editor.getFormatter().getBackgroundColor());
         g2d.setFont(fontFor(style));
         g2d.drawChars(textArray, caretCol, caretSpan(), x, baseline(y, style));
@@ -1339,6 +1345,9 @@ public final class Display extends JComponent implements ActionListener, FocusLi
     }
 
     private InputHandler.CaretShape caretShape() {
+        final InputHandler.CaretShape fromBuffer = editor.getBuffer().getCaretShape();
+        if (fromBuffer != null)
+            return fromBuffer;
         final InputHandler handler = editor.getInputHandler();
         return handler == null ? InputHandler.CaretShape.BAR : handler.getCaretShape();
     }
@@ -2573,6 +2582,52 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         return (c < 0x20 && c != '\t') || c == 0x7F;
     }
 
+    // The light box-drawing characters, as the arms that meet at the cell's
+    // center: bit 0 up, 1 right, 2 down, 3 left. Heavy and double variants
+    // are left to the font; the light set is what boards and tables draw.
+    private static int boxArms(char c) {
+        return switch (c) {
+            case '\u2500' -> 0b1010; // ─
+            case '\u2502' -> 0b0101; // │
+            case '\u250C' -> 0b0110; // ┌
+            case '\u2510' -> 0b1100; // ┐
+            case '\u2514' -> 0b0011; // └
+            case '\u2518' -> 0b1001; // ┘
+            case '\u251C' -> 0b0111; // ├
+            case '\u2524' -> 0b1101; // ┤
+            case '\u252C' -> 0b1110; // ┬
+            case '\u2534' -> 0b1011; // ┴
+            case '\u253C' -> 0b1111; // ┼
+            default -> 0;
+        };
+    }
+
+    static boolean isBoxCell(char c) {
+        return boxArms(c) != 0;
+    }
+
+    // Box drawing drawn as geometry, not font glyphs (the way kitty does
+    // it): each arm is a rectangle from the cell edge to the center, so
+    // bars reach the cell edges and junctions meet exactly -- font glyphs
+    // leave gaps between rows and at corners. A box cell takes one fixed
+    // cell, like a control, so every measurement agrees.
+    private void drawBoxCell(Graphics2D g2d, char c, double x, int y) {
+        final int arms = boxArms(c);
+        final int cell = controlAdvance();
+        final int left = (int) Math.round(x);
+        final int t = Math.max(1, charHeight / 16);
+        final int cx = left + cell / 2;
+        final int cy = y + charHeight / 2;
+        if ((arms & 1) != 0)
+            g2d.fillRect(cx - t / 2, y, t, cy - y);
+        if ((arms & 2) != 0)
+            g2d.fillRect(cx, cy - t / 2, left + cell - cx, t);
+        if ((arms & 4) != 0)
+            g2d.fillRect(cx - t / 2, cy, t, y + charHeight - cy);
+        if ((arms & 8) != 0)
+            g2d.fillRect(left, cy - t / 2, cx - left, t);
+    }
+
     // The picture for a control: U+2400 + code, DEL as U+2421.
     static char pictureFor(char c) {
         return c == 0x7F ? '\u2421' : (char) (0x2400 + c);
@@ -2752,12 +2807,21 @@ public final class Display extends JComponent implements ActionListener, FocusLi
                 continue;
             }
             ++i;
+            if (isBoxCell(textArray[i - 1])) {
+                // Geometry, not glyphs: the arms reach the cell edges, so
+                // bars join across rows and junctions meet at the center.
+                g2d.setColor(colorOf(formatter, format));
+                drawBoxCell(g2d, textArray[i - 1], x, y);
+                x += controlAdvance();
+                continue;
+            }
             // A run that ends on its column is never broken: its width is the whole run's.
             final boolean onColumn = formatter.endsOnColumn(formatterFormat(format));
             while (i < length
                     && formatArray[i] == format
                     && (i != breakCol || onColumn)
-                    && !isControlCell(textArray[i]))
+                    && !isControlCell(textArray[i])
+                    && !isBoxCell(textArray[i]))
                 ++i;
             if ((format & BAR) != 0) {
                 // The full height of the line, so that a quote's bars join
@@ -2786,6 +2850,14 @@ public final class Display extends JComponent implements ActionListener, FocusLi
             if ((format & HIDDEN) != 0) {
                 x += width; // The bar in the character's room.
                 continue;
+            }
+            // A format may ask for its own background, drawn under the
+            // run: an error cell's light red, say.
+            final Color runBackground = formatter.getBackground(formatterFormat(format));
+            if (runBackground != null) {
+                g2d.setColor(runBackground);
+                g2d.fillRect((int) x, y, (int) Math.ceil(width), charHeight);
+                g2d.setColor(textColor != null && (format & HOVER) == 0 ? textColor : colorOf(formatter, format));
             }
             if ((style & TextStyle.BOLD) != 0) {
                 if (boldFont == plainFont) {
@@ -2830,7 +2902,13 @@ public final class Display extends JComponent implements ActionListener, FocusLi
                 ++i;
                 continue;
             }
-            while (i < limit && formatArray[i] == format && !isControlCell(textArray[i]))
+            if (isBoxCell(textArray[startCol])) {
+                // One fixed cell, as drawText draws it.
+                totalWidth += controlAdvance();
+                ++i;
+                continue;
+            }
+            while (i < limit && formatArray[i] == format && !isControlCell(textArray[i]) && !isBoxCell(textArray[i]))
                 ++i;
             if ((format & (HIDDEN | BAR)) == HIDDEN)
                 continue;

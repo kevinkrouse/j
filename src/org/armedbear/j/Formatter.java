@@ -40,6 +40,20 @@ public abstract class Formatter {
 
     protected LineSegmentList segmentList = new LineSegmentList();
 
+    public Formatter() {}
+
+    public Formatter(Buffer buffer) {
+        this.buffer = buffer;
+    }
+
+    public FormatTable cachedFormatTable() {
+        return formatTable;
+    }
+
+    public void setCachedFormatTable(FormatTable formatTable) {
+        this.formatTable = formatTable;
+    }
+
     public abstract LineSegmentList formatLine(Line line);
 
     public abstract FormatTable getFormatTable();
@@ -259,6 +273,15 @@ public abstract class Formatter {
         if (entry != null)
             return entry.getColor();
         return DefaultTheme.getColor("text");
+    }
+
+    /**
+     * The background a run of this format is drawn on, or null for none:
+     * the line's own background shows through. For a format that marks a
+     * cell rather than a color of text -- an error cell's light red.
+     */
+    public Color getBackground(int format) {
+        return null;
     }
 
     /** The format's TextStyle: bold, italic, underline, strikethrough. */

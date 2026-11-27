@@ -295,7 +295,7 @@
 ;; running
 
 (def ^:private debug-opts
-  ["-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005"])
+  [#_"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005"])
 
 (def ^:private wm-handoff-opts
   "Opens JDK's X11 internals so X11WmHandoff can send the EWMH _NET_WM_MOVERESIZE"
@@ -849,15 +849,16 @@
   "ns symbols from .clj files under src: path -> dotted ns symbol. A `_` in
   a file name stands for a `-` in the namespace (Clojure's own rule: the
   file foo_bar.clj holds foo-bar), so it is mapped back before joining."
-  [src]
-  (->> (fs/glob src "**.clj")
-       (map (fn [f]
-              (let [parts (mapv str (fs/components (fs/relativize (fs/path src) (fs/path f))))]
-                (symbol (str/join "."
-                                  (map (fn [p] (str/replace p "_" "-"))
-                                       (assoc parts (dec (count parts))
-                                              (str/replace (peek parts) #"\.clj$" ""))))))))
-       sort))
+  ([src] (clojure-namespaces src "**.clj"))
+  ([src pattern]
+   (->> (fs/glob src pattern)
+        (map (fn [f]
+               (let [parts (mapv str (fs/components (fs/relativize (fs/path src) (fs/path f))))]
+                 (symbol (str/join "."
+                                   (map (fn [p] (str/replace p "_" "-"))
+                                        (assoc parts (dec (count parts))
+                                               (str/replace (peek parts) #"\.clj$" ""))))))))
+        sort)))
 
 (defn- clojure-aot!
   "Ahead-of-time compile an extension's Clojure namespaces. babashka's Sci
@@ -883,6 +884,27 @@
              (str "-Dclojure.compile.path=" (abs-path classes))
              "clojure.main" "-e"
              (str "(doseq [n '" nss "] (compile n))")))))
+
+(defn- clojure-test!
+  "Run an extension's pure clojure.test tests: the *_test.clj files under
+  its test/src, on a bare JVM -- no editor, no display. The test
+  namespaces see the extension's src on the classpath, so they require
+  the pure namespaces directly. run-tests returns {:fail n :error n};
+  exit non-zero when either is positive."
+  [{:keys [src test-src basis nss]}]
+  (let [cp (join-paths [(abs-path src)
+                        (abs-path test-src)
+                        (lib-jars basis)])]
+    (when (seq nss)
+      (let [{:keys [exit]}
+            (shell {:continue true} "java" "-cp" cp "clojure.main" "-e"
+                   (str "(require 'clojure.test)"
+                        "(let [nss '" (vec nss) "]"
+                        "  (apply require nss)"
+                        "  (let [{:keys [fail error]} (apply clojure.test/run-tests nss)]"
+                        "    (System/exit (if (zero? (+ fail error)) 0 1))))"))]
+        (when-not (zero? exit)
+          (throw (ex-info "clojure tests failed" {})))))))
 
 (defn extensions "Compile and package the extensions under extensions/.
   Each extension is skipped when its jar is at least as new as its sources,
@@ -936,8 +958,13 @@
   (extensions opts)
   (test (dissoc opts :only :changed))
   (doseq [name (extension-names)]
-    (let [{:keys [test-src classes test]} (extension-paths name)
-          clj? (seq (fs/glob (str extensions-dir "/" name "/src") "**.clj"))]
+    (let [{:keys [src test-src classes test]} (extension-paths name)
+          clj? (seq (fs/glob src "**.clj"))
+          ;; The pure half tests itself on a bare JVM, before the glue.
+          clj-tests (when clj? (seq (clojure-namespaces test-src "**_test.clj")))]
+      (when clj-tests
+        (clojure-test! {:src src :test-src test-src :nss clj-tests
+                        :basis (extension-basis name)}))
       (if-let [tests (test-classes test-src)]
         ;; Core's tests too, for their harness and golden-file checks.
         ;; A Clojure extension's classes stay off the app classpath: they
@@ -951,7 +978,8 @@
           (javac-against! {:src-dirs [test-src] :class-dir test :basis basis} cp)
           (copy-test-resources! test-src test)
           (junit! basis cp (class-selectors tests) (str name " extension tests")))
-        (println "no tests found under" test-src))))
+        (when-not clj-tests
+          (println "no tests found under" test-src)))))
   opts)
 
 (def ^:private extension-packages
@@ -960,7 +988,7 @@
   org.armedbear.lisp is allowed; LispShellBuffer names an external Lisp."
   (let [j ["mail" "vcs/cvs" "vcs/p4" "vcs/darcs" "mode/asm" "mode/autoconf"
            "mode/verilog" "mode/vhdl" "mode/objc" "mode/tcl" "mode/scheme"
-           "mermaid"]]
+           "mermaid" "game"]]
     (concat ["org/armedbear/lisp"]
             (for [p j] (str "org/armedbear/j/" p "/"))
             (for [p j] (str "org.armedbear.j." (str/replace p "/" ".") ".")))))

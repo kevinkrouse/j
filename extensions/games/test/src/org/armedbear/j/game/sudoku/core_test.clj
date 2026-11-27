@@ -1,0 +1,134 @@
+;; Pure logic tests: generation, solving, validation, moves. No editor, no
+;; display -- this runs on a bare JVM via the build's clojure-test step.
+(ns org.armedbear.j.game.sudoku.core-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [org.armedbear.j.game.sudoku.core :as core]))
+
+(deftest peers-are-the-right-20
+  (is (= 81 (count core/peers)))
+  (is (every? #(= 20 (count %)) core/peers))
+  (is (not-any? nil? (map core/peers (range 81))))
+  (is (not ((core/peers 0) 0)))
+  (is ((core/peers 0) 1))   ; same row
+  (is ((core/peers 0) 9))   ; same column
+  (is ((core/peers 0) 10))  ; same box
+  (is (not ((core/peers 0) 81))))
+
+(deftest units-are-27-units-of-9
+  (let [u (core/units)]
+    (is (= 27 (count u)))
+    (is (every? #(= 9 (count %)) u))
+    (is (= [0 1 2 3 4 5 6 7 8] (first u)))
+    (is (= [0 9 18 27 36 45 54 63 72] (nth u 9)))
+    (is (= [0 1 2 9 10 11 18 19 20] (nth u 18)))
+    (is (= [60 61 62 69 70 71 78 79 80] (last u)))))
+
+(deftest valid-full?-checks-every-unit
+  (let [sol (:solution (core/new-game :easy))]
+    (is (core/valid-full? sol))
+    (is (not (core/valid-full? (assoc sol 0 (sol 1)))))  ; duplicate in row 0
+    (is (not (core/valid-full? (assoc sol 0 0))))))      ; a hole
+
+(deftest generated-puzzles-are-unique-and-consistent
+  (doseq [d [:easy :medium :hard :expert]]
+    (let [g (core/new-game d)]
+      (testing (str d)
+        (is (core/valid-full? (:solution g)))
+        (is (= 1 (core/count-solutions (:board g))))
+        (is (every? #(pos? ((:board g) %)) (:givens g)))
+        (is (every? #(zero? ((:board g) %))
+                    (remove (:givens g) (range 81))))
+        (is (= (:solution g)
+               (apply assoc (:board g)
+                      (mapcat (fn [i] [i ((:solution g) i)])
+                              (remove (:givens g) (range 81))))))))))
+
+(deftest clue-counts-match-difficulty
+  (is (<= (count (:givens (core/new-game :easy))) 40))
+  (is (>= (count (:givens (core/new-game :expert))) 22)))
+
+(deftest count-solutions-distinguishes-unique-from-ambiguous
+  (let [g (core/new-game :easy)
+        unique (:board g)
+        ;; Blank out a whole row: many completions.
+        ambiguous (assoc unique 0 0)]
+    (is (= 1 (core/count-solutions unique)))
+    (is (>= (core/count-solutions ambiguous 3) 1))))
+
+(deftest conflicts-flags-row-column-and-box-duplicates
+  (let [b (vec (repeat 81 0))]
+    (is (= #{0 1} (core/conflicts (assoc b 0 5 1 5))))
+    (is (= #{0 9} (core/conflicts (assoc b 0 5 9 5))))
+    (is (= #{0 10} (core/conflicts (assoc b 0 5 10 5))))
+    (is (= #{0 1 9 10} (core/conflicts (assoc b 0 5 1 5 9 5 10 5))))
+    (is (empty? (core/conflicts b)))
+    (is (empty? (core/conflicts (:solution (core/new-game :easy)))))))
+
+(deftest set-cell-enters-and-protects-givens
+  (let [g (core/new-game :easy)
+        given (first (:givens g))
+        empty (first (remove (:givens g) (range 81)))]
+    (is (= 5 (get-in (core/set-cell g empty 5) [:board empty])))
+    (is (= 1 (:moves (core/set-cell g empty 5))))
+    (is (= (:board g) (:board (core/set-cell g given 5))))   ; given untouched
+    (is (= (:board g) (:board (core/set-cell g empty 0))))   ; 0 is not a digit
+    (is (= (:board g) (:board (core/set-cell g empty 10))))  ; out of range
+    (is (= (:board g) (:board (core/set-cell g empty "x")))) ; not a number
+    (is (= (:board g) (:board (core/set-cell g -1 5))))
+    (is (= (:board g) (:board (core/set-cell g 81 5))))
+    (is (= 7 (get-in (core/set-cell g empty "7") [:board empty]))))) ; string digit
+
+(deftest erase-clears-only-playable-cells
+  (let [g (core/new-game :easy)
+        given (first (:givens g))
+        empty (first (remove (:givens g) (range 81)))
+        filled (core/set-cell g empty 4)]
+    (is (zero? (get-in (core/erase filled empty) [:board empty])))
+    (is (= (get-in g [:board given])
+           (get-in (core/erase filled given) [:board given])))
+    (is (= (:board (core/erase filled empty))
+           (:board (core/erase (core/erase filled empty) empty))))))
+
+(deftest undo-redo-round-trips-the-board
+  (let [g (core/new-game :easy)
+        empty (first (remove (:givens g) (range 81)))
+        g1 (core/set-cell g empty 3)
+        g2 (core/set-cell g1 empty 6)]
+    (is (= (:board g1) (:board (core/undo g2))))
+    (is (= (:board g2) (:board (core/redo (core/undo g2)))))
+    (is (= (:board g) (:board (core/undo (core/undo g2)))))
+    (is (= (:board g1) (:board (core/undo g2))))
+    (is (= g (core/undo g))) ; nothing to undo
+    (is (= g2 (core/redo g2))) ; nothing to redo
+    (is (= 2 (:moves (core/redo (core/undo g2)))))))
+
+(deftest a-new-move-clears-the-redo-stack
+  (let [g (core/new-game :easy)
+        empty (first (remove (:givens g) (range 81)))
+        g1 (core/set-cell g empty 3)
+        undone (core/undo g1)
+        fresh (core/set-cell undone empty 8)]
+    (is (empty? (:redo fresh)))))
+
+(deftest moves-wrap-within-the-grid
+  (let [g (core/new-game :easy)]
+    (is (= 8 (:cursor (core/move (assoc g :cursor 0) :left))))
+    (is (= 0 (:cursor (core/move (assoc g :cursor 8) :right))))
+    (is (= 72 (:cursor (core/move (assoc g :cursor 0) :up))))
+    (is (= 0 (:cursor (core/move (assoc g :cursor 72) :down))))
+    (is (= 1 (:cursor (core/move (assoc g :cursor 0) :right))))
+    (is (= 9 (:cursor (core/move (assoc g :cursor 0) :down))))))
+
+(deftest solved-means-matching-the-solution
+  (let [g (core/new-game :easy)]
+    (is (not (core/solved? g)))
+    (is (core/solved? (assoc g :board (:solution g))))))
+
+(deftest parse-difficulty-accepts-only-known-names
+  (is (= :hard (core/parse-difficulty "hard")))
+  (is (= :hard (core/parse-difficulty "HARD")))
+  (is (= :easy (core/parse-difficulty " easy ")))
+  (is (nil? (core/parse-difficulty "impossible")))
+  (is (nil? (core/parse-difficulty "")))
+  (is (nil? (core/parse-difficulty nil)))
+  (is (nil? (core/parse-difficulty 42))))

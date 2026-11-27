@@ -728,6 +728,15 @@ public class Buffer extends SystemBuffer {
         return readOnly || forceReadOnly;
     }
 
+    /**
+     * The caret shape this buffer wants, or null for the input handler's.
+     * A buffer that drives its own cursor (a game board, say) can ask for
+     * a block caret without installing an InputHandler.
+     */
+    public InputHandler.CaretShape getCaretShape() {
+        return null;
+    }
+
     private boolean busy;
 
     public synchronized final boolean isBusy() {

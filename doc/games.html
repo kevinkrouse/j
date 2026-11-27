@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+<title>J User's Guide - Games</title>
+<LINK REL="stylesheet" HREF="j.css" TYPE="text/css">
+</head>
+
+<body>
+
+<a href="contents.html">Top</a>
+
+<hr>
+
+<h1>Games</h1>
+
+<hr>
+
+<p>
+  J ships a <a href="extensions.html">games extension</a> that adds
+  playable games. The first is <b>sudoku</b>.
+</p>
+
+<h2>Sudoku</h2>
+
+<p>
+  Type <code>:sudoku</code> to start a game on the easy difficulty, or
+  name a difficulty to pick one:
+</p>
+
+<pre>
+:sudoku easy
+:sudoku medium
+:sudoku hard
+:sudoku expert
+</pre>
+
+<p>
+  The board is drawn in its own read-only buffer. The cursor starts on
+  the first blank cell. Move it from cell to cell, type a digit to enter
+  it, and erase with <code>0</code>, space or backspace. The clues are
+  bold blue; the digits you enter are colored by their value — 1 red, 2
+  orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 pink, 8 brown, 9 gray.
+  A digit that repeats in its row, column or box is shown in red on a
+  light-red ground. The cursor is the block caret: it sits on the cell
+  the game's cursor is on, and the arrow keys and
+  <code>h j k l</code> move it from cell to cell. The puzzle is solved
+  when every cell matches; the status line says so.
+</p>
+
+<table border="1" cellpadding="4" cellspacing="0">
+<tr><th align="left">Key</th><th align="left">Command</th><th align="left">Effect</th></tr>
+<tr><td><code>&larr; &darr; &uarr; &rarr;</code> or <code>h j k l</code></td><td>sudokuLeft, ...</td><td>move the cursor cell (wraps at the edges)</td></tr>
+<tr><td><code>1</code>-<code>9</code></td><td>sudokuSetCell</td><td>enter a digit at the cursor</td></tr>
+<tr><td><code>0</code>, space, backspace, delete</td><td>sudokuErase</td><td>clear the cell (clues cannot be erased)</td></tr>
+<tr><td><code>n</code></td><td>sudokuNew</td><td>a new game at the same difficulty</td></tr>
+<tr><td><code>u</code></td><td>sudokuUndo</td><td>undo the last move</td></tr>
+<tr><td><code>r</code></td><td>sudokuRedo</td><td>redo the last undone move</td></tr>
+<tr><td><code>?</code></td><td>sudokuHelp</td><td>open the help popup</td></tr>
+</table>
+
+<p>
+  The buffer is read-only: keys the game does not bind cannot change the
+  board. The game keeps its own undo history, separate from the editor's.
+</p>
+
+<p>
+  The digit colors have light and dark variants picked from the theme's
+  background. A theme may set any of them outright:
+  <code>SudokuMode.color.digit1</code> through
+  <code>SudokuMode.color.digit9</code> for the entered digits, and
+  <code>SudokuMode.color.given</code> for the clues.
+</p>
+
+</body>
+
+</html>
