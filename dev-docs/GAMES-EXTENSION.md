@@ -291,12 +291,23 @@ that drives its own cursor can ask for a block caret without an
 `InputHandler`.
 
 The box-drawing characters are drawn as geometry, not font glyphs, the way
-kitty does it: `Display.drawBoxCell` fills rectangles from the cell edges
-to the cell center for the arms each of the eleven light box characters
-(U+2500–U+253C) connects, so vertical bars abut across rows and junctions
-meet exactly — font glyphs leave gaps. A box cell takes one fixed cell
-(like a control character) in `drawText`, `measureLine`, and the block
-caret's glyph redraw, so every measurement agrees.
+kitty does it: `BoxDrawing` (called from `Display.drawBoxCell`) fills
+rectangles from the cell edges to the cell center for the arms each line
+and junction connects, so vertical bars abut across rows and junctions
+meet exactly — font glyphs leave gaps. It covers the whole box-drawing
+block (U+2500–U+257F: light, heavy and double lines, dashed and dotted
+lines, rounded corners, diagonals, and every light/heavy arm combination)
+and the block elements (U+2580–U+259F: eighth bands, dithered shades,
+quadrants), mirroring kitty's `box_drawing.py` primitives — a line is
+centered on the cell middle with a thickness by level, a double line is
+two light lines straddling the middle by a gap, a dashed line is a line at
+its level drawn as dashes at a period, and each junction arm carries its
+own level so the mixed light/heavy characters meet correctly. Diagonals
+are antialiased strokes; rounded corners are a rasterized superellipse
+(kitty's rectircle), cached per cell size and mirrored to all four
+corners. A box cell takes one fixed cell (like a control character) in
+`drawText`, `measureLine`, `drawControlShades`, `plainWidth`, and the
+block caret's glyph redraw, so every measurement agrees.
 
 Re-render is whole-board: a 9×9 board is 14 lines and trivial to rebuild.
 Each command calls `render` → `setText` → `repaint`. `setText` resets the
