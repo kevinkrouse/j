@@ -59,6 +59,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljShowMessages">cljShowMessages</a></li>
     <li><a href="commands.html#cljShowOutput">cljShowOutput</a></li>
     <li><a href="commands.html#cljShowRepl">cljShowRepl</a></li>
+    <li><a href="commands.html#cljSwitchNamespace">cljSwitchNamespace</a></li>
     <li><a href="commands.html#cljVerifySession">cljVerifySession</a></li>
     <li><a href="commands.html#closeAll">closeAll</a></li>
     <li><a href="commands.html#closeOthers">closeOthers</a></li>
@@ -942,6 +943,12 @@ Shows the current project's nREPL output console.
 
 <a name="cljShowRepl">cljShowRepl</a><dl><dd>
 Opens the current project's interactive Clojure REPL.
+<br><br></dl><!--<hr>-->
+
+<a name="cljSwitchNamespace">cljSwitchNamespace</a><dl><dd>
+Switches the current project's REPL to the namespace at the caret in a Clojure
+source file. Sets the namespace up first if needed, then changes the REPL
+session's persistent namespace.
 <br><br></dl><!--<hr>-->
 
 <a name="cljVerifySession">cljVerifySession</a><dl><dd>

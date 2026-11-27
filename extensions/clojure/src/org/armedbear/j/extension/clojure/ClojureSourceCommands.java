@@ -3,7 +3,9 @@
 package org.armedbear.j.extension.clojure;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -15,10 +17,10 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
 
 /**
  * The source-evaluation commands ({@code cljEvalRegion}, {@code cljEvalDefn},
- * {@code cljEvalLastExpression}, {@code cljLoadFile}), explicit namespace
- * setup ({@code cljInitializeNamespace}) and the runtime classification
- * commands ({@code cljSetRuntimeProfile}, {@code cljVerifySession},
- * {@code cljSetSessionDialect}).
+ * {@code cljEvalLastExpression}, {@code cljLoadFile}), namespace setup and
+ * switching ({@code cljInitializeNamespace}, {@code cljSwitchNamespace}) and
+ * the runtime classification commands ({@code cljSetRuntimeProfile},
+ * {@code cljVerifySession}, {@code cljSetSessionDialect}).
  *
  * <p>Each source command captures, synchronously on invocation, the exact
  * source snapshot, local file path and name, 1-based line and 0-based editor
@@ -38,7 +40,9 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
  * request and names {@code cljInitializeNamespace}. A file without an
  * {@code ns} form uses the user session's namespace captured at invocation
  * (or, for a session still connecting, observed by its handshake).
- * {@code cljLoadFile} sends its own {@code ns} form and needs no setup.
+ * {@code cljLoadFile} sends its own {@code ns} forms and needs no setup; it
+ * takes a place on the setup chain, and a successful load is evidence for
+ * the namespaces it declares.
  *
  * <p>The dialect gate is atomic at dispatch: the requests go through
  * {@link NreplSession#evalSource} and {@link NreplSession#loadFileSource},
@@ -77,7 +81,10 @@ public final class ClojureSourceCommands {
     /**
      * {@code cljLoadFile}: send the entire current buffer, exactly, through the
      * advertised {@code load-file} operation with its path and name. There is
-     * no eval fallback; a server without the operation is reported.
+     * no eval fallback; a server without the operation is reported. The file's
+     * own {@code ns} forms load with it, so it needs no separate setup; a
+     * successful load is the namespaces' readiness evidence, and later
+     * namespace checks wait for it.
      */
     public static void loadFile() {
         Editor editor = Editor.currentEditor();
@@ -89,14 +96,14 @@ public final class ClojureSourceCommands {
             return;
         ClojureSourceCapture.Captured source = captured.get();
         String label = "Load " + source.filename();
-        // The file's own ns form loads with it: no setup prerequisite, but the
-        // queue keeps its order with source evaluations.
         Target t = target.get();
         Optional<NamespaceSetup> setup = setup(editor, t);
         if (setup.isEmpty())
             return;
-        enqueue(editor, t, setup.get(), label, null, null, t.session().ready(), session -> {
-            // Capabilities are known only once the handshake is done.
+        CompletableFuture<Boolean> finished = new CompletableFuture<>();
+        CompletionStage<NreplSession> prerequisite = setup.get()
+                .beforeLoad(loadDeclarations(source), finished).thenApply(ignored -> t.session());
+        enqueue(editor, t, setup.get(), label, null, finished, prerequisite, session -> {
             if (!session.capabilities().contains("load-file")) {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
@@ -104,6 +111,69 @@ public final class ClojureSourceCommands {
             return session.loadFileSource(NreplSession.Role.USER,
                     source.source(), source.path(), source.filename());
         });
+    }
+
+    /**
+     * The complete {@code ns} form a whole-file load runs last for each
+     * namespace. A namespace whose last declaration is incomplete gets none,
+     * and a {@code .cljs} file, which is refused at dispatch, declares nothing.
+     */
+    static Map<String, String> loadDeclarations(ClojureSourceCapture.Captured source) {
+        Map<String, String> declarations = new LinkedHashMap<>();
+        if (cljsSource(source.path()))
+            return declarations;
+        for (ClojureSourceNamespace.Declared declared : source.declarations()) {
+            if (declared.name() == null)
+                continue;
+            if (declared.complete())
+                declarations.put(declared.name(), declared.form());
+            else
+                declarations.remove(declared.name());
+        }
+        return declarations;
+    }
+
+    /**
+     * {@code cljSwitchNamespace}: make the namespace at the caret the REPL's
+     * persistent namespace. It waits for that namespace's setup gate, then
+     * sends an unscoped {@code in-ns} on the user session, so the session
+     * itself reports the switch.
+     */
+    public static void switchNamespace() {
+        Editor editor = Editor.currentEditor();
+        Optional<ClojureSourceCapture.Captured> captured = capture(editor, ClojureSourceCapture.Kind.NAMESPACE);
+        if (captured.isEmpty())
+            return;
+        ClojureSourceCapture.Captured source = captured.get();
+        ClojureSourceNamespace.Declared declared = source.namespace();
+        if (declared == null) {
+            editor.status(source.filename() + " has no ns form; nothing to switch to");
+            return;
+        }
+        Optional<String> refusal = refusal(declared);
+        if (refusal.isPresent()) {
+            editor.status(source.filename() + ": " + refusal.get());
+            return;
+        }
+        if (cljsSource(source.path())) {
+            editor.status(source.filename() + ": ClojureScript namespaces need a selected CLJS session, "
+                    + "which is not supported yet");
+            return;
+        }
+        Optional<Target> target = sourceTarget(editor);
+        if (target.isEmpty())
+            return;
+        Target t = target.get();
+        Optional<NamespaceSetup> setup = setup(editor, t);
+        if (setup.isEmpty())
+            return;
+        String namespace = declared.name();
+        CompletableFuture<Boolean> finished = new CompletableFuture<>();
+        CompletionStage<String> prerequisite = setup.get()
+                .ensureForEval(namespace, declared.form(), finished).thenApply(ignored -> namespace);
+        enqueue(editor, t, setup.get(), "Switch to " + namespace, namespace, finished, prerequisite, name ->
+                t.session().evalSource(NreplSession.Role.USER, new NreplSession.Evaluation(
+                        "(clojure.core/ns-name (clojure.core/in-ns '" + name + "))")));
     }
 
     /**
@@ -278,7 +348,7 @@ public final class ClojureSourceCommands {
             return;
         NreplSession session = t.session();
         String needed = declared == null || cljsSource(source.path()) ? null : declared.name();
-        CompletableFuture<Void> finished = needed == null ? null : new CompletableFuture<>();
+        CompletableFuture<Boolean> finished = needed == null ? null : new CompletableFuture<>();
         CompletionStage<String> prerequisite = needed != null
                 ? setup.get().ensureForEval(needed, declared.form(), finished).thenApply(ignored -> needed)
                 : session.ready().thenApply(ready -> ready.namespace(NreplSession.Role.USER).orElse(null));
@@ -359,7 +429,7 @@ public final class ClojureSourceCommands {
      * atomically at the send itself.
      */
     private static <T> void enqueue(Editor editor, Target target, NamespaceSetup setup, String label, String needed,
-            CompletableFuture<Void> finished, CompletionStage<T> prerequisite, Function<T, NreplSession.Request> send) {
+            CompletableFuture<Boolean> finished, CompletionStage<T> prerequisite, Function<T, NreplSession.Request> send) {
         NreplSession session = target.session();
         CompletableFuture<?> pending = prerequisite.toCompletableFuture();
         if (session.state() != NreplSession.State.READY) {
@@ -375,7 +445,7 @@ public final class ClojureSourceCommands {
         setup.submit(prerequisite, ready -> {
             if (!current(target)) {
                 if (finished != null)
-                    finished.complete(null);
+                    finished.complete(false);
                 editor.status(label + ": connection was replaced; not sent");
                 return;
             }
@@ -384,17 +454,22 @@ public final class ClojureSourceCommands {
                 request = send.apply(ready);
             } catch (RuntimeException failure) {
                 if (finished != null)
-                    finished.completeExceptionally(failure);
+                    finished.complete(false);
                 editor.status(label + ": " + cause(failure) + "; not sent");
                 return;
             }
+            if (request == null) {
+                if (finished != null)
+                    finished.complete(false);
+                return;
+            }
             if (finished != null)
-                request.result().whenComplete((reply, failure) -> finished.complete(null));
-            if (request != null)
-                report(editor, target, request, label);
+                request.result().whenComplete((reply, failure) -> finished.complete(
+                        failure == null && !reply.error() && !reply.interrupted()));
+            report(editor, target, request, label);
         }, failure -> {
             if (finished != null)
-                finished.complete(null);
+                finished.complete(false);
             if (!current(target))
                 editor.status(label + ": connection was replaced; not sent");
             else if (session.ready().toCompletableFuture().isCompletedExceptionally())

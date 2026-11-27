@@ -70,6 +70,8 @@ public final class NreplSession implements AutoCloseable {
     private static final class Peer {
         String id;
         String namespace;
+        long dispatched;   // count of dispatched requests that may move the persistent namespace
+        long namespaceSeq; // dispatch order of the newest applied namespace observation
         String waiting;
         String submittedInputFor; // Preserve the blocked eval if queued stdin fails.
         Dialect dialect = Dialect.UNKNOWN;
@@ -88,6 +90,9 @@ public final class NreplSession implements AutoCloseable {
         boolean error;
         boolean interrupted;
         Set<String> status = Set.of();
+        // Dispatch order for a request whose reply may set the persistent
+        // namespace; an older reply never overwrites a newer observation.
+        long seq = -1;
         final StringBuilder stderr; // namespace setup only: the tail of this request's err stream
         boolean stderrTruncated;
 
@@ -333,7 +338,11 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private Request eval(Role role, Evaluation evaluation, boolean automatic) {
-        return send(role, Operation.EVAL, evalMessage(evaluation), false, automatic, cljsSource(evaluation.file()), false);
+        Map<String, Object> message = evalMessage(evaluation);
+        // Tooling requests never inherit a namespace left by an earlier query or setup.
+        if (role == Role.TOOLING)
+            message.putIfAbsent("ns", "user");
+        return send(role, Operation.EVAL, message, false, automatic, cljsSource(evaluation.file()), false, -1);
     }
 
     private static Map<String, Object> evalMessage(Evaluation evaluation) {
@@ -405,6 +414,12 @@ public final class NreplSession implements AutoCloseable {
      */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
             boolean automatic, boolean cljsSource, boolean setup) {
+        return send(role, operation, message, internal, automatic, cljsSource, setup, -1);
+    }
+
+    /** {@code describeSeq}, when not negative, is the dispatch order a describe's namespace answer counts as. */
+    private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
+            boolean automatic, boolean cljsSource, boolean setup, long describeSeq) {
         Objects.requireNonNull(role);
         Pending item = new Pending(role, operation, message.containsKey("ns"), setup);
         NreplConnection.Request raw;
@@ -448,9 +463,16 @@ public final class NreplSession implements AutoCloseable {
                         if (inputTarget != null)
                             peer.submittedInputFor = inputTarget;
                         peer.waiting = null;
-                    } else if (operation == Operation.LOAD)
+                    } else if (operation == Operation.LOAD) {
                         // JVM load-file suppresses :ns; describe observes the target afterward.
+                        item.seq = ++peer.dispatched;
                         peer.namespace = null;
+                        peer.namespaceSeq = item.seq;
+                    } else if (operation == Operation.EVAL && !item.explicitNamespace) {
+                        item.seq = ++peer.dispatched;
+                    } else if (operation == Operation.DESCRIBE) {
+                        item.seq = describeSeq >= 0 ? describeSeq : peer.dispatched;
+                    }
                 }
             } else {
                 raw = connection.rejected(failure);
@@ -475,7 +497,7 @@ public final class NreplSession implements AutoCloseable {
             else
                 item.result.complete(item.reply());
             if (operation == Operation.LOAD && raw.accepted() && state == State.READY)
-                describe(role);
+                describe(role, item.seq);
         });
         return new Request(raw.id(), dispatched, item.result);
     }
@@ -633,7 +655,25 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private Request describe(Role role) {
-        return send(role, Operation.DESCRIBE, message("describe"), true);
+        return describe(role, -1);
+    }
+
+    /**
+     * A describe after a load answers for the load's place in dispatch order,
+     * so it cannot overwrite a namespace an unscoped eval sent after the load
+     * already reported.
+     */
+    private Request describe(Role role, long seq) {
+        return send(role, Operation.DESCRIBE, message("describe"), true, false, false, false, seq);
+    }
+
+    /** Applies a persistent namespace observation unless a later-dispatched one already answered; caller holds the lock. */
+    private static boolean observe(Peer peer, Pending item, String namespace) {
+        if (item.seq < peer.namespaceSeq)
+            return false;
+        peer.namespace = namespace;
+        peer.namespaceSeq = item.seq;
+        return true;
     }
 
     private static String text(Map<String, Object> message, String key) throws IOException {
@@ -668,8 +708,8 @@ public final class NreplSession implements AutoCloseable {
                     item.control("aux", fields.get("aux"));
                     item.control("versions", fields.get("versions"));
                     if (fields.get("aux") instanceof Map<?, ?> aux && aux.get("current-ns") instanceof String current) {
-                        peer.namespace = observed = current;
-                        persistent = true;
+                        observed = current;
+                        persistent = observe(peer, item, current);
                     }
                     if (state == State.READY) {
                         // A later describe (after load) refreshes capabilities. Merge rather
@@ -693,9 +733,7 @@ public final class NreplSession implements AutoCloseable {
                     item.control("middleware", fields.get("middleware"));
                 } else if (namespace != null && item.operation == Operation.EVAL) {
                     observed = namespace;
-                    persistent = !item.explicitNamespace;
-                    if (persistent)
-                        peer.namespace = namespace;
+                    persistent = !item.explicitNamespace && observe(peer, item, namespace);
                 }
                 if (value != null)
                     item.value = value;

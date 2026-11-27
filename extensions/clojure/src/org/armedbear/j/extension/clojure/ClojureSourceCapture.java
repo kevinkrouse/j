@@ -2,6 +2,7 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.extension.clojure;
 
+import java.util.List;
 import java.util.Objects;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
@@ -20,9 +21,13 @@ import org.armedbear.j.mode.clojure.ClojureSourceSelection;
 final class ClojureSourceCapture {
     enum Kind { REGION, DEFN, LAST_EXPRESSION, FILE, NAMESPACE }
 
-    /** {@code namespace} is the ns form governing {@code source}'s start, or null when the file has none. */
+    /**
+     * {@code namespace} is the ns form governing {@code source}'s start, or null
+     * when the file has none; {@code declarations} lists every ns form of a FILE
+     * capture, in order, and is empty for other kinds.
+     */
     record Captured(Buffer buffer, String source, String path, String filename, int line, int column,
-            ClojureSourceNamespace.Declared namespace) {}
+            ClojureSourceNamespace.Declared namespace, List<ClojureSourceNamespace.Declared> declarations) {}
 
     private ClojureSourceCapture() {}
 
@@ -84,6 +89,7 @@ final class ClojureSourceCapture {
             }
         }
         return new Captured(buffer, text.substring(start, end), file.canonicalPath(), file.getName(), line,
-                start - lineStart, ClojureSourceNamespace.find(index, kind == Kind.NAMESPACE ? caret : start).orElse(null));
+                start - lineStart, ClojureSourceNamespace.find(index, kind == Kind.NAMESPACE ? caret : start).orElse(null),
+                kind == Kind.FILE ? ClojureSourceNamespace.declarations(index) : List.of());
     }
 }

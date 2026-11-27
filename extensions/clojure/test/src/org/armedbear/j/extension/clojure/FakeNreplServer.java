@@ -37,6 +37,7 @@ final class FakeNreplServer implements AutoCloseable {
     volatile boolean listOperations;
     volatile boolean namespaceMetadata = true;
     volatile boolean acknowledgeClose = true;
+    volatile boolean answerDescribe = true; // false leaves describe replies to the test
     private volatile Socket socket;
     private volatile OutputStream output;
     private volatile boolean closing;
@@ -72,7 +73,7 @@ final class FakeNreplServer implements AutoCloseable {
                 String op = (String) request.get("op");
                 if (automaticHandshake && op.equals("clone")) {
                     send(reply(request, Map.of("new-session", ++clones == 1 ? USER : TOOL, "status", List.of("done"))));
-                } else if (automaticHandshake && op.equals("describe")) {
+                } else if (automaticHandshake && answerDescribe && op.equals("describe")) {
                     Object ops;
                     if (listOperations) {
                         ops = new ArrayList<>(operations);
@@ -111,6 +112,14 @@ final class FakeNreplServer implements AutoCloseable {
         if (request.containsKey("session"))
             response.put("session", request.get("session"));
         return response;
+    }
+
+    /** The next request of any operation, in wire order. */
+    Map<String, Object> next() throws Exception {
+        Map<String, Object> request = requests.poll(5, TimeUnit.SECONDS);
+        if (request == null)
+            throw new AssertionError("Missing request; server failure=" + failure.get());
+        return request;
     }
 
     Map<String, Object> next(String operation) throws Exception {

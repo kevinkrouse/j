@@ -30,6 +30,7 @@ public final class ClojureMenus {
             menu.add(editor, "Eval Last Expression", 'E', "cljEvalLastExpression", connected);
             menu.add(editor, "Load File", 'L', "cljLoadFile", connected);
             menu.add(editor, "Initialize Namespace", 'Z', "cljInitializeNamespace", connected);
+            menu.add(editor, "Switch REPL Namespace", 'W', "cljSwitchNamespace", connected);
         } else {
             menu.addSeparator();
             menu.add(editor, "Newline", 'N', "replNewline",

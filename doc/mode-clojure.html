@@ -122,7 +122,10 @@ Their behavior is selected by the active interpreter buffer.
 The prompt names the user session's current namespace as reported by the
 server, for example <code>user [clj]=&gt;</code>. Until the server reports one,
 or after a load or reconnect leaves it unresolved, the prompt shows
-<code>??</code> in its place, for example <code>?? [clj]=&gt;</code>.
+<code>??</code> in its place, for example <code>?? [clj]=&gt;</code>. When the
+namespace changes while the REPL is idle at a prompt, for example after
+<code>cljSwitchNamespace</code>, the transcript notes the new namespace; the
+next prompt shows it.
 <p>
 Closing and reopening the REPL preserves its transcript and any running
 evaluation. Reconnecting the project preserves the REPL and its history but
@@ -192,7 +195,11 @@ or run <code>cljInitializeNamespace</code>, which reruns the current file's
 <code>ns</code> form, or one that names no namespace, refuses evaluation.
 Files without an <code>ns</code> form use the user session's current
 namespace when the command is issued. <code>cljLoadFile</code> sends the file's own
-<code>ns</code> form with the rest of the file and needs no separate setup.
+<code>ns</code> forms with the rest of the file and needs no separate setup. A
+successful load counts as setup for the namespaces it declares, and evaluations
+issued after a load wait for it to finish before their namespace checks.
+<code>cljSwitchNamespace</code> sets up the namespace at the caret if needed and
+then makes it the REPL's namespace with <code>in-ns</code>.
 <p>
 ClojureScript buffers cannot be evaluated until a ClojureScript target is
 supported and selected. For endpoints that can switch evaluators, source

@@ -62,6 +62,19 @@ class ClojureSourceNamespaceTest {
     }
 
     @Test
+    void declarationsListEveryTopLevelNsFormInOrderWithTheJvmBranch() {
+        String text = "(ns app.a)\n'(ns quoted)\n#?(:cljs (ns app.web) :clj (ns app.b))\n(comment (ns nested))\n(ns app.a (:require x))\n(ns app.open";
+        var all = ClojureSourceNamespace.declarations(ClojureReader.parse(text));
+        assertEquals(4, all.size(), all.toString());
+        assertEquals(new ClojureSourceNamespace.Declared("app.a", "(ns app.a)", true), all.get(0));
+        assertEquals("app.b", all.get(1).name());
+        assertEquals("(ns app.a (:require x))", all.get(2).form());
+        assertEquals("app.open", all.get(3).name());
+        assertFalse(all.get(3).complete());
+        assertTrue(ClojureSourceNamespace.declarations(ClojureReader.parse("(def x 1)")).isEmpty());
+    }
+
+    @Test
     void nearestPrecedingNamespaceGoverns() {
         String text = "(ns first.one)\n(a)\n(ns second.one)\n(b)\n";
         assertEquals("first.one", declared(text, text.indexOf("(a)")).name());

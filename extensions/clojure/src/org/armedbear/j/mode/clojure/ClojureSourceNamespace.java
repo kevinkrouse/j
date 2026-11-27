@@ -3,6 +3,8 @@
 
 package org.armedbear.j.mode.clojure;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -41,6 +43,16 @@ public final class ClojureSourceNamespace {
             governing = ns;
         }
         return governing == null ? Optional.empty() : Optional.of(declared(forms, governing));
+    }
+
+    /** Every top-level ns declaration in source order, as a whole-file load would run them. */
+    public static List<Declared> declarations(ClojureIndex index) {
+        ClojureForms forms = index.logicalForms();
+        var roots = new ClojureNamespaceEnvironment.Expanded(forms, index.root(), "clj");
+        List<Declared> declared = new ArrayList<>();
+        for (ClojureForm ns; (ns = roots.nextNamespace()) != null;)
+            declared.add(declared(forms, ns));
+        return declared;
     }
 
     private static Declared declared(ClojureForms forms, ClojureForm form) {

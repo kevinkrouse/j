@@ -127,7 +127,8 @@ public class NreplSessionTest {
                 assertEquals(1, toolTerminals.get());
                 assertEquals(":user", result(user).value());
                 assertEquals("user-next", session.namespace(Role.USER).orElseThrow());
-                assertEquals("tool-next", session.namespace(Role.TOOLING).orElseThrow());
+                // Tooling evals always name their namespace, so a reply never moves the tooling session's.
+                assertEquals("start-tool", session.namespace(Role.TOOLING).orElseThrow());
                 assertTrue(journal.readAfter(0, 100).entries().stream()
                         .anyMatch(e -> e.kind() == NreplJournal.Kind.OUT && e.text().contains("orphan")));
             }
@@ -187,6 +188,67 @@ public class NreplSessionTest {
                 Event refreshed = event(events, e -> e.kind() == Kind.NAMESPACE && e.role() == Role.USER);
                 assertTrue(refreshed.persistentNamespace());
                 assertEquals("start-user", session.namespace(Role.USER).orElseThrow());
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void staleReplyOrPostLoadDescribeNeverOverwritesANewerPersistentNamespace() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = connected(server, new NreplJournal(), events::add);
+            try {
+                server.answerDescribe = false;
+                // An unscoped eval still running when a load is sent: its late
+                // namespace describes the session before the load, not after.
+                Request before = session.eval(Role.USER, new Evaluation("(in-ns 'before)"));
+                Map<String, Object> early = server.next("eval");
+                Request load = session.loadFile(Role.USER, "(ns loaded)", "loaded.clj", "loaded.clj");
+                Map<String, Object> file = server.next("load-file");
+                server.send(FakeNreplServer.reply(early, Map.of("ns", "before", "value", "nil", "status", List.of("done"))));
+                result(before);
+                assertTrue(session.namespace(Role.USER).isEmpty(), "a reply dispatched before the load is stale");
+                server.send(FakeNreplServer.reply(file, Map.of("value", "nil", "status", List.of("done"))));
+                result(load);
+                Map<String, Object> describe = server.next("describe");
+                // An unscoped switch sent after the load answers before the describe does.
+                Request switched = session.eval(Role.USER, new Evaluation("(in-ns 'after)"));
+                Map<String, Object> later = server.next("eval");
+                server.send(FakeNreplServer.reply(later, Map.of("ns", "after", "value", "nil", "status", List.of("done"))));
+                result(switched);
+                assertEquals("after", session.namespace(Role.USER).orElseThrow());
+                events.clear();
+                server.send(FakeNreplServer.reply(describe, Map.of("ops", Map.of(),
+                        "aux", Map.of("current-ns", "loaded"), "status", List.of("done"))));
+                Event stale = event(events, e -> e.kind() == Kind.NAMESPACE && describe.get("id").equals(e.requestId()));
+                assertFalse(stale.persistentNamespace());
+                assertEquals("after", session.namespace(Role.USER).orElseThrow());
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void toolingEvalsNameTheirNamespaceExplicitly() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = connected(server, new NreplJournal(), ignored -> {});
+            try {
+                Request plain = session.eval(Role.TOOLING, new Evaluation("(ns-name *ns*)"));
+                Map<String, Object> eval = server.next("eval");
+                assertEquals("user", eval.get("ns"), "never the namespace a previous tooling request left");
+                server.send(FakeNreplServer.reply(eval, Map.of("ns", "user", "value", "user", "status", List.of("done"))));
+                result(plain);
+                Request scoped = session.eval(Role.TOOLING, new Evaluation("1", "app.core", null, 1, 0));
+                Map<String, Object> named = server.next("eval");
+                assertEquals("app.core", named.get("ns"));
+                server.send(FakeNreplServer.reply(named, Map.of("value", "1", "status", List.of("done"))));
+                result(scoped);
+                Request user = session.eval(Role.USER, new Evaluation("(in-ns 'x)"));
+                Map<String, Object> unscoped = server.next("eval");
+                assertFalse(unscoped.containsKey("ns"), "direct user input stays unscoped");
+                server.send(FakeNreplServer.reply(unscoped, Map.of("ns", "x", "value", "nil", "status", List.of("done"))));
+                result(user);
             }
             finally { shutdown(session); }
         }

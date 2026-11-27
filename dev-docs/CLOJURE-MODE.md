@@ -26,7 +26,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
-| 4 | 4a — namespace awareness and explicit initialization | In progress — slice 1 reviewed | Source capture, setup and ordered file-scoped evals are implemented. Persistent switching, tracked file loads, cancellation and the automated real-server fixture remain. |
+| 4 | 4a — namespace awareness and explicit initialization | In progress — slices 1–2 reviewed | Source capture, setup, ordered file-scoped evals, persistent switching and tracked file loads are implemented. Cancellation and the automated real-server fixture remain. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
@@ -926,6 +926,23 @@ merely narrate the code, restate names or duplicate nearby documentation.
   the prompt. The full Clojure extension suite passed 1,737/1,737. The core
   prerequisite passed 3,321/3,322; an unrelated `SvnCommitTest`
   temporary-directory deletion failed in teardown.
+
+- **4a slice 2 — namespace policy and invalidation:** three independent
+  review pairs completed. `cljSwitchNamespace` waits for the setup gate and
+  sends an unscoped `in-ns`; a tracked `cljLoadFile` takes a place on the
+  setup chain, holds later namespace checks, and credits the last complete
+  `ns` form per declared namespace as evidence on success. Persistent
+  namespace observations are ordered by dispatch, so a reply sent before a
+  later load or switch, and the describe after a load, cannot overwrite a
+  newer namespace; tooling evals always name `:ns`. An idle REPL prompt gets
+  a transcript note when the namespace changes. No P1/P2 findings; P3
+  repairs fixed a false note after a load, made its regression test
+  deterministic, strengthened the no-declaration load test, added
+  declaration-extraction tests and trimmed duplicated class documentation.
+  An Xvfb drive against Clojure 1.11.3 / nREPL 1.3.0 loaded a file, evaluated
+  an aliased form, switched namespace and ran `(shout)` at an
+  `app.core [clj]=>` prompt. The full Clojure extension suite passes
+  1,757/1,757.
 
 
 ### Phase 1 work slices

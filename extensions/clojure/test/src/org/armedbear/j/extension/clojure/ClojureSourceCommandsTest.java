@@ -586,6 +586,105 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
+    void switchNamespaceSetsUpThenSendsAnUnscopedInNs(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            ClojureReplBuffer repl = f.runtime.replConsole(f.key).orElseThrow();
+            await(() -> "start-user".equals(repl.currentNamespace()), "REPL namespace observed at handshake");
+            f.caret(2, 1);
+            f.run(ClojureSourceCommands::switchNamespace);
+            done(f.server, tooling(f.server, NS), "nil");
+            Map<String, Object> eval = f.server.next("eval");
+            assertEquals(FakeNreplServer.USER, eval.get("session"));
+            assertEquals("(clojure.core/ns-name (clojure.core/in-ns 'app.core))", eval.get("code"));
+            assertFalse(eval.containsKey("ns"), "an unscoped eval, so the switch persists");
+            f.server.send(FakeNreplServer.reply(eval,
+                    Map.of("value", "app.core", "ns", "app.core", "status", List.of("done"))));
+            f.awaitStatus("Switch to app.core => app.core");
+            assertEquals("app.core", f.session.namespace(NreplSession.Role.USER).orElseThrow());
+            await(() -> "app.core".equals(repl.currentNamespace()), "REPL follows the switch");
+            await(() -> repl.getText().contains("(namespace: app.core)"), "idle prompt notes the switch");
+            // Later file evals keep their explicit namespace and only recheck.
+            evalDefnAt(f, 4);
+            done(f.server, tooling(f.server, CHECK), "true");
+            done(f.server, fileEval(f.server, "(defn g [] 2)"), "#'app.core/g");
+            f.awaitStatus("=> #'app.core/g");
+        }
+    }
+
+    @Test
+    void loadDeclarationsCreditTheLastCompleteFormPerNamespace() {
+        List<org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared> declared = List.of(
+                new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.a", "(ns app.a)", true),
+                new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared(null, "(ns)", true),
+                new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.b", "(ns app.b)", true),
+                new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.a", "(ns app.a (:require x))", true),
+                new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.b", "(ns app.b (:require", false));
+        var clj = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.clj", "a.clj", 1, 0, null, declared);
+        // app.a's last complete form wins; app.b's last declaration never
+        // finished, so the load is no evidence for it.
+        assertEquals(Map.of("app.a", "(ns app.a (:require x))"), ClojureSourceCommands.loadDeclarations(clj));
+        var cljs = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.cljs", "a.cljs", 1, 0, null, declared);
+        assertTrue(ClojureSourceCommands.loadDeclarations(cljs).isEmpty(), "a refused .cljs load declares nothing");
+    }
+
+    @Test
+    void evalAfterALoadWaitsForItAndASuccessfulLoadIsSetupEvidence(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            ClojureReplBuffer repl = f.runtime.replConsole(f.key).orElseThrow();
+            await(() -> "start-user".equals(repl.currentNamespace()), "REPL namespace observed at handshake");
+            f.server.answerDescribe = false;
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> load = f.server.next("load-file");
+            evalDefnAt(f, 2);
+            // The eval's namespace check waits for the earlier load: the
+            // marker, sent directly, is the next eval the server sees.
+            f.assertNoEarlierEval();
+            done(f.server, load, "#'app.core/g");
+            f.awaitStatus("Load core.clj => #'app.core/g");
+            // The load's completion has reached the REPL before its describe
+            // answers, the order in which the old comparison wrote a false note.
+            await(() -> repl.currentNamespace() == null, "load cleared the session namespace");
+            // The describe and the eval's existence check race onto the wire.
+            Map<String, Object> describe = null, check = null;
+            for (int i = 0; i < 2; ++i) {
+                Map<String, Object> request = f.server.next();
+                if ("describe".equals(request.get("op")))
+                    describe = request;
+                else
+                    check = request;
+            }
+            assertNotNull(describe);
+            assertNotNull(check);
+            f.server.send(FakeNreplServer.reply(describe, Map.of("ops", Map.of(),
+                    "aux", Map.of("current-ns", "start-user"), "status", List.of("done"))));
+            await(() -> "start-user".equals(repl.currentNamespace()), "describe after the load");
+            // A load binds *ns* only while it runs: the idle prompt gets no namespace note.
+            assertFalse(repl.getText().contains("(namespace:"), repl.getText());
+            // The load ran this exact ns form: recheck existence, no bootstrap.
+            assertEquals(FakeNreplServer.TOOL, check.get("session"));
+            assertEquals(CHECK, check.get("code"));
+            done(f.server, check, "true");
+            done(f.server, fileEval(f.server, "(defn f [] 1)"), "#'app.core/f");
+            f.awaitStatus("=> #'app.core/f");
+        }
+    }
+
+    @Test
+    void aFailedLoadLeavesNoEvidence(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> load = f.server.next("load-file");
+            f.server.send(FakeNreplServer.reply(load, Map.of("ex", "class clojure.lang.Compiler$CompilerException",
+                    "status", List.of("eval-error", "done"))));
+            f.awaitStatus("Load core.clj");
+            evalDefnAt(f, 2);
+            done(f.server, tooling(f.server, NS), "nil");
+            done(f.server, fileEval(f.server, "(defn f [] 1)"), "#'app.core/f");
+            f.awaitStatus("=> #'app.core/f");
+        }
+    }
+
+    @Test
     void fileEvalBootstrapsItsNamespaceOnToolingFirstAndKeepsThePrompt(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
             ClojureReplBuffer repl = f.runtime.replConsole(f.key).orElseThrow();

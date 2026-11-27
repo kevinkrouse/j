@@ -460,8 +460,18 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                         ? "input> " : event.text());
                 break;
             case NAMESPACE:
-                if (event.persistentNamespace())
+                if (event.persistentNamespace()) {
                     currentNamespace = event.text();
+                    // Like a dialect change: an idle prompt already on screen
+                    // keeps its protected text, and a transcript note says
+                    // where the next input will run. Compared with the label
+                    // on screen, not currentNamespace, which completions
+                    // refresh from the session ahead of this event.
+                    if (hasLiveInput() && !evaluating && !java.util.Objects.equals(event.text(), promptNamespace)) {
+                        promptNamespace = event.text();
+                        transcriptWrite("(namespace: " + event.text() + ")\n");
+                    }
+                }
                 break;
             case DONE:
                 // Completion re-reads the session namespace: a load clears it
@@ -698,12 +708,16 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         // classification is visible: "user [clj]=> ", "user [unknown]=> ".
         // An unresolved namespace stays explicit: "?? [clj]=> ".
         Dialect dialect = sessionDialect;
+        promptNamespace = namespace;
         showLiveInput((namespace == null ? UNKNOWN_NAMESPACE : namespace)
                 + (dialect == null ? "" : " [" + dialect.label() + "]") + "=> ");
     }
 
     /** The prompt's namespace label before server metadata resolves one. */
     public static final String UNKNOWN_NAMESPACE = "??";
+
+    /** The namespace the live prompt names, or the last one a transcript note announced. */
+    private String promptNamespace;
 
     /**
      * Append {@code promptText} as a new line and make it the live editable

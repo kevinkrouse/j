@@ -33,7 +33,8 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * on the setup chain are taken under one lock, so concurrent ensures cannot
  * reorder. Each setup turn first awaits the captured session's handshake: an
  * ensure made while CONNECTING queues instead of failing, and a failed
- * handshake fails its waiters. Before reusing READY evidence it rechecks on
+ * handshake fails its waiters. Before reusing evidence (a successful ns form
+ * or tracked load) it rechecks on
  * the tooling session that the namespace still exists. Only a successful
  * check answers: true keeps the evidence, false drops it and reruns the
  * initializer, and a failed, interrupted or anomalous check fails the setup
@@ -61,8 +62,14 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * setup, but the item is dispatched only after every earlier item was
  * dispatched or failed. A failed prerequisite fails only its own item.
  *
+ * <p>{@link #beforeLoad} gives a tracked {@code cljLoadFile} its own place on
+ * the same chain. Nothing shares a record made before a later load, and
+ * setups and loads each wait only for what was reserved before them, so the
+ * chain cannot cycle; {@code beforeLoad} documents the evidence rules.
+ *
  * <p>{@link #invalidate} on disconnect or replacement fails every pending
- * waiter with a connection error. The instance belongs to one
+ * waiter and every pending load gate with a connection error, and a late
+ * outcome settles nothing. The instance belongs to one
  * {@link NreplSession}, so a late reply from a dead connection settles only
  * its own records, never a newer generation's.
  */
@@ -82,18 +89,44 @@ final class NamespaceSetup {
     }
 
     private static final class Record {
+        final String namespace;
         final String fingerprint;
+        // Certain to run the initializer when its turn comes: explicit, or
+        // certain to find no evidence of its form. An explicit rerun may
+        // share it. Any other record decides at its turn, from the evidence
+        // the chain left before it, whether it only rechecks existence.
         final boolean initializer;
+        // The number of loads reserved before this record: a request after a
+        // later load never shares it, since it answers for the namespace as
+        // it was before that load.
+        final long loadsBefore;
         // The evals reserved for this namespace before this record's ensure;
         // dropped once the initializer starts or the record settles.
         List<CompletionStage<?>> prior;
         final CompletableFuture<Void> future = new CompletableFuture<>();
         State state = State.PENDING;
 
-        Record(String fingerprint, boolean initializer, List<CompletionStage<?>> prior) {
+        Record(String namespace, String fingerprint, boolean initializer, long loadsBefore,
+                List<CompletionStage<?>> prior) {
+            this.namespace = namespace;
             this.fingerprint = fingerprint;
             this.initializer = initializer;
+            this.loadsBefore = loadsBefore;
             this.prior = prior;
+        }
+    }
+
+    /** One tracked file load's place on the setup chain. */
+    private static final class Load {
+        // Namespace to the last complete ns form the file runs for it.
+        final Map<String, String> declarations;
+        // Opens once every earlier setup and load had its turn and the handshake succeeded.
+        final CompletableFuture<Void> gate = new CompletableFuture<>();
+        // Ends once the outcome settled, the gate failed, or the generation died.
+        final CompletableFuture<Void> turnEnded = new CompletableFuture<>();
+
+        Load(Map<String, String> declarations) {
+            this.declarations = declarations;
         }
     }
 
@@ -102,12 +135,20 @@ final class NamespaceSetup {
     private final NreplSession session;
     private final Consumer<Runnable> dispatcher;
     private final Object lock = new Object();
+    // The current record per namespace, consulted only to share a pending setup.
     private final Map<String, Record> records = new HashMap<>();
+    // Namespace to the ns form of its last successful setup or tracked load:
+    // evidence reused only after an existence recheck.
+    private final Map<String, String> evidence = new HashMap<>();
+    // Loads whose turn has not ended yet.
+    private final Set<Load> loads = new HashSet<>();
+    // Every load ever reserved on this generation.
+    private long loadCount;
     // Every record not yet settled, including ones a newer fingerprint superseded.
     private final Set<Record> outstanding = new HashSet<>();
     // Evals reserved per namespace that have not finished yet, in reservation order.
     private final Map<String, Set<CompletionStage<?>>> reservations = new HashMap<>();
-    // The single chain every tooling setup request runs on, one after another.
+    // The single chain every tooling setup request and tracked load runs on, one after another.
     private CompletionStage<Void> setups = CompletableFuture.completedFuture(null);
     // The ordered source queue: an item's turn ends once it was dispatched or failed.
     private CompletionStage<Void> submissions = CompletableFuture.completedFuture(null);
@@ -154,24 +195,29 @@ final class NamespaceSetup {
         Objects.requireNonNull(nsForm);
         Record record;
         CompletionStage<Void> shared = null;
-        boolean check = false;
         CompletableFuture<Void> slot = null;
         CompletionStage<Void> previous = null;
         synchronized (lock) {
             if (invalidated)
                 return CompletableFuture.failedFuture(disconnected());
             Record existing = records.get(namespace);
-            boolean same = existing != null && existing.fingerprint.equals(nsForm);
             // An explicit rerun may share a pending initializer, never a
             // pending existence-only probe: the probe would settle it without
-            // ever running the ns form.
-            if (same && existing.state == State.PENDING && (existing.initializer || !explicit)) {
+            // ever running the ns form. Nothing shares a record made before a
+            // later load: its answer would predate that load.
+            if (existing != null && existing.state == State.PENDING && existing.fingerprint.equals(nsForm)
+                    && existing.loadsBefore == loadCount && (existing.initializer || !explicit)) {
                 record = existing;
                 shared = existing.future;
             } else {
-                check = same && existing.state == State.READY && !explicit;
+                // With no load ahead, only setups of this namespace change its
+                // evidence before this record's turn, and those leave this
+                // form as evidence only when a pending setup of it is current,
+                // which a non-explicit request shares instead.
+                boolean initializer = explicit || (loads.isEmpty() && !nsForm.equals(evidence.get(namespace)));
                 Set<CompletionStage<?>> reserved = reservations.get(namespace);
-                record = new Record(nsForm, !check, reserved == null ? List.of() : List.copyOf(reserved));
+                record = new Record(namespace, nsForm, initializer, loadCount,
+                        reserved == null ? List.of() : List.copyOf(reserved));
                 records.put(namespace, record);
                 outstanding.add(record);
                 // The record takes its place on the chain under the same lock
@@ -188,13 +234,12 @@ final class NamespaceSetup {
             evalFinished.whenComplete((ignored, failure) -> release(namespace, evalFinished));
         if (shared != null)
             return shared;
-        boolean probe = check;
         CompletableFuture<Void> turnEnded = slot;
         // The setup itself starts outside the lock.
         previous.whenComplete((ignored, earlier) -> {
             CompletionStage<Void> turn;
             try {
-                turn = setUp(record, namespace, probe);
+                turn = setUp(record);
             }
             catch (RuntimeException unexpected) {
                 turn = settle(record, unexpected);
@@ -202,6 +247,55 @@ final class NamespaceSetup {
             turn.whenComplete((value, failure) -> turnEnded.complete(null));
         });
         return record.future;
+    }
+
+    /**
+     * Reserves a tracked file load's place on the setup chain, before the
+     * load is queued. {@code declarations} maps each namespace the file
+     * declares to the last complete {@code ns} form it runs for it, taken from
+     * one reader snapshot; an empty map gives no reliable declaration. The
+     * returned stage opens once every earlier setup and load had its turn and
+     * the handshake succeeded, and fails when the handshake fails or the
+     * connection is gone; the load must not dispatch before it opens. The
+     * caller settles {@code outcome} true only when the complete load ran
+     * successfully, and false on an error, refusal, skip or replacement.
+     *
+     * <p>Every setup requested after this call, for any namespace, waits for
+     * the outcome. Success credits each declared namespace with its own form
+     * as evidence a later request rechecks for existence before reusing;
+     * failure credits nothing and drops the evidence of every declared
+     * namespace. A load runs no tooling request itself.
+     */
+    CompletionStage<Void> beforeLoad(Map<String, String> declarations, CompletionStage<Boolean> outcome) {
+        Load load = new Load(Map.copyOf(declarations));
+        Objects.requireNonNull(outcome);
+        CompletionStage<Void> previous;
+        synchronized (lock) {
+            if (invalidated)
+                return CompletableFuture.failedFuture(disconnected());
+            loads.add(load);
+            ++loadCount;
+            // Taken under the same lock as every setup's place, so a setup
+            // requested after this call cannot run before the load settles.
+            previous = setups;
+            setups = load.turnEnded;
+        }
+        previous.whenComplete((ignored, earlier) -> session.ready().whenComplete((ready, failure) -> {
+            boolean gone;
+            synchronized (lock) {
+                gone = invalidated;
+            }
+            if (failure != null || gone) {
+                // The load never dispatches, so nothing about it is known.
+                endLoad(load, null);
+                load.gate.completeExceptionally(failure != null ? unwrap(failure) : disconnected());
+                return;
+            }
+            load.gate.complete(null);
+            outcome.whenComplete((succeeded, error) ->
+                    endLoad(load, error == null && Boolean.TRUE.equals(succeeded)));
+        }));
+        return load.gate;
     }
 
     /**
@@ -235,9 +329,13 @@ final class NamespaceSetup {
                 })));
     }
 
-    /** Fails every pending setup waiter and refuses later setup. */
+    /**
+     * Fails every pending setup waiter and load gate, drops all evidence and
+     * refuses later setup and loads. A late load outcome settles nothing.
+     */
     void invalidate() {
         List<Record> pending = new ArrayList<>();
+        List<Load> reserved;
         synchronized (lock) {
             if (invalidated)
                 return;
@@ -252,10 +350,18 @@ final class NamespaceSetup {
                 }
             outstanding.clear();
             reservations.clear();
+            evidence.clear();
+            reserved = List.copyOf(loads);
+            loads.clear();
         }
         IOException reason = disconnected();
         for (Record record : pending)
             record.future.completeExceptionally(reason);
+        // A gate already open stays open; its load's outcome no longer counts.
+        for (Load load : reserved) {
+            load.gate.completeExceptionally(reason);
+            load.turnEnded.complete(null);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -271,32 +377,55 @@ final class NamespaceSetup {
     }
 
     /**
-     * One setup on the chain: wait for the handshake, then recheck existence
-     * when reusing evidence, else (or when it is missing) run the exact
-     * {@code ns} form once the evals reserved before it finished. The check
-     * and its fallback bootstrap share one turn, so no other setup
-     * interleaves.
+     * Ends a load's turn: {@code succeeded} true credits each declared
+     * namespace with its form, false drops their evidence, null (the load
+     * never dispatched) changes nothing. A failed load may have redefined or
+     * removed more than its declarations show, so it never counts as
+     * evidence. Its other namespaces keep theirs: they are rechecked for
+     * existence before reuse, and nothing here can tell what else it touched.
      */
-    private CompletionStage<Void> setUp(Record record, String namespace, boolean check) {
+    private void endLoad(Load load, Boolean succeeded) {
+        synchronized (lock) {
+            if (loads.remove(load) && succeeded != null)
+                for (Map.Entry<String, String> declaration : load.declarations.entrySet())
+                    if (succeeded)
+                        evidence.put(declaration.getKey(), declaration.getValue());
+                    else
+                        evidence.remove(declaration.getKey());
+        }
+        load.turnEnded.complete(null);
+    }
+
+    /**
+     * One setup on the chain: wait for the handshake, then recheck existence
+     * when a record not bound to run the initializer finds its own form as
+     * evidence, else (or when it is missing) run the exact {@code ns} form
+     * once the evals reserved before it finished. The evidence is read at
+     * the turn, after every earlier setup and load settled. The check and its
+     * fallback bootstrap share one turn, so no other setup interleaves.
+     */
+    private CompletionStage<Void> setUp(Record record) {
         return session.ready().handle((ready, failure) -> {
             if (failure != null)
                 return settle(record, unwrap(failure));
+            boolean check;
             synchronized (lock) {
                 if (invalidated)
                     return settle(record, disconnected());
+                check = !record.initializer && record.fingerprint.equals(evidence.get(record.namespace));
             }
-            return check ? recheck(record, namespace) : initialize(record);
+            return check ? recheck(record) : initialize(record);
         }).thenCompose(stage -> stage);
     }
 
     /**
-     * Reuses READY evidence only on a successful existence answer: true keeps
-     * it, false drops it and runs the initializer. A failed, interrupted or
+     * Reuses evidence only on a successful existence answer: true keeps it,
+     * false drops it and runs the initializer. A failed, interrupted or
      * anomalous check fails the setup: an answer the server never gave counts
      * neither as missing nor as present.
      */
-    private CompletionStage<Void> recheck(Record record, String namespace) {
-        String code = "(clojure.core/some? (clojure.core/find-ns (quote " + namespace + ")))";
+    private CompletionStage<Void> recheck(Record record) {
+        String code = "(clojure.core/some? (clojure.core/find-ns (quote " + record.namespace + ")))";
         return tooling(code).handle((reply, failure) -> {
             if (failure != null)
                 return settle(record, unwrap(failure));
@@ -394,7 +523,8 @@ final class NamespaceSetup {
     }
 
     /**
-     * Records the outcome: success marks READY, failure marks FAILED and fails
+     * Records the outcome: success marks READY and leaves its form as the
+     * namespace's evidence, failure marks FAILED, drops the evidence and fails
      * the waiters. An invalidated record stays failed; a late reply cannot
      * revive it. The chain continues either way.
      */
@@ -404,8 +534,13 @@ final class NamespaceSetup {
             outstanding.remove(record);
             record.prior = List.of();
             ready = failure == null && record.state == State.PENDING && !invalidated;
-            if (record.state == State.PENDING)
+            if (record.state == State.PENDING) {
                 record.state = ready ? State.READY : State.FAILED;
+                if (ready)
+                    evidence.put(record.namespace, record.fingerprint);
+                else
+                    evidence.remove(record.namespace);
+            }
         }
         if (ready)
             record.future.complete(null);
