@@ -25,17 +25,23 @@
              ^{:static true} [sudokuUndo [] void]
              ^{:static true} [sudokuRedo [] void]
              ^{:static true} [sudokuToggleNote [] void]
+             ^{:static true} [sudokuHint [] void]
              ^{:static true} [sudokuLeft [] void]
              ^{:static true} [sudokuRight [] void]
              ^{:static true} [sudokuUp [] void]
              ^{:static true} [sudokuDown [] void]
              ^{:static true} [sudokuHelp [] void]
+             ^{:static true} [setConfirmProgress [java.util.function.BiPredicate] void]
              [game [] Object]
              [render [] Object]
              [newGame [Object] void]
+             [restoreGame [Object] void]
              [setCell [String] void]
              [erase [] void]
              [toggleNote [] void]
+             [hint [] void]
+             [getAutoClear [] java.lang.Boolean]
+             [setAutoClear [java.lang.Boolean] void]
              [move [Object] void]
              [undoMove [] void]
              [redoMove [] void]
@@ -44,12 +50,30 @@
              [statusText [] String]])
   (:require [clojure.string :as str]
             [org.armedbear.j.game.sudoku.core :as core]
+            [org.armedbear.j.game.sudoku.persist :as persist]
             [org.armedbear.j.game.sudoku.render :as render])
-  (:import [org.armedbear.j Editor InputHandler$CaretShape ModeList]
-           [org.armedbear.j.transients Transient Transient$Command Transient$Group TransientPopup]))
+  (:import [org.armedbear.j ConfirmDialog Constants Editor InputHandler$CaretShape ModeList]
+           [org.armedbear.j.transients Transient Transient$Binding Transient$Command Transient$Group Transient$Switch TransientPopup]))
 
 (defn -init []
-  [[] (atom {:game nil :render nil :notes? false})])
+  [[] (atom {:game nil :render nil :notes? false :auto-clear? false})])
+
+;; The prompt before discarding an in-progress game, stubbable the way
+;; StatusActions.confirm is: a test sets a BiPredicate (editor, question)
+;; -> truthy through the setConfirmProgress command; the real one asks
+;; with a dialog.
+(def ^:private confirm-progress (atom nil))
+
+(def ^:private new-game-question
+  "Start a new game? Current game progress will be lost.")
+
+(defn- confirm-new-game [game]
+  (or (not (core/in-progress? game))
+      (let [editor (Editor/currentEditor)]
+        (if-let [f @confirm-progress]
+          (.test ^java.util.function.BiPredicate f editor new-game-question)
+          (= Constants/RESPONSE_YES
+             (ConfirmDialog/showConfirmDialog editor new-game-question "Sudoku"))))))
 
 (defn -isReadOnly [this]
   true)
@@ -68,16 +92,42 @@
 (defn -newGame [this difficulty]
   (swap! (.-state this) assoc :game (core/new-game difficulty) :notes? false))
 
+;; A game read back from the save file: whole, as it was left.
+(defn -restoreGame [this game]
+  (swap! (.-state this) assoc :game game :notes? false))
+
 (defn -toggleNote [this]
   (swap! (.-state this) update :notes? not))
+
+(defn -hint [this]
+  (swap! (.-state this)
+         (fn [s]
+           (update s :game core/hint (get-in s [:game :cursor])))))
+
+;; The transient popup's Switch reads and writes these through a Binding;
+;; Boolean (not boolean) so the gen-class method matches Binding<Boolean>.
+(defn -getAutoClear [this]
+  (boolean (:auto-clear? @(.-state this))))
+
+;; No refresh: the switch changes no rendered state, and setText empties
+;; the buffer, which nulls the caret of every editor showing it -- the
+;; block caret would vanish until the next game key re-parked it.
+(defn -setAutoClear [this v]
+  (swap! (.-state this) assoc :auto-clear? (boolean v)))
 
 (defn -setCell [this d]
   (swap! (.-state this)
          (fn [s]
            ;; In note mode a digit toggles a pencil mark instead of
-           ;; committing; the status line says which mode is active.
+           ;; committing; the status line says which mode is active. With
+           ;; auto-clear on, a committed digit also erases the same digit
+           ;; from peers, so a placement never conflicts with the
+           ;; player's own earlier digits (clues stay).
            (update s :game
-                   (if (:notes? s) core/toggle-note core/set-cell)
+                   (cond
+                     (:notes? s) core/toggle-note
+                     (:auto-clear? s) core/set-cell-auto-clear
+                     :else core/set-cell)
                    (get-in s [:game :cursor]) d))))
 
 (defn -erase [this]
@@ -104,6 +154,9 @@
     (let [r (render/render game)]
       (swap! (.-state this) assoc :render r)
       (.setText this (str/join "\n" (:lines r)))
+      ;; The save file tracks the board: rewritten after every command,
+      ;; so a restart resumes exactly where the player left off.
+      (persist/save game)
       ;; setText does not repaint on its own.
       (.repaint this))))
 
@@ -152,7 +205,10 @@
          diff (or (core/parse-difficulty arg) :easy)]
      (if-let [buf (game-buffer)]
        (do (show! editor buf)
-           (when arg (.newGame buf diff))
+           ;; A difficulty argument means "new game at this difficulty",
+           ;; which discards progress -- so it asks first.
+           (when (and arg (confirm-new-game (.game buf)))
+             (.newGame buf diff))
            (refresh! buf editor))
        (let [mode (.getModeFromModeName (ModeList/getInstance) "Sudoku")
              buf (doto (org.armedbear.j.game.SudokuBuffer.)
@@ -160,7 +216,13 @@
                    (.setLoaded true)
                    (.setTitle "Sudoku"))]
          (.setMode buf mode)
-         (.newGame buf diff)
+         ;; The game in progress, if any, survives a restart: a fresh
+         ;; board only when there is nothing to resume.
+         (if-let [saved (persist/load-game)]
+           (do (.restoreGame buf saved)
+               (when (and arg (confirm-new-game (.game buf)))
+                 (.newGame buf diff)))
+           (.newGame buf diff))
          (.refresh buf)
          (show! editor buf)
          (.parkCaret buf editor)
@@ -183,7 +245,14 @@
   (on-game #(.erase %)))
 
 (defn -sudokuNew []
-  (on-game #(.newGame % (:difficulty (.game %)))))
+  (on-game #(when (confirm-new-game (.game %))
+              (.newGame % (:difficulty (.game %))))))
+
+;; Tests stub the progress prompt the way StatusActions.confirm is
+;; stubbed: a BiPredicate (editor, question) -> truthy; nil restores the
+;; real dialog.
+(defn -setConfirmProgress [^java.util.function.BiPredicate f]
+  (reset! confirm-progress f))
 
 (defn -sudokuUndo []
   (on-game #(.undoMove %)))
@@ -193,6 +262,9 @@
 
 (defn -sudokuToggleNote []
   (on-game #(.toggleNote %)))
+
+(defn -sudokuHint []
+  (on-game #(.hint %)))
 
 (defn -sudokuLeft []
   (on-game #(.move % :left)))
@@ -226,4 +298,19 @@
          (Transient$Command/of "0" "sudokuErase" "erase the cell")
          (Transient$Command. "u" "sudokuUndo" "undo" true)
          (Transient$Command. "r" "sudokuRedo" "redo" true)
-         (Transient$Command/of "n" "sudokuNew" "new game")])]))))
+         (Transient$Command/of "n" "sudokuNew" "new game")])
+       (Transient$Group.
+        "Assist"
+        [(Transient$Command/of "H" "sudokuHint" "reveal the cursor cell")
+         ;; The switch lives on the game buffer, not the popup's args, so
+         ;; it survives the popup closing; the binding reads and writes it
+         ;; through the buffer the editor shows.
+         (Transient$Switch.
+          "a" "auto-clear" "auto-clear conflicts"
+          (reify Transient$Binding
+            (get [_ _editor]
+              (when-let [buf (game-buffer)]
+                (.getAutoClear buf)))
+            (set [_ _editor v]
+              (when-let [buf (game-buffer)]
+                (.setAutoClear buf (boolean v))))))])]))))

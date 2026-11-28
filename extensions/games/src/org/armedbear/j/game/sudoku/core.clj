@@ -146,6 +146,13 @@
   [{:keys [board solution]}]
   (= board solution))
 
+(defn in-progress?
+  "Whether the game is worth keeping across a restart: the player has
+  committed at least one move and the board is not yet solved. A fresh
+  board and a finished one are not in progress."
+  [state]
+  (and (pos? (:moves state)) (not (solved? state))))
+
 (defn- snapshot [state]
   (select-keys state [:board :cursor :moves]))
 
@@ -228,6 +235,35 @@
                        (if (empty? ns') (dissoc notes i) (assoc notes i ns')))
                      (assoc notes i (conj (or ns #{}) d)))]
         (assoc state :notes notes')))))
+
+(defn set-cell-auto-clear
+  "Like set-cell, but the committed digit also clears the same digit from
+  peers that hold it: the new placement wins and the old one is erased.
+  One move -- the snapshot set-cell pushed already covers both changes,
+  so undo restores the pre-move board with the peer's digit back."
+  [state i d]
+  (let [s (set-cell state i d)]
+    (if (= s state)
+      state
+      (let [d (if (string? d)
+                (some-> (re-matches #"[1-9]" (str/trim d)) parse-long)
+                d)]
+        (reduce (fn [st j]
+                  (if (and (= d (get-in st [:board j]))
+                           (not ((:givens st) j)))
+                    (assoc-in st [:board j] 0)
+                    st))
+                s (peers i))))))
+
+(defn hint
+  "Reveal the cursor cell: commit the solution's digit there, notes and
+  all, as any move. Givens and cells already showing it are untouched."
+  [state i]
+  (if (or (not (<= 0 i 80))
+          ((:givens state) i)
+          (= (get-in state [:board i]) (get-in state [:solution i])))
+    state
+    (set-cell state i (get-in state [:solution i]))))
 
 (defn move
   "Move the cursor one cell in direction kw (:left :right :up :down),

@@ -178,3 +178,57 @@
     (is (= #{e} (get-in remarked [:notes a])))   ; marks live while undone
     (is (nil? (get-in redone [:notes a])))       ; redo's board refills a
     (is (nil? (get-in redone [:notes b])))))     ; and d next to a at b
+
+(deftest hint-reveals-the-cursor-cell
+  (let [g (core/new-game :easy)
+        a (first (remove (:givens g) (range 81)))
+        sa (get-in g [:solution a])
+        given (first (:givens g))
+        g1 (assoc g :cursor a)
+        h1 (core/hint g1 a)]
+    (is (= sa (get-in h1 [:board a])))
+    (is (= 1 (:moves h1)))
+    (is (= (:board g) (:board (core/undo h1))))  ; undo takes it back
+    (is (= g (core/hint g given)))               ; givens are untouched
+    (is (= h1 (core/hint h1 a)))                 ; already revealed
+    (is (= g1 (core/hint g1 99)))                ; out of range
+    ;; A wrong digit under the cursor is overwritten, not skipped.
+    (let [wrong (core/set-cell g1 a (if (= sa 1) 2 1))
+          fixed (core/hint wrong a)]
+      (is (= sa (get-in fixed [:board a])))
+      (is (= 2 (:moves fixed))))))
+
+(deftest auto-clear-erases-the-same-digit-from-peers
+  (let [g (core/new-game :easy)
+        ;; A row with three empty cells: an easy board's 40 givens can
+        ;; leave any given row with only one or two, so search for one.
+        empties (some (fn [r]
+                        (let [e (remove (:givens g) (range (* 9 r) (+ (* 9 r) 9)))]
+                          (when (>= (count e) 3) e)))
+                      (range 9))
+        a (first empties)
+        b (second empties)
+        g1 (-> g (core/set-cell a 5) (core/set-cell b 5))
+        ;; Committing 5 at a third cell wipes both peers' 5s.
+        c (first (remove #{a b} empties))
+        cleared (core/set-cell-auto-clear g1 c 5)]
+    (is (= 5 (get-in cleared [:board c])))
+    (is (zero? (get-in cleared [:board a])))
+    (is (zero? (get-in cleared [:board b])))
+    (is (= (inc (:moves g1)) (:moves cleared))) ; still one move
+    (is (= (:board g1) (:board (core/undo cleared)))) ; undo restores both
+    ;; A given holding the digit is never erased: a synthetic row where
+    ;; cell 0 is a given 5, cell 1 a user 5, and 5 goes to cell 2.
+    (let [st {:board (assoc (vec (repeat 81 0)) 0 5 1 5)
+              :solution (vec (repeat 81 0))
+              :givens #{0}
+              :cursor 2
+              :notes {}
+              :history []
+              :redo []
+              :moves 0}
+          cleared (core/set-cell-auto-clear st 2 5)]
+      (is (zero? (get-in cleared [:board 1])))
+      (is (= 5 (get-in cleared [:board 0]))))
+    ;; A no-op commit stays a no-op.
+    (is (= g1 (core/set-cell-auto-clear g1 a 5)))))

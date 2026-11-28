@@ -218,11 +218,11 @@ game wants is bound explicitly in `SudokuMode.setKeyMapDefaults`.
 | `1`–`9` | `sudokuSetCell(n)` | Enter digit at cursor if legal |
 | `0` / `Space` / `⌫` / `Delete` | `sudokuErase` | Clear the cell (if not a given); on an empty cell, or in note mode, clear its pencil marks instead |
 | `N` | `sudokuToggleNote` | Toggle note mode: digits pencil-mark candidates instead of committing |
-| `n` | `sudokuNew` | New game, default difficulty |
-| `:sudoku easy\|medium\|hard\|expert` | `sudoku(String)` | New game at a difficulty |
+| `H` | `sudokuHint` | Reveal the cursor cell (its solution digit, as a move) |
+| `n` | `sudokuNew` | New game at the same difficulty; asks first if the current game has progress |
+|`:sudoku easy\|medium\|hard\|expert`|`sudoku(String)`|New game at a difficulty; asks first if the current game has progress|
 | `u` | `sudokuUndo` | Undo last move (game history) |
 | `r` | `sudokuRedo` | Redo last undo move (game history) |
-| `h` (phase 2) | `sudokuHint` | Fill/reveal one cell |
 | `?` | `sudokuHelp` | Open the transient help popup |
 
 Digit entry uses the keymap's argument form: `mapKey('1', "sudokuSetCell(1)")`.
@@ -463,13 +463,37 @@ Verified during the bridge probes; each is a real failure mode:
   set in the status line); committing a digit clears its own cell's
   notes and the same digit from peers' notes; notes never enter the undo
   history.
-- Hint (`h`) and reveal; conflict auto-clear option.
+- ~~Hint (`H`) and reveal; conflict auto-clear option.~~
+  Done: `H` reveals the cursor cell (the solution digit, committed as a
+  move; givens and already-correct cells are untouched). The help popup's
+  Assist group has an `auto-clear` switch (a `Transient$Switch` bound to
+  the buffer): with it on, `set-cell-auto-clear` also erases the same
+  digit from peers — one move, so undo restores everything.
 - Difficulty by solving-technique depth, not just clue count.
 - In-game timer and best-times per difficulty (persisted under
-  `~/.config/j/games/sudoku/`).
+  `<state>/games/sudoku/`).
 - `sudokuHelp` overlay.
 
-**Phase 3 — more games.**
+**Phase 3 — persistence.**
+- ~~One game in progress at a time, saved as EDN under j's state
+  directory (`<state>/games/sudoku/game.edn`), rewritten atomically
+  after every move.~~
+  Done: `persist.clj` — `save` writes the whole game (board, solution,
+  givens, notes, cursor, difficulty, history, redo, moves) through
+  `AtomicFiles`, and deletes the file when the game is not in progress
+  (fresh or solved: nothing to resume); `load-game` returns the saved
+  game only if the file parses and validates (shape, and every given
+  still holding its solution digit), else nil and a warning.
+- ~~`:sudoku` resumes the saved game when there is one.~~
+  Done: a new buffer restores the save instead of dealing a board; a
+  difficulty argument on a resumed in-progress game asks first.
+- ~~Prompt before discarding progress: "Start a new game? Current game
+  progress will be lost."~~
+  Done: `n` and `:sudoku <difficulty>` ask through a stubbable confirm
+  hook (a static `BiPredicate`, the `StatusActions.confirm` pattern)
+  when `core/in-progress?` (moves > 0 and not solved).
+
+**Phase 4 — more games.**
 - Generalize the glue: a `GameBuffer`/`GameMode` base shape and a game
   registry, so the next game (2048, Minesweeper) is a new pure core +
   render + a keymap, reusing the buffer/mode/extension scaffolding.
