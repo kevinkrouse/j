@@ -15,9 +15,15 @@
 ;;
 ;; Generation fills a solved grid with a randomized backtracking pass, then
 ;; digs holes in random order, keeping a removal only when the puzzle still
-;; has exactly one solution. The solution counter stops at two, so the
-;; uniqueness test never explores the full space once a second solution is
-;; found.
+;; has exactly one solution and still rates at or below the difficulty's
+;; technique ceiling. The solution counter stops at two, so the uniqueness
+;; test never explores the full space once a second solution is found.
+;;
+;; The rater solves a board with a fixed ladder of human techniques --
+;; naked and hidden singles, naked pairs, pointing/claiming, hidden pairs
+;; -- and rates the puzzle by the hardest one needed; a board the ladder
+;; cannot finish rates :guess. Difficulty is that ceiling, not a clue
+;; count: the clue target is only where digging stops trying.
 (ns org.armedbear.j.game.sudoku.core
   (:require [clojure.string :as str]))
 
@@ -99,23 +105,177 @@
     :else (some (fn [d] (fill (assoc board i d) (inc i)))
                 (shuffle (candidates board i)))))
 
-(defn- dig
-  "Remove cells from a solved grid in random order, keeping a removal only
-  while the puzzle still has exactly one solution, down to target clues."
-  [solution target]
-  (loop [board solution, remaining (shuffle (range 81)), clues 81]
-    (if (or (empty? remaining) (<= clues target))
-      board
-      (let [i (first remaining)
-            trial (assoc board i 0)]
-        (if (= 1 (count-solutions trial))
-          (recur trial (next remaining) (dec clues))
-          (recur board (next remaining) clues))))))
+(defn- prune
+  "Remove digit d from the candidates of i's peers."
+  [cands i d]
+  (reduce (fn [c j] (if (c j) (update c j disj d) c)) cands (peers i)))
+
+(defn- candidates-map
+  "board -> {cell #{digits}} for every empty cell."
+  [board]
+  (into {}
+        (keep (fn [i] (when-let [c (candidates board i)] [i (set c)])))
+        (range 81)))
+
+(defn- eliminate
+  "Drop digit d from the candidates of cells; nil when nothing changes, so
+  a technique that finds no elimination reports no progress."
+  [board cands cells d]
+  (let [cands' (reduce (fn [c k] (if (some #{d} (c k)) (update c k disj d) c))
+                       cands cells)]
+    (when (not= cands' cands) [board cands'])))
+
+(defn- naked-single-step
+  "Place a cell with exactly one candidate."
+  [board cands]
+  (when-let [i (some #(when (= 1 (count (cands %))) %) (keys cands))]
+    (let [d (first (cands i))]
+      [(assoc board i d) (prune (dissoc cands i) i d)])))
+
+(defn- hidden-single-step
+  "Place a digit that fits one cell of some unit only."
+  [board cands]
+  (some (fn [unit]
+          (some (fn [d]
+                  (when-not (some #(= d (board %)) unit)
+                    (let [cs (filterv #(some #{d} (cands %)) unit)]
+                      (when (= 1 (count cs))
+                        (let [i (first cs)]
+                          [(assoc board i d) (prune (dissoc cands i) i d)])))))
+                (range 1 10)))
+        (units)))
+
+(defn- naked-pair-step
+  "Two cells of a unit sharing the same two candidates: those digits go
+  nowhere else in the unit."
+  [board cands]
+  (some (fn [unit]
+          (some (fn [i]
+                  (let [a (cands i)]
+                    (when (and a (= 2 (count a))
+                               (some #(and (not= i %) (= a (cands %))) unit))
+                      (let [others (remove #(or (= % i) (= a (cands %))) unit)]
+                        (some (fn [d] (eliminate board cands others d)) a)))))
+                unit))
+        (units)))
+
+(defn- pointing-step
+  "Pointing and claiming: a digit confined to one line inside a box (or
+  one box inside a line) goes nowhere else on that line (or box)."
+  [board cands]
+  (let [units (vec (units))
+        lines (subvec units 0 18)
+        boxes (subvec units 18)]
+    (or
+     (some (fn [box]
+             (some (fn [d]
+                     (let [cs (filterv #(some #{d} (cands %)) box)]
+                       (when (and (> (count cs) 1) (apply = (map row-of cs)))
+                         (eliminate board cands
+                                    (remove (set box)
+                                            (map #(+ (* (row-of (first cs)) 9) %) (range 9)))
+                                    d))))
+                   (range 1 10)))
+           boxes)
+     (some (fn [line]
+             (some (fn [d]
+                     (let [cs (filterv #(some #{d} (cands %)) line)]
+                       (when (and (> (count cs) 1) (apply = (map box-of cs)))
+                         (eliminate board cands
+                                    (remove (set line) (units (+ 18 (box-of (first cs)))))
+                                    d))))
+                   (range 1 10)))
+           lines))))
+
+(defn- hidden-pair-step
+  "Two digits of a unit that fit exactly the same two cells: nothing else
+  fits those cells."
+  [board cands]
+  (some (fn [unit]
+          (let [pos (for [d (range 1 10)
+                          :let [cs (set (filterv #(some #{d} (cands %)) unit))]
+                          :when (= 2 (count cs))]
+                      [d cs])]
+            (some (fn [[d1 s1]]
+                    (some (fn [[d2 s2]]
+                            (when (= s1 s2)
+                              (let [keep #{d1 d2}
+                                    cands' (reduce (fn [c k]
+                                                     (update c k #(into #{} (remove (complement keep) %))))
+                                                   cands s1)]
+                                (when (not= cands' cands) [board cands']))))
+                          (remove #(= (first %) d1) pos)))
+                  pos)))
+        (units)))
+
+(defn rate
+  "The hardest ladder technique needed to finish board: :singles, :pair,
+  :pointing or :hidden-pair; :guess when the ladder stalls. Every step is
+  a sound deduction, so a board the ladder finishes is finished for good."
+  [board]
+  (loop [board board, cands (candidates-map board), need 0]
+    (if (every? pos? board)
+      (case need (0 1) :singles 2 :pair 3 :pointing 4 :hidden-pair)
+      (let [step (some (fn [[n f]] (when-let [r (f board cands)] [r n]))
+                       [[1 naked-single-step] [1 hidden-single-step]
+                        [2 naked-pair-step] [3 pointing-step]
+                        [4 hidden-pair-step]])]
+        (if step
+          (recur (first (first step)) (second (first step)) (max need (second step)))
+          :guess)))))
 
 (def difficulties
-  "The target clue count per difficulty; digging stops there or when no
-  further removal keeps the solution unique."
-  {:easy 40 :medium 32 :hard 26 :expert 22})
+  "Per difficulty: the technique ceiling -- the hardest ladder move a
+  puzzle may need -- and the clue target where digging stops trying. The
+  ceiling is what the difficulty means; the clue count is a side effect."
+  {:easy {:ceiling :singles :clues 40}
+   :medium {:ceiling :pair :clues 32}
+   :hard {:ceiling :pointing :clues 26}
+   :expert {:ceiling :hidden-pair :clues 22}})
+
+(defn- ceiling-rank
+  "How hard a rating or ceiling is, for the <= test in dig-rated; a guess
+  is harder than any ladder technique."
+  [k]
+  (case k :singles 1 :pair 2 :pointing 3 :hidden-pair 4 99))
+
+(defn- dig-rated
+  "Dig holes from a solved grid in random order, keeping a removal only
+  while the puzzle stays unique and rates at or below the ceiling, down to
+  the clue target."
+  [solution {:keys [ceiling clues]}]
+  (let [max-rank (ceiling-rank ceiling)]
+    (loop [board solution, remaining (shuffle (range 81)), clues-left 81]
+      (if (or (empty? remaining) (<= clues-left clues))
+        board
+        (let [i (first remaining)
+              trial (assoc board i 0)]
+          (if (and (= 1 (count-solutions trial))
+                   (<= (ceiling-rank (rate trial)) max-rank))
+            (recur trial (next remaining) (dec clues-left))
+            (recur board (next remaining) clues-left)))))))
+
+(defn- dig-technique
+  "A solution grid and a board for the difficulty: dig a few random grids
+  and keep the first whose rating reaches the ceiling, else the hardest
+  found within the time budget. The ceiling is the guarantee -- a board
+  never needs a technique above it, so no difficulty ever needs guessing
+  -- and the retries aim for it; a board that digs out gentler still
+  sits at the difficulty's clue count."
+  [{:keys [ceiling] :as spec}]
+  (let [want (ceiling-rank ceiling)
+        deadline (+ (System/nanoTime) (* 1000 1e6))]
+    (loop [attempt 0 best nil best-rank -1]
+      (let [solution (fill (vec (repeat 81 0)) 0)
+            board (dig-rated solution spec)
+            rank (ceiling-rank (rate board))]
+        (if (or (>= rank want)
+                (and (pos? attempt)
+                     (or (>= attempt 4) (> (System/nanoTime) deadline))))
+          (if (>= rank best-rank) [solution board] best)
+          (recur (inc attempt)
+                 (if (> rank best-rank) [solution board] best)
+                 (max rank best-rank)))))))
 
 (defn parse-difficulty
   "A difficulty keyword from a user string; nil for anything else."
@@ -128,8 +288,7 @@
   "A fresh game at the given difficulty keyword. The cursor starts on the
   first blank cell, where the player is most likely to play first."
   [difficulty]
-  (let [solution (fill (vec (repeat 81 0)) 0)
-        board (dig solution (difficulty difficulties))
+  (let [[solution board] (dig-technique (difficulty difficulties))
         givens (into #{} (filter #(pos? (board %))) (range 81))]
     {:board board
      :solution solution
