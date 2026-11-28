@@ -49,16 +49,26 @@
   when every cell matches; the status line says so.
 </p>
 
-<table border="1" cellpadding="4" cellspacing="0">
-<tr><th align="left">Key</th><th align="left">Command</th><th align="left">Effect</th></tr>
-<tr><td><code>&larr; &darr; &uarr; &rarr;</code> or <code>h j k l</code></td><td>sudokuLeft, ...</td><td>move the cursor cell (wraps at the edges)</td></tr>
-<tr><td><code>1</code>-<code>9</code></td><td>sudokuSetCell</td><td>enter a digit at the cursor</td></tr>
-<tr><td><code>0</code>, space, backspace, delete</td><td>sudokuErase</td><td>clear the cell (clues cannot be erased)</td></tr>
-<tr><td><code>n</code></td><td>sudokuNew</td><td>a new game at the same difficulty</td></tr>
-<tr><td><code>u</code></td><td>sudokuUndo</td><td>undo the last move</td></tr>
-<tr><td><code>r</code></td><td>sudokuRedo</td><td>redo the last undone move</td></tr>
-<tr><td><code>?</code></td><td>sudokuHelp</td><td>open the help popup</td></tr>
-</table>
+<dl>
+<dt><code>&larr; &darr; &uarr; &rarr;</code> or <code>h j k l</code></dt>
+<dd><b>sudokuLeft</b>, ...: move the cursor cell (wraps at the edges).</dd>
+<dt><code>1</code>-<code>9</code></dt>
+<dd><b>sudokuSetCell</b>: enter a digit at the cursor.</dd>
+<dt><code>0</code>, space, backspace, delete</dt>
+<dd><b>sudokuErase</b>: clear the cell (clues cannot be erased); on an
+empty cell, or in note mode, clear its pencil marks instead.</dd>
+<dt><code>N</code></dt>
+<dd><b>sudokuToggleNote</b>: toggle note mode: digits then pencil-mark
+candidates in the cell instead of committing them.</dd>
+<dt><code>n</code></dt>
+<dd><b>sudokuNew</b>: a new game at the same difficulty.</dd>
+<dt><code>u</code></dt>
+<dd><b>sudokuUndo</b>: undo the last move.</dd>
+<dt><code>r</code></dt>
+<dd><b>sudokuRedo</b>: redo the last undone move.</dd>
+<dt><code>?</code></dt>
+<dd><b>sudokuHelp</b>: open the help popup.</dd>
+</dl>
 
 <p>
   The buffer is read-only: keys the game does not bind cannot change the

@@ -278,6 +278,8 @@ public final class DefaultTheme {
                 // ground, bright ones on a dark one.
                 if (thing == "given")
                     return new Color(dark ? 0x79c0ff : 0x0550ae);
+                if (thing == "note")
+                    return new Color(dark ? 0x8b949e : 0x6e7781);
                 if (thing == "digit1")
                     return new Color(dark ? 0xef5350 : 0xd32f2f);
                 if (thing == "digit2")

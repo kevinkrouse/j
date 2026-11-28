@@ -1186,6 +1186,14 @@ public final class WebLoader implements WebConstants {
             return String.valueOf((char) 239);
         else if (s == "mdash")
             return String.valueOf((char) 8212);
+        else if (s == "larr")
+            return String.valueOf((char) 8592);
+        else if (s == "uarr")
+            return String.valueOf((char) 8593);
+        else if (s == "rarr")
+            return String.valueOf((char) 8594);
+        else if (s == "darr")
+            return String.valueOf((char) 8595);
         else if (s == "ldquo")
             return String.valueOf((char) 8220);
         else if (s == "rdquo")

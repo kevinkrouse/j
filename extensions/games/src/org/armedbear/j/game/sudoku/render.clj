@@ -2,8 +2,8 @@
 ;; which style each cell wants. Pure -- no editor types -- so the geometry
 ;; is testable on a bare JVM.
 ;;
-;; The board is drawn with Unicode box-drawing, three cells wide and three
-;; rows tall per block, empty cells as ·:
+;; The board is drawn with Unicode box-drawing characters, three cells wide
+;; and three rows tall per block, empty cells as ·:
 ;;
 ;;   ┌───────┬───────┬───────┐
 ;;   │ 5 3 · │ 7 · · │ · · · │
@@ -11,13 +11,19 @@
 ;;   │ 6 · · │ · · 1 │ 9 · 5 │
 ;;   ├───────┼───────┼───────┤
 ;;
+;; A cell holds one character, so pencil marks cannot all fit: a lone mark
+;; shows as its digit, two or more as ?, and the cursor cell's full set
+;; goes in the status line.
+;;
 ;; Cell (r, c) holds its digit at line 2 + 4*(r/3) + r%3, column
 ;; 2 + 2*c + 2*(c/3) (the block borders shift the columns). render returns
 ;;
 ;;   {:lines      the strings to setText
 ;;    :cell-pos   cell-index -> [line col] of the digit
 ;;    :cell-style cell-index -> :given, the digit itself for a user entry,
-;;                :conflict, :cursor, or :empty
+;;                :conflict, :note (a pencil mark shown in the cell),
+;;                :cursor, or :empty
+;;    :cell-notes cell-index -> #{digits}, the pencil marks
 ;;    :status     the status-line string}
 ;;
 ;; :cursor wins over :conflict, which wins over :given/:user: the block
@@ -30,16 +36,26 @@
 (def ^:private mid    "├───────┼───────┼───────┤")
 (def ^:private bottom "└───────┴───────┴───────┘")
 
+(defn- cell-char
+  "The one character for a cell: its digit, a lone pencil mark, ? when
+  there are several (the full set shows in the status line), or ·."
+  [v notes]
+  (cond
+    (pos? v) (str v)
+    (= 1 (count notes)) (str (first notes))
+    (seq notes) "?"
+    :else "·"))
+
 (defn- cell-line
   "The text row for board row r: │ d d d │ d d d │ d d d │"
-  [board r]
+  [board notes r]
   (apply str
          (concat
           (mapcat (fn [bc]
                     (concat ["│ "]
                             (mapcat (fn [ci]
-                                      (let [v (board (+ (* r 9) (+ (* 3 bc) ci)))]
-                                        [(str (if (pos? v) v "·") " ")]))
+                                      (let [idx (+ (* r 9) (* 3 bc) ci)]
+                                        [(str (cell-char (board idx) (notes idx)) " ")]))
                                     (range 3))))
                   (range 3))
           ["│"])))
@@ -51,12 +67,12 @@
 
 (defn render
   "The display for a game state."
-  [{:keys [board cursor difficulty moves] :as state}]
+  [{:keys [board cursor difficulty moves notes] :as state}]
   (let [lines (vec (concat
                     [(str "Sudoku " (name difficulty))]
                     [top]
                     (mapcat (fn [br]
-                              (concat (mapv #(cell-line board (+ (* 3 br) %)) (range 3))
+                              (concat (mapv #(cell-line board notes (+ (* 3 br) %)) (range 3))
                                       [(if (= 2 br) bottom mid)]))
                             (range 3))))
         cell-pos (zipmap (range 81)
@@ -71,10 +87,12 @@
                                (conflicts i) :conflict
                                ((:givens state) i) :given
                                (pos? (board i)) (board i)
+                               (seq (notes i)) :note
                                :else :empty)))]
     {:lines lines
      :cell-pos cell-pos
      :cell-style cell-style
+     :cell-notes notes
      :status (str "Sudoku " (name difficulty) " - " moves " moves"
                   (when (core/solved? state) " - solved!"))}))
 

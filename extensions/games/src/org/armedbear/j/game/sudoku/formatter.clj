@@ -29,6 +29,7 @@
 (def ^:private F-TEXT 0)
 (def ^:private F-GIVEN 1)
 (def ^:private F-CONFLICT 2)
+(def ^:private F-NOTE 3)
 
 ;; One format per digit value, 10..18: the digit's face is digit1..digit9,
 ;; so a theme can set SudokuMode.color.digit6 and change just the sixes.
@@ -41,6 +42,7 @@
     :cursor F-TEXT
     :conflict F-CONFLICT
     :given F-GIVEN
+    :note F-NOTE
     (if (number? style) (digit-format style) F-TEXT)))
 
 ;; The buffer goes to the superclass constructor (which sets the field
@@ -78,6 +80,7 @@
         (.addEntryFromPrefs ft F-TEXT "text")
         (.addEntryFromPrefs ft F-GIVEN "given")
         (.addEntryFromPrefs ft F-CONFLICT "conflict" "escapeError")
+        (.addEntryFromPrefs ft F-NOTE "note" "comment")
         (doseq [d (range 1 10)]
           (.addEntryFromPrefs ft (digit-format d) (str "digit" d)))
         (.setCachedFormatTable ^Formatter this ft)

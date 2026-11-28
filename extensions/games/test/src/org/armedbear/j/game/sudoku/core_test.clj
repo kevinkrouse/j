@@ -132,3 +132,49 @@
   (is (nil? (core/parse-difficulty "")))
   (is (nil? (core/parse-difficulty nil)))
   (is (nil? (core/parse-difficulty 42))))
+
+(deftest notes-toggle-on-empty-cells-only
+  (let [g (core/new-game :easy)
+        empty (first (remove (:givens g) (range 81)))
+        given (first (:givens g))
+        filled (core/set-cell g empty 3)
+        n1 (core/toggle-note g empty 5)
+        n2 (core/toggle-note n1 empty 7)]
+    (is (= #{5} (get-in n1 [:notes empty])))
+    (is (= #{5 7} (get-in n2 [:notes empty])))
+    (is (= #{7} (get-in (core/toggle-note n2 empty 5) [:notes empty])))
+    (is (nil? (get-in (core/toggle-note n1 empty 5) [:notes empty]))) ; last mark drops the entry
+    (is (= g (core/toggle-note g given 5)))   ; givens take no notes
+    (is (= filled (core/toggle-note filled empty 5))) ; filled cells neither
+    (is (= g (core/toggle-note g empty 0)))   ; not a digit
+    (is (= #{5} (get-in (core/toggle-note g empty "5") [:notes empty]))) ; string digit
+    (is (= (:moves g) (:moves n2)))           ; notes are not moves
+    (is (= (:history g) (:history n2)))))     ; and never enter undo history
+
+(deftest committing-a-digit-clears-related-notes
+  (let [g (core/new-game :easy)
+        a (first (remove (:givens g) (range 81)))
+        b (first (remove (:givens g) (core/peers a))) ; an empty peer of a
+        d ((:solution g) a)
+        e (inc (mod d 9))                             ; a different digit
+        noted (assoc g :notes {a #{d} b #{d e}})
+        placed (core/set-cell noted a d)]
+    (is (nil? (get-in placed [:notes a])))       ; own cell's notes gone
+    (is (= #{e} (get-in placed [:notes b])))))   ; peer's same digit gone
+
+(deftest undo-and-redo-prune-the-notes-the-board-invalidates
+  (let [g (core/new-game :easy)
+        a (first (remove (:givens g) (range 81)))
+        b (first (remove (:givens g) (core/peers a)))
+        d ((:solution g) a)
+        e (inc (mod d 9))
+        placed (core/set-cell g a d)             ; clears notes as it commits
+        undone (core/undo placed)
+        ;; Marks added while the digit is undone...
+        remarked (-> undone
+                     (core/toggle-note a e)
+                     (core/toggle-note b d))
+        redone (core/redo remarked)]
+    (is (= #{e} (get-in remarked [:notes a])))   ; marks live while undone
+    (is (nil? (get-in redone [:notes a])))       ; redo's board refills a
+    (is (nil? (get-in redone [:notes b])))))     ; and d next to a at b

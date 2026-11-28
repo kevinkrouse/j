@@ -24,6 +24,7 @@
                    [\k "sudokuUp"] [\j "sudokuDown"]
                    [\n "sudokuNew"] [\u "sudokuUndo"]
                    [\r "sudokuRedo"] [\? "sudokuHelp"]
+                   [\N "sudokuToggleNote"]
                    [\0 "sudokuErase"]]]
     (.mapKey km c cmd))
   (doseq [d (range 1 10)]
