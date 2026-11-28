@@ -169,7 +169,7 @@ otherwise. Everything else derives from it:
 
 - `solution` — a full, valid 81-vector.
 - `givens` — the set of indices that are clues (never editable).
-- `notes` — a map `index → #{candidates}` for pencil marks (phase 2).
+- `notes` — a map `index → #{candidates}` for pencil marks.
 - `cursor` — the current cell index.
 - `difficulty` — `:easy :medium :hard :expert`.
 - `history` — a stack of prior states for in-game undo (`u`), independent of
@@ -216,7 +216,8 @@ game wants is bound explicitly in `SudokuMode.setKeyMapDefaults`.
 |---|---|---|
 | `↑ ↓ ← →` / `k j h l` | `sudokuUp/Down/Left/Right` | Move cursor cell (wraps within the grid) |
 | `1`–`9` | `sudokuSetCell(n)` | Enter digit at cursor if legal |
-| `0` / `Space` / `⌫` / `Delete` | `sudokuErase` | Clear the cell (if not a given) |
+| `0` / `Space` / `⌫` / `Delete` | `sudokuErase` | Clear the cell (if not a given); on an empty cell, or in note mode, clear its pencil marks instead |
+| `N` | `sudokuToggleNote` | Toggle note mode: digits pencil-mark candidates instead of committing |
 | `n` | `sudokuNew` | New game, default difficulty |
 | `:sudoku easy\|medium\|hard\|expert` | `sudoku(String)` | New game at a difficulty |
 | `u` | `sudokuUndo` | Undo last move (game history) |
@@ -249,6 +250,10 @@ three cells wide and three rows tall per block, empty cells as `·` —
 ├───────┼───────┼───────┤
 ```
 
+A cell holds one character, so pencil marks cannot all fit: a lone mark
+shows as its digit, two or more collapse to `?`, and the cursor cell's
+full set reads out in the status line.
+
 Cell `(r, c)`'s digit sits at line `2 + 4*(r/3) + r%3`, column
 `2 + 2*c + 2*(c/3)` (the block borders shift the columns).
 
@@ -258,8 +263,11 @@ Cell `(r, c)`'s digit sits at line `2 + 4*(r/3) + r%3`, column
 - `cell-pos` — a map `cell-index → [line col]` of the character the cursor
   sits on, so movement commands can park the caret.
 - `cell-style` — a map `cell-index → style` (`:given`, the digit itself for
-  a user entry, `:conflict`, `:cursor`, or `:empty`), consumed by the
-  formatter.
+  a user entry, `:note` for a cell carrying pencil marks, `:conflict`,
+  `:cursor`, or `:empty`), consumed by the formatter.
+- `cell-notes` — the `index → #{digits}` pencil marks, passed
+  through from the game state; the formatter colors the mark character
+  with the `note` face.
 
 `SudokuMode.getFormatter` returns a formatter whose `formatLine` consults
 `cell-style` by `(line, col)` and colors accordingly: givens in one bold
@@ -281,7 +289,9 @@ conflict takes the error color on a light-red ground:
 `Formatter.getBackground(int)` (null by default) is a core hook
 `Display.drawText` fills under a run before drawing it, and the formatter
 answers with the error color washed 75% toward the background for the
-conflict format, which covers the whole cell. The cursor is not a format:
+conflict format, which covers the whole cell. A cell's pencil-mark
+character takes a `note` face (falling back to `comment`, so it reads
+muted on any theme). The cursor is not a format:
 `SudokuBuffer` overrides
 `getCaretShape()` to return `BLOCK`, so the caret itself covers the cursor
 cell and redraws its digit inverted. That hook is new in core:
@@ -447,7 +457,12 @@ Verified during the bridge probes; each is a real failure mode:
 8. Tests: pure `clojure.test` for core/render; JUnit glue tests for wiring.
 
 **Phase 2 — depth.**
-- Pencil-mark notes (`notes` map, `n`-toggle, render notes in-cell).
+- ~~Pencil-mark notes (`notes` map, `n`-toggle, render notes in-cell).~~
+  Done: `N` toggles note mode; digits mark candidates in the cell (a
+  lone mark shows as its digit, several as `?`, the cursor cell's full
+  set in the status line); committing a digit clears its own cell's
+  notes and the same digit from peers' notes; notes never enter the undo
+  history.
 - Hint (`h`) and reveal; conflict auto-clear option.
 - Difficulty by solving-technique depth, not just clue count.
 - In-game timer and best-times per difficulty (persisted under

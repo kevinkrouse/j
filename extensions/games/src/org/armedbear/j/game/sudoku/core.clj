@@ -6,6 +6,7 @@
 ;;   {:board     the player's board
 ;;    :solution  the full valid grid it was dug from
 ;;    :givens    #{idx} the clues, never editable
+;;    :notes     idx -> #{digits} pencil marks on empty cells
 ;;    :cursor    the cell the caret is on
 ;;    :difficulty :easy :medium :hard :expert
 ;;    :history   [state] prior boards for undo
@@ -133,6 +134,7 @@
     {:board board
      :solution solution
      :givens givens
+     :notes {}
      :cursor (first (remove givens (range 81)))
      :difficulty difficulty
      :history []
@@ -146,6 +148,27 @@
 
 (defn- snapshot [state]
   (select-keys state [:board :cursor :moves]))
+
+(defn- clear-note
+  "Drop digit d from cell j's pencil marks in a notes map, dropping the
+  cell's entry when that was its last mark."
+  [notes j d]
+  (if-let [ns (notes j)]
+    (let [ns' (disj ns d)]
+      (if (empty? ns') (dissoc notes j) (assoc notes j ns')))
+    notes))
+
+(defn- prune-notes
+  "Drop the marks a board invalidates: those on its filled cells, and each
+  placed digit from its peers' marks. Undo and redo restore a board
+  without re-running set-cell's clearing, so they prune instead; notes
+  themselves never enter the history."
+  [notes board]
+  (reduce (fn [m i]
+            (if (pos? (board i))
+              (reduce (fn [mm j] (clear-note mm j (board i))) (dissoc m i) (peers i))
+              m))
+          notes (range 81)))
 
 (defn set-cell
   "Enter digit d (1..9) at cell i. Givens and out-of-range digits leave the
@@ -164,7 +187,14 @@
       (-> state
           (update :history conj (snapshot state))
           (assoc :redo [] :moves (inc (:moves state)))
-          (assoc-in [:board i] d)))))
+          (assoc-in [:board i] d)
+          ;; A committed digit retires its own cell's notes, and the same
+          ;; digit from every peer's notes: the marks were candidates, and
+          ;; this placement invalidates them.
+          (update :notes (fn [notes]
+                           (reduce (fn [m j] (clear-note m j d))
+                                   (dissoc notes i)
+                                   (peers i))))))))
 
 (defn erase
   "Clear cell i, unless it is a given."
@@ -177,6 +207,27 @@
         (update :history conj (snapshot state))
         (assoc :redo [] :moves (inc (:moves state)))
         (assoc-in [:board i] 0))))
+
+(defn toggle-note
+  "Toggle pencil mark d (1..9) on empty cell i; givens and filled cells
+  leave the state untouched. Notes are free-form: they never enter the
+  move history, so `u` steps over them."
+  [state i d]
+  (let [d (if (string? d)
+            (some-> (re-matches #"[1-9]" (str/trim d)) parse-long)
+            d)]
+    (if (or (not (<= 0 i 80))
+            (not (some #(= d %) (range 1 10)))
+            ((:givens state) i)
+            (pos? (get-in state [:board i])))
+      state
+      (let [notes (:notes state)
+            ns (notes i)
+            notes' (if (contains? ns d)
+                     (let [ns' (disj ns d)]
+                       (if (empty? ns') (dissoc notes i) (assoc notes i ns')))
+                     (assoc notes i (conj (or ns #{}) d)))]
+        (assoc state :notes notes')))))
 
 (defn move
   "Move the cursor one cell in direction kw (:left :right :up :down),
@@ -193,21 +244,24 @@
     (assoc state :cursor target)))
 
 (defn undo
-  "Restore the previous board and cursor, keeping the redo stack."
+  "Restore the previous board and cursor, keeping the redo stack. The
+  restored board prunes the notes it invalidates."
   [state]
   (if-let [prev (peek (:history state))]
     (-> state
         (assoc :board (:board prev) :cursor (:cursor prev) :moves (:moves prev))
+        (update :notes prune-notes (:board prev))
         (update :history pop)
         (update :redo conj (snapshot state)))
     state))
 
 (defn redo
-  "Re-apply the last undone move."
+  "Re-apply the last undone move, pruning the notes it invalidates."
   [state]
   (if-let [next (peek (:redo state))]
     (-> state
         (assoc :board (:board next) :cursor (:cursor next) :moves (:moves next))
+        (update :notes prune-notes (:board next))
         (update :redo pop)
         (update :history conj (snapshot state)))
     state))

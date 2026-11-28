@@ -25,6 +25,7 @@
   (.registerCommand context "sudokuNew" SudokuBuffer "sudokuNew")
   (.registerCommand context "sudokuUndo" SudokuBuffer "sudokuUndo")
   (.registerCommand context "sudokuRedo" SudokuBuffer "sudokuRedo")
+  (.registerCommand context "sudokuToggleNote" SudokuBuffer "sudokuToggleNote")
   (.registerCommand context "sudokuLeft" SudokuBuffer "sudokuLeft")
   (.registerCommand context "sudokuRight" SudokuBuffer "sudokuRight")
   (.registerCommand context "sudokuUp" SudokuBuffer "sudokuUp")

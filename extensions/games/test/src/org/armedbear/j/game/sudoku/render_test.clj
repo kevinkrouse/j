@@ -91,6 +91,22 @@
     (is (= :cursor (get (:cell-style r) a)))
     (is (= :conflict (get (:cell-style r) b)))))
 
+(deftest notes-show-as-a-lone-digit-or-a-question-mark
+  (let [g0 (core/new-game :easy)
+        i (first (remove (:givens g0) (range 81)))
+        g (assoc g0 :cursor (second (remove (:givens g0) (range 81)))) ; off i
+        [l c] (get (:cell-pos (render/render g)) i)
+        one (render/render (assoc g :notes {i #{7}}))
+        many (render/render (assoc g :notes {i #{1 5 9}}))]
+    ;; A cell holds one character: a lone mark shows as its digit,
+    ;; several collapse to ? (the full set goes in the status line).
+    (is (= \7 (nth (nth (:lines one) l) c)))
+    (is (= :note (get (:cell-style one) i)))
+    (is (= \? (nth (nth (:lines many) l) c)))
+    (is (= :note (get (:cell-style many) i)))
+    ;; The digit still wins over marks, and an empty cell is still ·.
+    (is (= \5 (nth (nth (:lines (render/render (core/set-cell g i 5))) l) c)))))
+
 (deftest the-status-line-says-the-game-state
   (let [g (core/new-game :medium)
         r (render/render g)]

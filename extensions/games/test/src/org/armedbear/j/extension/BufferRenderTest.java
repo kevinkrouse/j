@@ -203,10 +203,7 @@ public class BufferRenderTest {
         String before = textOf(buf);
         h.keys("5");
         String[] after = textOf(buf).split("\n", -1);
-        assertEquals(
-            '5',
-            after[2 + 2 * cell[0] + 2 * (cell[0] / 3)].charAt(2 + 2 * cell[1] + 2 * (cell[1] / 3)),
-            "the digit is on the board");
+        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the digit is on the board");
         h.keys("0");
         assertEquals(before, textOf(buf), "erase puts the blank back");
     }
@@ -244,6 +241,32 @@ public class BufferRenderTest {
         assertEquals(empty, textOf(buf), "u undoes the move");
         h.keys("r");
         assertEquals(filled, textOf(buf), "r redoes it");
+    }
+
+    @Test
+    public void noteModeTogglesPencilMarksInsteadOfCommitting() {
+        Buffer buf = openGame(null);
+        int[] cell = firstEmptyCell(buf);
+        moveTo(cell[0], cell[1]);
+        h.keys("N");
+        assertTrue(h.status().endsWith("notes"), "the status says note mode is on");
+        h.keys("5");
+        String[] after = textOf(buf).split("\n", -1);
+        // A lone mark shows as its digit in the cell; the status line
+        // reads out the cursor cell's full set.
+        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the mark is drawn");
+        assertEquals("Sudoku easy - 0 moves - notes [5]", h.status(), "a note is not a move");
+        h.keys("7");
+        assertEquals(
+            '?',
+            textOf(buf).split("\n", -1)[caretLine(cell[0])].charAt(caretCol(cell[1])),
+            "two marks collapse to ?");
+        assertEquals("Sudoku easy - 0 moves - notes [5 7]", h.status(), "the status shows both");
+        h.keys("N");
+        assertFalse(h.status().endsWith("notes"), "note mode is off again");
+        h.keys("0");
+        String[] cleared = textOf(buf).split("\n", -1);
+        assertEquals('\u00b7', cleared[caretLine(cell[0])].charAt(caretCol(cell[1])), "erase cleared the marks");
     }
 
     @Test

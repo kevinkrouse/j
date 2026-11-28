@@ -24,6 +24,7 @@
              ^{:static true} [sudokuNew [] void]
              ^{:static true} [sudokuUndo [] void]
              ^{:static true} [sudokuRedo [] void]
+             ^{:static true} [sudokuToggleNote [] void]
              ^{:static true} [sudokuLeft [] void]
              ^{:static true} [sudokuRight [] void]
              ^{:static true} [sudokuUp [] void]
@@ -34,6 +35,7 @@
              [newGame [Object] void]
              [setCell [String] void]
              [erase [] void]
+             [toggleNote [] void]
              [move [Object] void]
              [undoMove [] void]
              [redoMove [] void]
@@ -47,7 +49,7 @@
            [org.armedbear.j.transients Transient Transient$Command Transient$Group TransientPopup]))
 
 (defn -init []
-  [[] (atom {:game nil :render nil})])
+  [[] (atom {:game nil :render nil :notes? false})])
 
 (defn -isReadOnly [this]
   true)
@@ -64,15 +66,29 @@
   (:render @(.-state this)))
 
 (defn -newGame [this difficulty]
-  (swap! (.-state this) assoc :game (core/new-game difficulty)))
+  (swap! (.-state this) assoc :game (core/new-game difficulty) :notes? false))
+
+(defn -toggleNote [this]
+  (swap! (.-state this) update :notes? not))
 
 (defn -setCell [this d]
   (swap! (.-state this)
-         (fn [s] (update s :game core/set-cell (get-in s [:game :cursor]) d))))
+         (fn [s]
+           ;; In note mode a digit toggles a pencil mark instead of
+           ;; committing; the status line says which mode is active.
+           (update s :game
+                   (if (:notes? s) core/toggle-note core/set-cell)
+                   (get-in s [:game :cursor]) d))))
 
 (defn -erase [this]
   (swap! (.-state this)
-         (fn [s] (update s :game core/erase (get-in s [:game :cursor])))))
+         (fn [s]
+           (let [i (get-in s [:game :cursor])]
+             ;; In note mode -- or on a cell that holds no digit anyway --
+             ;; erase clears the cell's pencil marks; otherwise the digit.
+             (if (or (:notes? s) (zero? (get-in s [:game :board i])))
+               (update-in s [:game :notes] dissoc i)
+               (update s :game core/erase i))))))
 
 (defn -move [this kw]
   (swap! (.-state this) update :game core/move kw))
@@ -103,7 +119,13 @@
         (.moveCaretToDotCol ^Editor editor)))))
 
 (defn -statusText [this]
-  (or (get-in @(.-state this) [:render :status]) ""))
+  (let [s @(.-state this)
+        marks (get-in s [:game :notes (get-in s [:game :cursor])])]
+    (str (or (get-in s [:render :status]) "")
+         (when (:notes? s) " - notes")
+         ;; A one-character cell shows a lone mark or ?, so the cursor
+         ;; cell's full set reads out here.
+         (when (seq marks) (str " [" (str/join " " (sort marks)) "]")))))
 
 (defn- game-buffer []
   (some #(when (instance? org.armedbear.j.game.SudokuBuffer %) %)
@@ -169,6 +191,9 @@
 (defn -sudokuRedo []
   (on-game #(.redoMove %)))
 
+(defn -sudokuToggleNote []
+  (on-game #(.toggleNote %)))
+
 (defn -sudokuLeft []
   (on-game #(.move % :left)))
 
@@ -197,7 +222,8 @@
          (Transient$Command. "l" "sudokuRight" "right" true)])
        (Transient$Group.
         "Play"
-        [(Transient$Command/of "0" "sudokuErase" "erase the cell")
+        [(Transient$Command. "N" "sudokuToggleNote" "toggle note mode" true)
+         (Transient$Command/of "0" "sudokuErase" "erase the cell")
          (Transient$Command. "u" "sudokuUndo" "undo" true)
          (Transient$Command. "r" "sudokuRedo" "redo" true)
          (Transient$Command/of "n" "sudokuNew" "new game")])]))))
