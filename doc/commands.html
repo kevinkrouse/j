@@ -46,6 +46,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#checkPath">checkPath</a></li>
     <li><a href="commands.html#clearRegister">clearRegister</a></li>
     <li><a href="commands.html#clearSearchHighlight">clearSearchHighlight</a></li>
+    <li><a href="commands.html#cljCancelNamespaceSetup">cljCancelNamespaceSetup</a></li>
     <li><a href="commands.html#cljConnect">cljConnect</a></li>
     <li><a href="commands.html#cljDisconnect">cljDisconnect</a></li>
     <li><a href="commands.html#cljEvalDefn">cljEvalDefn</a></li>
@@ -886,6 +887,17 @@ with <a href="#findNext">findNext</a> or <a href="#findPrev">findPrev</a>. In <a
 <br><br>
 </dl><!--<hr>-->
 
+<a name="cljCancelNamespaceSetup">cljCancelNamespaceSetup</a><dl><dd>
+Cancels the current project's running Clojure namespace setup. The setup is
+interrupted and given five seconds to stop; evaluations waiting on it are not
+sent. A setup that does not stop has its tooling session retired and replaced,
+and the old work may keep running on the server. If the replacement also gets
+stuck, the status asks for a reconnect or runtime restart.
+<br><br>
+<b>See also:</b>
+<a href="mode-clojure.html#evaluation">Evaluating Source</a>
+<br><br></dl><!--<hr>-->
+
 <a name="cljConnect">cljConnect</a><dl><dd>
 Connects the current project to an nREPL endpoint. Accepts an optional
 <code>[host:]port</code> and an optional runtime profile (<code>auto</code>,
@@ -918,7 +930,9 @@ when the namespace is already set up, and reports whether it is ready.
 <br><br></dl><!--<hr>-->
 
 <a name="cljInterrupt">cljInterrupt</a><dl><dd>
-Interrupts the current project's active evaluation.
+Interrupts the current project's active evaluation. When the evaluation is
+still waiting for its namespace setup, cancels that setup instead, like
+<a href="commands.html#cljCancelNamespaceSetup">cljCancelNamespaceSetup</a>.
 <br><br></dl><!--<hr>-->
 
 <a name="cljLoadFile">cljLoadFile</a><dl><dd>

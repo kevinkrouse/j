@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.armedbear.j.Editor;
 import org.armedbear.j.mode.clojure.ClojureMode;
 
 /**
@@ -28,6 +29,7 @@ public final class ClojureRuntime implements AutoCloseable {
     private static final long PUMP_INTERVAL_MILLIS = 250;
     private static final long CLOSE_DEADLINE_MILLIS = 1000;
     private static final Duration HANDSHAKE_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration DEFAULT_SETUP_CANCEL_WAIT = Duration.ofSeconds(5);
 
     private static final class Connection {
         final NreplJournal journal;
@@ -55,8 +57,29 @@ public final class ClojureRuntime implements AutoCloseable {
     // Null when nothing persists (tests, or no state directory): profiles then
     // live only on the session they were applied to.
     private final RuntimeProfileStore profiles;
+    // Slow-setup timing for the namespace gates; daemon so a leaked runtime
+    // never keeps the JVM up, and cancelled notices leave the queue at once.
+    private final ScheduledExecutorService setupTimer = setupTimer();
+    // Test seam: how long a cancelled setup gets to stop before retirement.
+    private Duration setupCancelWait = DEFAULT_SETUP_CANCEL_WAIT;
     private volatile ScheduledExecutorService pump;
     private boolean closed;
+
+    /** Test seam: the bounded wait for a cancelled setup to stop, used at the next connect. */
+    synchronized void setSetupCancelWait(Duration cancelWait) {
+        this.setupCancelWait = java.util.Objects.requireNonNull(cancelWait);
+    }
+
+    private static ScheduledExecutorService setupTimer() {
+        java.util.concurrent.ScheduledThreadPoolExecutor timer = new java.util.concurrent.ScheduledThreadPoolExecutor(1,
+                runnable -> {
+                    Thread thread = new Thread(runnable, "clojure-setup-timer");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        timer.setRemoveOnCancelPolicy(true);
+        return timer;
+    }
 
     public ClojureRuntime() {
         this(SwingUtilities::invokeLater, DEFAULT_LINE_CAP, RuntimeProfileStore.standard().orElse(null));
@@ -149,7 +172,9 @@ public final class ClojureRuntime implements AutoCloseable {
             throw failure;
         }
         connection.session = session;
-        NamespaceSetup setup = new NamespaceSetup(session, consoleScheduler);
+        NamespaceSetup setup = new NamespaceSetup(session, consoleScheduler, setupTimer,
+                Duration.ofSeconds(ClojureMode.slowSetupSeconds()), setupCancelWait,
+                notice -> setupNotice(projectKey, connection, notice));
         connection.setup = setup;
         // A connection the server drops fails its setup waiters at once.
         session.closed().whenComplete((ignored, failure) -> setup.invalidate());
@@ -177,16 +202,38 @@ public final class ClojureRuntime implements AutoCloseable {
         return session;
     }
 
+    /** A namespace setup notice, shown only while its connection is the project's current one. */
+    private void setupNotice(String projectKey, Connection connection, String notice) {
+        if (connections.get(projectKey) != connection)
+            return;
+        Editor editor = Editor.currentEditor();
+        if (editor != null)
+            editor.status(notice);
+        connection.repl.transcriptWrite("(" + notice + ")\n");
+    }
+
     private void cancelToolingInput(String projectKey, Connection connection, NreplSession.Event event) {
         NreplSession session = connection.session;
         if (session == null)
             return;
         String requestId = event.requestId();
+        NreplSession.ToolingInput input = session.toolingInput(requestId);
+        if (input == NreplSession.ToolingInput.NONE)
+            return;
         connection.journal.diagnostic(event.connectionId(), "Tooling requested input; interrupting " + requestId);
         consoleScheduler.accept(() -> {
             if (connections.get(projectKey) == connection)
                 connection.repl.transcriptWrite("(tooling requested input; cancelling request)\n");
         });
+        if (input == NreplSession.ToolingInput.SETUP) {
+            NamespaceSetup.Cancellation cancellation = connection.setup.cancel(requestId);
+            cancellation.outcome().thenAccept(outcome -> {
+                if (outcome == NamespaceSetup.CancelOutcome.RECONNECT_NEEDED)
+                    consoleScheduler.accept(() -> setupNotice(projectKey, connection,
+                            cancellation.namespace() + ": " + session.toolingUnavailable().getMessage()));
+            });
+            return;
+        }
         session.interrupt(NreplSession.Role.TOOLING, requestId).result().whenComplete((reply, failure) -> {
             if (failure != null || reply.error())
                 closeStuckTooling(projectKey, connection, session, requestId);
@@ -197,7 +244,7 @@ public final class ClojureRuntime implements AutoCloseable {
 
     private void closeStuckTooling(String projectKey, Connection connection, NreplSession session, String requestId) {
         if (connections.get(projectKey) == connection
-                && session.inputWaitingFor(NreplSession.Role.TOOLING, requestId)) {
+                && session.toolingInput(requestId) == NreplSession.ToolingInput.OTHER) {
             connection.journal.diagnostic(session.connectionId(),
                     "Tooling input could not be cancelled; closing connection");
             consoleScheduler.accept(() -> {
@@ -420,6 +467,7 @@ public final class ClojureRuntime implements AutoCloseable {
         ScheduledExecutorService timer = pump;
         if (timer != null)
             timer.shutdownNow();
+        setupTimer.shutdownNow();
         List<Connection> all;
         synchronized (this) {
             closed = true;

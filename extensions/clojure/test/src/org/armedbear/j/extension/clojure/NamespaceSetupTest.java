@@ -4,6 +4,7 @@ package org.armedbear.j.extension.clojure;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import org.armedbear.j.extension.clojure.NamespaceSetup.CancelOutcome;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -22,12 +29,84 @@ import org.junit.jupiter.api.Test;
  * readiness, explicit retry, waiting for the handshake, eval reservations,
  * the dialect refusal, invalidation and submission order, and tracked file
  * loads: their dispatch gate, the setups they hold back, the evidence a
- * successful load leaves for a recheck and the evidence a failed one drops.
+ * successful load leaves for a recheck and the evidence a failed one drops;
+ * cancellation of cooperative and uninterruptible setups, the tooling
+ * session replacement and the slow-setup notice.
  */
 public class NamespaceSetupTest {
     private static final String NS = "(ns app.core)";
+    private static final String OTHER = "(ns app.other)";
     private static final String EDITED = "(ns app.core (:require [clojure.string :as str]))";
     private static final String CHECK = "(clojure.core/some? (clojure.core/find-ns (quote app.core)))";
+    private static final Duration LONG = Duration.ofSeconds(30);
+
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+
+    @AfterEach
+    void stopTimer() {
+        timer.shutdownNow();
+    }
+
+    private NamespaceSetup gate(NreplSession session, Consumer<Runnable> dispatch) {
+        return new NamespaceSetup(session, dispatch, timer, LONG, LONG, ignored -> {});
+    }
+
+    private NamespaceSetup cancellable(NreplSession session, Duration slowAfter, Duration cancelWait,
+            List<String> notices) {
+        return new NamespaceSetup(session, Runnable::run, timer, slowAfter, cancelWait, notices::add);
+    }
+
+    private static <T> T value(CompletionStage<T> stage) throws Exception {
+        return stage.toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    /** The next eval the server sees, asserted to run {@code code} on {@code sessionId}. */
+    private static Map<String, Object> evalOn(FakeNreplServer server, String sessionId, String code) throws Exception {
+        Map<String, Object> eval = server.next("eval");
+        assertEquals(code, eval.get("code"));
+        assertEquals(sessionId, eval.get("session"));
+        return eval;
+    }
+
+    /** Proves no request of any operation was sent first: the next one the server sees is this marker. */
+    private static void assertNothingSent(FakeNreplServer server, NreplSession session) throws Exception {
+        NreplSession.Request marker = session.eval(NreplSession.Role.USER, new NreplSession.Evaluation(":marker"));
+        Map<String, Object> next = server.next();
+        assertEquals("eval", next.get("op"), "no other request may precede the marker: " + next);
+        assertEquals(":marker", next.get("code"));
+        done(server, next, null);
+        marker.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Cancels the in-flight bootstrap of {@code app.core} on {@code sessionId}
+     * and asserts the interrupt targets that eval by its ID on that session.
+     * The server acknowledges the interrupt but never ends the eval.
+     */
+    private static CompletionStage<CancelOutcome> cancelIgnored(FakeNreplServer server, NamespaceSetup setup,
+            Map<String, Object> bootstrap, String sessionId) throws Exception {
+        CompletionStage<CancelOutcome> outcome = setup.cancel().outcome();
+        Map<String, Object> interrupt = server.next("interrupt");
+        assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"));
+        assertEquals(sessionId, interrupt.get("session"));
+        server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+        return outcome;
+    }
+
+    /** A gate whose app.core bootstrap would not stop, retired behind tool(2); returns that open bootstrap. */
+    private static Map<String, Object> retired(FakeNreplServer server, NamespaceSetup setup) throws Exception {
+        CompletionStage<Void> waiter = setup.ensure("app.core", NS, false);
+        Map<String, Object> bootstrap = tooling(server, NS);
+        assertEquals(CancelOutcome.RETIRED, value(cancelIgnored(server, setup, bootstrap, FakeNreplServer.TOOL)));
+        assertTrue(failure(waiter) instanceof NamespaceSetup.SetupCancelled);
+        Map<String, Object> clone = server.next();
+        assertEquals("clone", clone.get("op"), "the replacement is cloned at once");
+        Map<String, Object> describe = server.next();
+        assertEquals("describe", describe.get("op"));
+        assertEquals(FakeNreplServer.tool(2), describe.get("session"));
+        assertTrue(setup.stuck("app.core"));
+        return bootstrap;
+    }
 
     private static String check(String namespace) {
         return "(clojure.core/some? (clojure.core/find-ns (quote " + namespace + ")))";
@@ -120,8 +199,8 @@ public class NamespaceSetupTest {
     }
 
     /** A gate whose namespace already has READY evidence for {@link #NS}. */
-    private static NamespaceSetup ready(FakeNreplServer server, NreplSession session) throws Exception {
-        NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+    private NamespaceSetup ready(FakeNreplServer server, NreplSession session) throws Exception {
+        NamespaceSetup setup = gate(session, Runnable::run);
         CompletionStage<Void> bootstrap = setup.ensure("app.core", NS, false);
         done(server, tooling(server, NS), "nil");
         await(bootstrap);
@@ -132,7 +211,7 @@ public class NamespaceSetupTest {
     void concurrentEnsuresShareOneBootstrapAndTheQueueKeepsSubmissionOrder() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> first = setup.ensure("app.core", NS, false);
             CompletionStage<Void> second = setup.ensure("app.core", NS, false);
             List<String> order = new CopyOnWriteArrayList<>();
@@ -156,7 +235,7 @@ public class NamespaceSetupTest {
     void submitDispatchReceivesTheValueThePrerequisiteCaptured() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<String> captured = new CompletableFuture<>();
             List<String> seen = new CopyOnWriteArrayList<>();
             setup.submit(captured, seen::add, failure -> seen.add("failed"));
@@ -171,7 +250,7 @@ public class NamespaceSetupTest {
         String refer = "(ns app.core\n  (:refer-clojure :exclude [map]))";
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> bootstrap = setup.ensure("app.core", refer, false);
             done(server, tooling(server, refer), "nil");
             await(bootstrap);
@@ -259,7 +338,7 @@ public class NamespaceSetupTest {
     void changedNsFormBootstrapsAgainAndSerializesBehindThePendingSetup() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> original = setup.ensure("app.core", NS, false);
             CompletionStage<Void> changed = setup.ensure("app.core", EDITED, false);
             Map<String, Object> first = tooling(server, NS);
@@ -277,7 +356,7 @@ public class NamespaceSetupTest {
     void racingChangedFormsLeaveTheGateOnTheFormThatRanLast() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             // Hold the chain on another namespace while racing threads enqueue.
             CompletionStage<Void> head = setup.ensure("app.head", "(ns app.head)", false);
             Map<String, Object> blocking = tooling(server, "(ns app.head)");
@@ -317,7 +396,7 @@ public class NamespaceSetupTest {
     void setupsForDifferentNamespacesRunOneAtATime() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> core = setup.ensure("app.core", NS, false);
             CompletionStage<Void> util = setup.ensure("app.util", "(ns app.util)", false);
             Map<String, Object> first = tooling(server, NS);
@@ -333,7 +412,7 @@ public class NamespaceSetupTest {
     void failedBootstrapFailsWaitersAndANewRequestRerunsIt() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> first = setup.ensure("app.core", NS, false);
             CompletionStage<Void> shared = setup.ensure("app.core", NS, false);
             List<String> order = new CopyOnWriteArrayList<>();
@@ -360,7 +439,7 @@ public class NamespaceSetupTest {
     void setupFailureCarriesTheServersStderrDiagnostic() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> pending = setup.ensure("app.core", EDITED, false);
             Map<String, Object> bootstrap = tooling(server, EDITED);
             // A failed require arrives as separate err, ex and done messages.
@@ -382,7 +461,7 @@ public class NamespaceSetupTest {
     void interruptedBootstrapIsASetupFailure() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> pending = setup.ensure("app.core", NS, false);
             interrupted(server, tooling(server, NS));
             Throwable failure = failure(pending);
@@ -395,7 +474,7 @@ public class NamespaceSetupTest {
     void anExistingNamespaceWithoutEvidenceIsStillBootstrapped() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             // Say in-ns or a failed require already created app.core: find-ns
             // would succeed, but without evidence the first setup never asks;
             // it runs the complete ns form.
@@ -457,7 +536,7 @@ public class NamespaceSetupTest {
         try (FakeNreplServer server = new FakeNreplServer(false);
                 NreplSession session = NreplSession.connect(server.endpoint(), new NreplJournal(), ignored -> {})) {
             assertEquals(NreplSession.State.CONNECTING, session.state());
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> original = setup.ensure("app.core", NS, false);
             CompletionStage<Void> changed = setup.ensure("app.core", EDITED, false);
             assertFalse(original.toCompletableFuture().isDone(), "a connecting session is not a failure");
@@ -474,7 +553,7 @@ public class NamespaceSetupTest {
     void failedHandshakeFailsSetupWaitersWithoutASetupFailure() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer(false);
                 NreplSession session = NreplSession.connect(server.endpoint(), new NreplJournal(), ignored -> {})) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> first = setup.ensure("app.core", NS, false);
             CompletionStage<Void> second = setup.ensure("app.util", "(ns app.util)", true);
             server.next("clone");
@@ -490,7 +569,7 @@ public class NamespaceSetupTest {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
             List<Runnable> edt = new CopyOnWriteArrayList<>();
-            NamespaceSetup setup = new NamespaceSetup(session, edt::add);
+            NamespaceSetup setup = gate(session, edt::add);
             CompletableFuture<Void> evalA = new CompletableFuture<>();
             CompletableFuture<Void> evalB = new CompletableFuture<>();
             List<String> sent = new CopyOnWriteArrayList<>();
@@ -559,7 +638,7 @@ public class NamespaceSetupTest {
     void manyEvalsSharingOneSlowSetupAllHoldTheNextChangedSetup() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             int count = 200;
             List<CompletableFuture<Void>> evals = new java.util.ArrayList<>();
             List<CompletionStage<Void>> waiters = new java.util.ArrayList<>();
@@ -590,7 +669,7 @@ public class NamespaceSetupTest {
     void finishedReservationsNoLongerHoldLaterSetups() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<Void> eval = new CompletableFuture<>();
             CompletionStage<Void> first = setup.ensureForEval("app.core", NS, eval);
             done(server, tooling(server, NS), "nil");
@@ -607,7 +686,7 @@ public class NamespaceSetupTest {
     void invalidationFailsWaitersAndALateReplyCompletesNothing() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup old = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup old = gate(session, Runnable::run);
             CompletionStage<Void> pending = old.ensure("app.core", NS, false);
             Map<String, Object> bootstrap = tooling(server, NS);
             old.invalidate();
@@ -618,7 +697,7 @@ public class NamespaceSetupTest {
             assertTrue(pending.toCompletableFuture().isCompletedExceptionally());
             assertTrue(failure(old.ensure("app.core", NS, false)).getMessage().contains("replaced or closed"));
             // A new generation starts without evidence and bootstraps again.
-            NamespaceSetup fresh = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup fresh = gate(session, Runnable::run);
             CompletionStage<Void> again = fresh.ensure("app.core", NS, false);
             done(server, tooling(server, NS), "nil");
             await(again);
@@ -629,7 +708,7 @@ public class NamespaceSetupTest {
     void invalidationFailsSupersededFingerprintsWithoutAnyReply() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> original = setup.ensure("app.core", NS, false);
             tooling(server, NS);
             // Two newer fingerprints supersede the in-flight one in the gate.
@@ -697,7 +776,7 @@ public class NamespaceSetupTest {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
             session.setRuntimeProfile(RuntimeProfile.SWITCH_CAPABLE);
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             Throwable refused = failure(setup.ensure("app.core", NS, false));
             assertFalse(refused instanceof NamespaceSetup.SetupFailure, "a refusal never reached the evaluator");
             assertTrue(refused.getMessage().contains("cljVerifySession"), refused.getMessage());
@@ -724,7 +803,7 @@ public class NamespaceSetupTest {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
             List<Runnable> scheduled = new CopyOnWriteArrayList<>();
-            NamespaceSetup setup = new NamespaceSetup(session, scheduled::add);
+            NamespaceSetup setup = gate(session, scheduled::add);
             List<String> order = new CopyOnWriteArrayList<>();
             setup.submit(CompletableFuture.completedFuture(null), ready -> order.add("a"), failure -> order.add("x"));
             setup.submit(CompletableFuture.completedFuture(null), ready -> order.add("b"), failure -> order.add("y"));
@@ -780,7 +859,7 @@ public class NamespaceSetupTest {
     void successfulLoadIsRecheckedNotBootstrappedAndMatchingRequestsShareTheCheck() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             List<String> order = new CopyOnWriteArrayList<>();
             CompletableFuture<Boolean> loaded = new CompletableFuture<>();
             CompletionStage<Void> gate = setup.beforeLoad(Map.of("app.core", NS), loaded);
@@ -811,7 +890,7 @@ public class NamespaceSetupTest {
     void loadEvidenceForAMissingNamespaceIsDroppedAndBootstrapped() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<Boolean> loaded = new CompletableFuture<>();
             await(setup.beforeLoad(Map.of("app.core", NS), loaded));
             loaded.complete(true);
@@ -850,7 +929,7 @@ public class NamespaceSetupTest {
         String b = "(ns app.b (:require app.a))";
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<Boolean> loaded = new CompletableFuture<>();
             await(setup.beforeLoad(Map.of("app.a", a, "app.b", b), loaded));
             loaded.complete(true);
@@ -873,7 +952,7 @@ public class NamespaceSetupTest {
     void queuedLoadsOpenOneAtATimeAndLaterSetupsWaitForTheLastOne() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<Boolean> firstLoaded = new CompletableFuture<>();
             CompletableFuture<Boolean> secondLoaded = new CompletableFuture<>();
             CompletionStage<Void> firstGate = setup.beforeLoad(Map.of("app.core", NS), firstLoaded);
@@ -895,7 +974,7 @@ public class NamespaceSetupTest {
     void loadWaitsForAPendingPreLoadSetupThatLaterRequestsDoNotShare() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> before = setup.ensure("app.core", NS, false);
             Map<String, Object> bootstrap = tooling(server, NS);
             CompletableFuture<Boolean> loaded = new CompletableFuture<>();
@@ -918,7 +997,7 @@ public class NamespaceSetupTest {
     void explicitInitializationAfterALoadRunsTheNsForm() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<Boolean> loaded = new CompletableFuture<>();
             await(setup.beforeLoad(Map.of("app.core", NS), loaded));
             CompletionStage<Void> explicit = setup.ensure("app.core", NS, true);
@@ -941,7 +1020,7 @@ public class NamespaceSetupTest {
     void invalidationFailsLoadGatesAndQueuedSetupsAndIgnoresLateOutcomes() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletableFuture<Boolean> firstLoaded = new CompletableFuture<>();
             await(setup.beforeLoad(Map.of("app.core", NS), firstLoaded));
             CompletableFuture<Boolean> secondLoaded = new CompletableFuture<>();
@@ -963,7 +1042,7 @@ public class NamespaceSetupTest {
     void loadGateWaitsForTheHandshake() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer(false);
                 NreplSession session = NreplSession.connect(server.endpoint(), new NreplJournal(), ignored -> {})) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             CompletionStage<Void> gate = setup.beforeLoad(Map.of("app.core", NS), new CompletableFuture<>());
             assertFalse(isDone(gate), "a connecting session is not a failure");
             completeHandshake(server);
@@ -975,7 +1054,7 @@ public class NamespaceSetupTest {
     void failedHandshakeFailsTheLoadGateAndTheSetupsBehindIt() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer(false);
                 NreplSession session = NreplSession.connect(server.endpoint(), new NreplJournal(), ignored -> {})) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             // The outcome never settles: a failed gate ends the load's turn by itself.
             CompletionStage<Void> gate = setup.beforeLoad(Map.of("app.core", NS), new CompletableFuture<>());
             CompletionStage<Void> core = setup.ensure("app.core", NS, false);
@@ -991,7 +1070,7 @@ public class NamespaceSetupTest {
         record Reserved(String form, CompletionStage<Void> gate, CompletableFuture<Boolean> outcome) {}
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {
-            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run);
+            NamespaceSetup setup = gate(session, Runnable::run);
             // Hold the chain on another namespace while racing threads reserve.
             CompletionStage<Void> head = setup.ensure("app.head", "(ns app.head)", false);
             Map<String, Object> blocking = tooling(server, "(ns app.head)");
@@ -1037,6 +1116,258 @@ public class NamespaceSetupTest {
             CompletionStage<Void> again = setup.ensure("app.core", last, false);
             done(server, tooling(server, CHECK), "true");
             await(again);
+        }
+    }
+
+    @Test
+    void cancelInterruptsTheToolingBootstrapByItsOwnIdNotTheUserSession() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = cancellable(session, LONG, LONG, new CopyOnWriteArrayList<>());
+            CompletionStage<Void> waiter = setup.ensure("app.core", NS, false);
+            Map<String, Object> bootstrap = tooling(server, NS);
+            NamespaceSetup.Cancellation cancellation = setup.cancel();
+            assertEquals("app.core", cancellation.namespace());
+            CompletionStage<CancelOutcome> outcome = cancellation.outcome();
+            Map<String, Object> interrupt = server.next();
+            assertEquals("interrupt", interrupt.get("op"));
+            assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"), "the interrupt names the setup eval");
+            assertEquals(FakeNreplServer.TOOL, interrupt.get("session"), "not the idle user session");
+            interrupted(server, bootstrap);
+            assertEquals(CancelOutcome.STOPPED, value(outcome));
+            assertTrue(failure(waiter) instanceof NamespaceSetup.SetupCancelled);
+        }
+    }
+
+    @Test
+    void cooperativeCancelFailsSharedWaitersOnceAndTheNextEnsureRerunsTheNsForm() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = ready(server, session);
+            CompletionStage<Void> first = setup.ensure("app.core", NS, true);
+            CompletionStage<Void> second = setup.ensure("app.core", NS, false);
+            AtomicInteger firstSettled = new AtomicInteger();
+            AtomicInteger secondSettled = new AtomicInteger();
+            first.whenComplete((ignored, failure) -> firstSettled.incrementAndGet());
+            second.whenComplete((ignored, failure) -> secondSettled.incrementAndGet());
+            List<String> dispatched = new CopyOnWriteArrayList<>();
+            List<Throwable> failed = new CopyOnWriteArrayList<>();
+            setup.submit(first, ready -> dispatched.add("queued"), failed::add);
+            Map<String, Object> bootstrap = tooling(server, NS);
+            CompletionStage<CancelOutcome> outcome = setup.cancel().outcome();
+            assertSame(outcome, setup.cancel().outcome(), "concurrent cancels act once");
+            Map<String, Object> interrupt = server.next("interrupt");
+            assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"));
+            assertFalse(isDone(outcome), "an interrupt acknowledgement alone is not completion");
+            server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+            assertNothingSent(server, session);
+            assertFalse(isDone(outcome));
+            interrupted(server, bootstrap);
+            assertEquals(CancelOutcome.STOPPED, value(outcome));
+            assertTrue(failure(first) instanceof NamespaceSetup.SetupCancelled);
+            assertTrue(failure(second) instanceof NamespaceSetup.SetupCancelled);
+            awaitSize(failed, 1);
+            assertTrue(failed.get(0) instanceof NamespaceSetup.SetupCancelled);
+            assertEquals(1, firstSettled.get());
+            assertEquals(1, secondSettled.get());
+            assertEquals(List.of(), dispatched, "a cancelled prerequisite never dispatches");
+            assertEquals(CancelOutcome.NONE, value(setup.cancel().outcome()));
+            assertFalse(setup.stuck("app.core"));
+            // Nothing reruns from the old queue; the next request reruns the ns form, not a check.
+            assertNothingSent(server, session);
+            CompletionStage<Void> again = setup.ensure("app.core", NS, false);
+            done(server, tooling(server, NS), "nil");
+            await(again);
+            assertEquals(1, failed.size());
+            assertEquals(List.of(), dispatched);
+        }
+    }
+
+    @Test
+    void lateDoneCannotAdvanceTheQueueDuringRetirement() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = cancellable(session, LONG, Duration.ofMillis(50), new CopyOnWriteArrayList<>());
+            CompletionStage<Void> first = setup.ensure("app.core", NS, false);
+            Map<String, Object> bootstrap = tooling(server, NS);
+            CompletionStage<Void> other = setup.ensure("app.other", OTHER, false);
+            CompletableFuture<CompletionStage<Void>> retry = new CompletableFuture<>();
+            CompletableFuture<Void> release = new CompletableFuture<>();
+            first.whenComplete((ignored, failure) -> {
+                retry.complete(setup.ensure("app.core", NS, true));
+                release.join();
+            });
+            CompletionStage<CancelOutcome> outcome = cancelIgnored(server, setup, bootstrap, FakeNreplServer.TOOL);
+            try {
+                value(retry);
+                assertEquals(FakeNreplServer.tool(2), server.next("describe").get("session"));
+                done(server, bootstrap, "nil");
+                assertNothingSent(server, session); // its reply is a read barrier after the late done
+                assertNothingSent(server, session);
+            } finally {
+                release.complete(null);
+            }
+            assertEquals(CancelOutcome.RETIRED, value(outcome));
+            done(server, evalOn(server, FakeNreplServer.tool(2), OTHER), "nil");
+            await(other);
+            done(server, evalOn(server, FakeNreplServer.tool(2), NS), "nil");
+            await(value(retry));
+        }
+    }
+
+    @Test
+    void uninterruptibleSetupRetiresItsSessionAndOtherSetupsRunOnTheReplacement() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = cancellable(session, LONG, Duration.ofMillis(100), new CopyOnWriteArrayList<>());
+            Map<String, Object> stuck = retired(server, setup);
+            // The original eval is still open on the retired session.
+            CompletionStage<Void> other = setup.ensure("app.other", OTHER, false);
+            done(server, evalOn(server, FakeNreplServer.tool(2), OTHER), "nil");
+            await(other);
+            NreplSession.Request completion = session.eval(NreplSession.Role.TOOLING,
+                    new NreplSession.Evaluation(":complete"));
+            done(server, evalOn(server, FakeNreplServer.tool(2), ":complete"), "nil");
+            completion.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            // A late done for the original changes nothing and sends nothing.
+            done(server, stuck, "nil");
+            assertNothingSent(server, session);
+            assertTrue(setup.stuck("app.core"));
+            assertTrue(failure(setup.ensure("app.core", NS, false)) instanceof NamespaceSetup.SetupStuck);
+            assertNothingSent(server, session);
+            assertEquals(CancelOutcome.NONE, value(setup.cancel().outcome()));
+        }
+    }
+
+    @Test
+    void secondStuckSetupStopsCloningAndLaterSetupsFailFast() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = cancellable(session, LONG, Duration.ofMillis(100), new CopyOnWriteArrayList<>());
+            CompletionStage<Void> other = setup.ensureForEval("app.other", OTHER, new CompletableFuture<>());
+            done(server, tooling(server, OTHER), "nil");
+            await(other);
+            retired(server, setup);
+            CompletionStage<Void> explicit = setup.ensure("app.core", NS, true);
+            Map<String, Object> retry = evalOn(server, FakeNreplServer.tool(2), NS);
+            CompletionStage<CancelOutcome> outcome = cancelIgnored(server, setup, retry, FakeNreplServer.tool(2));
+            assertEquals(CancelOutcome.RECONNECT_NEEDED, value(outcome));
+            assertTrue(failure(explicit) instanceof NamespaceSetup.SetupCancelled);
+            // No third clone.
+            assertNothingSent(server, session);
+            Throwable refused = failure(setup.ensure("app.other", "(ns app.other (:require app.dep))", false));
+            assertTrue(refused.getMessage().contains("reconnect"), refused.getMessage());
+            assertNothingSent(server, session);
+        }
+    }
+
+    @Test
+    void stuckNamespaceFailsAutomaticSetupFastAndAnExplicitRetryRunsOnTheReplacement() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = cancellable(session, LONG, Duration.ofMillis(100), new CopyOnWriteArrayList<>());
+            retired(server, setup);
+            Throwable automatic = failure(setup.ensure("app.core", NS, false));
+            assertTrue(automatic instanceof NamespaceSetup.SetupStuck);
+            assertTrue(automatic.getMessage().contains("cljInitializeNamespace"), automatic.getMessage());
+            assertNothingSent(server, session);
+            CompletionStage<Void> explicit = setup.ensure("app.core", NS, true);
+            done(server, evalOn(server, FakeNreplServer.tool(2), NS), "nil");
+            await(explicit);
+            assertFalse(setup.stuck("app.core"));
+            CompletionStage<Void> later = setup.ensure("app.core", NS, false);
+            done(server, evalOn(server, FakeNreplServer.tool(2), CHECK), "true");
+            await(later);
+        }
+    }
+
+    @Test
+    void aSuccessfulLoadOfAStuckNamespaceClearsTheStuckMark() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = cancellable(session, LONG, Duration.ofMillis(100), new CopyOnWriteArrayList<>());
+            retired(server, setup);
+            CompletableFuture<Boolean> loaded = new CompletableFuture<>();
+            await(setup.beforeLoad(Map.of("app.core", NS), loaded));
+            loaded.complete(true);
+            assertFalse(setup.stuck("app.core"));
+            CompletionStage<Void> later = setup.ensure("app.core", NS, false);
+            done(server, evalOn(server, FakeNreplServer.tool(2), CHECK), "true");
+            await(later);
+        }
+    }
+
+    @Test
+    void cancelFailsSetupsQueuedForTheNamespaceInsteadOfRunningThemFromTheOldQueue() throws Exception {
+        for (boolean cooperative : new boolean[] {true, false}) {
+            try (FakeNreplServer server = new FakeNreplServer();
+                    NreplSession session = connected(server)) {
+                NamespaceSetup setup = cancellable(session, LONG, cooperative ? LONG : Duration.ofMillis(100),
+                        new CopyOnWriteArrayList<>());
+                CompletionStage<Void> first = setup.ensure("app.core", NS, false);
+                Map<String, Object> bootstrap = tooling(server, NS);
+                // An edited ns form queues a second record behind the hanging one.
+                CompletionStage<Void> edited = setup.ensure("app.core", EDITED, false);
+                CompletionStage<CancelOutcome> outcome;
+                if (cooperative) {
+                    outcome = setup.cancel().outcome();
+                    Map<String, Object> interrupt = server.next("interrupt");
+                    server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+                    interrupted(server, bootstrap);
+                    assertEquals(CancelOutcome.STOPPED, value(outcome));
+                } else {
+                    outcome = cancelIgnored(server, setup, bootstrap, FakeNreplServer.TOOL);
+                    assertEquals(CancelOutcome.RETIRED, value(outcome));
+                    assertEquals("clone", server.next().get("op"));
+                    assertEquals("describe", server.next().get("op"));
+                }
+                assertTrue(failure(first) instanceof NamespaceSetup.SetupCancelled);
+                assertTrue(failure(edited) instanceof NamespaceSetup.SetupCancelled,
+                        "the queued record belongs to the cancelled queue");
+                // Neither the stuck nor the stopped namespace sets itself up again.
+                assertNothingSent(server, session);
+            }
+        }
+    }
+
+    @Test
+    void slowSetupIsReportedOnceWithoutAnInterruptAndStillSucceeds() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            List<String> notices = new CopyOnWriteArrayList<>();
+            NamespaceSetup setup = cancellable(session, Duration.ofMillis(50), LONG, notices);
+            CompletionStage<Void> waiter = setup.ensure("app.core", NS, false);
+            List<String> dispatched = new CopyOnWriteArrayList<>();
+            setup.submit(waiter, ready -> dispatched.add("queued"), failure -> dispatched.add("failed"));
+            Map<String, Object> bootstrap = tooling(server, NS);
+            awaitSize(notices, 1);
+            Thread.sleep(200);
+            assertEquals(1, notices.size(), "one notice per request: " + notices);
+            String notice = notices.get(0);
+            assertTrue(notice.startsWith("app.core: namespace setup still running after "), notice);
+            assertTrue(notice.contains("cljCancelNamespaceSetup"), notice);
+            // Neither interrupted nor disconnected.
+            assertNothingSent(server, session);
+            assertEquals(NreplSession.State.READY, session.state());
+            done(server, bootstrap, "nil");
+            await(waiter);
+            awaitSize(dispatched, 1);
+            assertEquals(List.of("queued"), dispatched);
+            assertEquals(1, notices.size());
+        }
+    }
+
+    @Test
+    void cancelWithNothingInFlightDoesNothing() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer();
+                NreplSession session = connected(server)) {
+            NamespaceSetup setup = gate(session, Runnable::run);
+            assertEquals(CancelOutcome.NONE, value(setup.cancel().outcome()));
+            CompletionStage<Void> bootstrap = setup.ensure("app.core", NS, false);
+            done(server, tooling(server, NS), "nil");
+            await(bootstrap);
+            assertEquals(CancelOutcome.NONE, value(setup.cancel().outcome()));
+            assertNothingSent(server, session);
         }
     }
 }

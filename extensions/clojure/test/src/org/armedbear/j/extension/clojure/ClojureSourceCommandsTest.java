@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -67,6 +68,17 @@ public class ClojureSourceCommandsTest {
         /** With {@code awaitReady} false the server's handshake is left to the test. */
         Fixture(Path directory, String fileName, String text, RuntimeProfileStore store, FakeNreplServer server,
                 boolean awaitReady) throws Exception {
+            this(directory, fileName, text, store, server, awaitReady, null);
+        }
+
+        /** With {@code cancelWait}, a cancelled setup that will not stop is retired after it. */
+        static Fixture withCancelWait(Path directory, String fileName, String text, Duration cancelWait)
+                throws Exception {
+            return new Fixture(directory, fileName, text, null, new FakeNreplServer(), true, cancelWait);
+        }
+
+        private Fixture(Path directory, String fileName, String text, RuntimeProfileStore store,
+                FakeNreplServer server, boolean awaitReady, Duration cancelWait) throws Exception {
             ModeList modes = Editor.getModeList();
             if (modes.getModeFromModeName(ClojureReplMode.NAME) == null)
                 modes.register(new ClojureModes());
@@ -76,6 +88,8 @@ public class ClojureSourceCommandsTest {
             Files.writeString(file, text);
             this.server = server;
             runtime = new ClojureRuntime(SwingUtilities::invokeLater, 200, store);
+            if (cancelWait != null)
+                runtime.setSetupCancelWait(cancelWait);
             field = ClojureExtension.class.getDeclaredField("runtime");
             field.setAccessible(true);
             previous = field.get(null);
@@ -552,8 +566,14 @@ public class ClojureSourceCommandsTest {
 
     /** The next eval, asserted to be setup on the tooling session with an explicit user namespace. */
     private static Map<String, Object> tooling(FakeNreplServer server, String code) throws Exception {
+        return tooling(server, code, FakeNreplServer.TOOL);
+    }
+
+    /** {@link #tooling} on the tooling session {@code toolSession}, a replacement included. */
+    private static Map<String, Object> tooling(FakeNreplServer server, String code, String toolSession)
+            throws Exception {
         Map<String, Object> eval = server.next("eval");
-        assertEquals(FakeNreplServer.TOOL, eval.get("session"), "setup runs on the tooling session: " + eval);
+        assertEquals(toolSession, eval.get("session"), "setup runs on the tooling session: " + eval);
         assertEquals(code, eval.get("code"));
         assertEquals("user", eval.get("ns"), "setup never inherits the user session's namespace");
         return eval;
@@ -887,6 +907,194 @@ public class ClojureSourceCommandsTest {
             for (int line = 2; line >= 0; --line)
                 f.caret(line, 1);
             f.assertNoEarlierEval();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Cancellation
+    // ------------------------------------------------------------------
+
+    @Test
+    void automaticSetupInputCancellationReportsAnUnavailableReplacement(@TempDir Path directory) throws Exception {
+        try (Fixture f = Fixture.withCancelWait(directory, "src/core.clj", APP_SOURCE, Duration.ofMillis(50))) {
+            evalDefnAt(f, 2);
+            Map<String, Object> bootstrap = tooling(f.server, NS);
+            f.server.answerDescribe = false;
+            f.server.send(FakeNreplServer.reply(bootstrap, Map.of("status", List.of("need-input"))));
+            Map<String, Object> describe = f.server.next("describe");
+            f.server.send(FakeNreplServer.reply(describe, Map.of("status", List.of("error", "done"))));
+            f.awaitStatus("reconnect with cljConnect");
+            assertEquals(NreplSession.State.READY, f.session.state());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void slowNoticeAndRetirementPreserveTheUnsentReplDraft(boolean raw, @TempDir Path directory) throws Exception {
+        String key = ClojureMode.SLOW_SETUP_SECONDS;
+        String previous = Editor.preferences().getStringProperty(key);
+        try {
+            Editor.preferences().removeProperty(key);
+            assertEquals(60, ClojureMode.slowSetupSeconds());
+            Editor.preferences().setProperty(key, "1");
+            try (Fixture f = Fixture.withCancelWait(directory, "src/core.clj", APP_SOURCE, Duration.ofMillis(50))) {
+                ClojureReplBuffer repl = f.runtime.replConsole(f.key).orElseThrow();
+                Buffer source = f.buffer();
+                await(repl::hasLiveInput, "initial REPL prompt");
+                if (raw) {
+                    f.run(() -> {
+                        f.harness.showBuffer(repl);
+                        f.editor().setDot(repl.promptLine(), repl.promptOrigin());
+                        f.editor().insertString("(read-line)");
+                        ClojureReplCommands.enter(f.editor(), repl);
+                    });
+                    Map<String, Object> read = f.server.next("eval");
+                    assertEquals(FakeNreplServer.USER, read.get("session"));
+                    f.server.send(FakeNreplServer.reply(read, Map.of("status", List.of("need-input"))));
+                    await(() -> repl.inputMode() == ClojureReplBuffer.InputMode.RAW_STDIN, "raw input prompt");
+                }
+                String draft = "(unfinished";
+                f.run(() -> {
+                    f.harness.showBuffer(repl);
+                    f.editor().setDot(repl.promptLine(), repl.promptOrigin());
+                    f.editor().insertString(draft);
+                    f.harness.showBuffer(source);
+                });
+                evalDefnAt(f, 2);
+                Map<String, Object> bootstrap = tooling(f.server, NS);
+                f.awaitStatus("namespace setup still running after 1s");
+                f.run(() -> {
+                    assertTrue(repl.getText().contains("cljCancelNamespaceSetup"));
+                    assertEquals(draft, repl.currentInputSource());
+                });
+                f.run(ClojureSourceCommands::cancelNamespaceSetup);
+                Map<String, Object> interrupt = f.server.next();
+                assertEquals("interrupt", interrupt.get("op"));
+                assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"));
+                f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+                f.awaitStatus("retired and replaced");
+                f.run(() -> {
+                    assertEquals((raw ? "input> " : "start-user [clj]=> ") + draft, repl.promptLine().getText());
+                    assertEquals(raw ? ClojureReplBuffer.InputMode.RAW_STDIN : ClojureReplBuffer.InputMode.CODE,
+                            repl.inputMode());
+                    assertEquals(draft, repl.currentInputSource());
+                });
+                assertEquals("start-user", f.session.namespace(NreplSession.Role.USER).orElseThrow());
+            }
+        } finally {
+            if (previous == null)
+                Editor.preferences().removeProperty(key);
+            else
+                Editor.preferences().setProperty(key, previous);
+        }
+    }
+
+    @Test
+    void interruptWhileAFileEvalWaitsOnSetupCancelsTheBootstrapOnTooling(@TempDir Path directory)
+            throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            evalDefnAt(f, 2);
+            Map<String, Object> bootstrap = tooling(f.server, NS);
+            f.run(ClojureReplCommands::interrupt);
+            Map<String, Object> interrupt = f.server.next("interrupt");
+            assertEquals(FakeNreplServer.TOOL, interrupt.get("session"), "the idle user session is not interrupted");
+            assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"));
+            f.server.send(FakeNreplServer.reply(bootstrap, Map.of("status", List.of("interrupted", "done"))));
+            f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+            f.awaitStatus("app.core: namespace setup cancelled");
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
+    void cancelledSetupFailsItsWaiterWithoutSendingIt(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            evalDefnAt(f, 2);
+            Map<String, Object> bootstrap = tooling(f.server, NS);
+            NamespaceSetup setup = f.runtime.namespaceSetup(f.key, f.session).orElseThrow();
+            setup.cancel();
+            Map<String, Object> interrupt = f.server.next("interrupt");
+            f.server.send(FakeNreplServer.reply(bootstrap, Map.of("status", List.of("interrupted", "done"))));
+            f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+            f.awaitStatus("core.clj:3: namespace app.core setup cancelled; not sent");
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
+    void interruptWhileAUserEvalRunsStillInterruptsTheUserSession(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/demo.clj", DEFN_SOURCE, null)) {
+            f.caret(2, 1);
+            f.run(ClojureSourceCommands::evalDefn);
+            Map<String, Object> eval = f.server.next("eval");
+            f.run(ClojureReplCommands::interrupt);
+            assertEquals("Interrupt sent", f.status());
+            Map<String, Object> interrupt = f.server.next("interrupt");
+            assertEquals(FakeNreplServer.USER, interrupt.get("session"));
+            f.server.send(FakeNreplServer.reply(eval, Map.of("status", List.of("interrupted", "done"))));
+            f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+            f.awaitStatus("demo.clj:3: interrupted");
+        }
+    }
+
+    /**
+     * Leaves app.core's bootstrap stuck: the server acknowledges the
+     * interrupt but never ends the request, so cancellation retires the
+     * tooling session behind {@code FakeNreplServer.tool(2)}.
+     */
+    private static void retireStuckBootstrap(Fixture f) throws Exception {
+        evalDefnAt(f, 2);
+        Map<String, Object> bootstrap = tooling(f.server, NS);
+        f.run(ClojureSourceCommands::cancelNamespaceSetup);
+        Map<String, Object> interrupt = f.server.next("interrupt");
+        assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"));
+        f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+        f.awaitStatus("app.core: setup did not stop; its tooling session was retired and replaced "
+                + "(the old work may still be running)");
+    }
+
+    @Test
+    void cancelNamespaceSetupReportsNoneOrRetiresAStuckBootstrap(@TempDir Path directory) throws Exception {
+        try (Fixture f = Fixture.withCancelWait(directory, "src/app/core.clj", APP_SOURCE, Duration.ofMillis(200))) {
+            f.run(ClojureSourceCommands::cancelNamespaceSetup);
+            f.awaitStatus("No namespace setup is running");
+            f.assertNoEarlierEval();
+            retireStuckBootstrap(f);
+            // Another namespace's setup runs on the replacement session while
+            // the retired bootstrap stays open.
+            String other = "(ns app.other)";
+            f.run(() -> f.buffer().setText(other + "\n\n(defn h [] 3)\n"));
+            evalDefnAt(f, 2);
+            done(f.server, tooling(f.server, other, FakeNreplServer.tool(2)), "nil");
+            Map<String, Object> eval = f.server.next("eval");
+            assertEquals(FakeNreplServer.USER, eval.get("session"));
+            assertEquals("(defn h [] 3)", eval.get("code"));
+            assertEquals("app.other", eval.get("ns"));
+            done(f.server, eval, "#'app.other/h");
+            f.awaitStatus("=> #'app.other/h");
+        }
+    }
+
+    @Test
+    void stuckNamespaceFailsFastAndInitializeWarnsThenRerunsOnTheReplacement(@TempDir Path directory)
+            throws Exception {
+        try (Fixture f = Fixture.withCancelWait(directory, "src/app/core.clj", APP_SOURCE, Duration.ofMillis(200))) {
+            retireStuckBootstrap(f);
+            NamespaceSetup setup = f.runtime.namespaceSetup(f.key, f.session).orElseThrow();
+            assertTrue(setup.stuck("app.core"));
+            evalDefnAt(f, 4);
+            f.awaitStatus("cljInitializeNamespace");
+            assertTrue(f.status().startsWith("core.clj:5: "), f.status());
+            f.assertNoEarlierEval();
+            f.run(ClojureSourceCommands::initializeNamespace);
+            assertTrue(f.status().contains("app.core: the earlier setup may still be running and holding locks"),
+                    f.status());
+            done(f.server, tooling(f.server, NS, FakeNreplServer.tool(2)), "nil");
+            f.awaitStatus("app.core: namespace ready");
+            evalDefnAt(f, 4);
+            done(f.server, tooling(f.server, CHECK, FakeNreplServer.tool(2)), "true");
+            done(f.server, fileEval(f.server, "(defn g [] 2)"), "#'app.core/g");
+            f.awaitStatus("=> #'app.core/g");
         }
     }
 }

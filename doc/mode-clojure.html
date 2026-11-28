@@ -201,6 +201,25 @@ issued after a load wait for it to finish before their namespace checks.
 <code>cljSwitchNamespace</code> sets up the namespace at the caret if needed and
 then makes it the REPL's namespace with <code>in-ns</code>.
 <p>
+Loading a namespace's dependencies can take a while. If setup is still running
+after <code>ClojureMode.slowSetupSeconds</code> (default 60), the status and
+the project's REPL say so. This notice does not interrupt setup or disconnect
+the session. If setup asks for stdin, j cancels it rather than taking input
+from the REPL. Run <code>cljCancelNamespaceSetup</code> to interrupt
+the setup and wait up to five seconds for it to stop. <code>cljInterrupt</code>
+does the same if the user session is idle; otherwise it interrupts the user evaluation.
+The evaluations waiting on it are not sent, and the status says so. A setup
+that does not stop in time may still hold the runtime's load locks, so its
+tooling session is retired and a new one replaces it; the connection, the user
+session and the REPL are kept, and the old work may continue on the server.
+Other namespaces' setup uses the replacement session. The stuck namespace is
+not set up again automatically: its next evaluation fails with a message
+naming <code>cljInitializeNamespace</code>, which retries it after warning
+that the earlier setup may still be running. A successful file load declaring
+the namespace also clears its stuck state. If the replacement session also
+gets stuck or its handshake fails, j stops replacing it and asks you to
+reconnect with <code>cljConnect</code> or restart the runtime.
+<p>
 ClojureScript buffers cannot be evaluated until a ClojureScript target is
 supported and selected. For endpoints that can switch evaluators, source
 evaluation is blocked when the user session's dialect is unknown. Use

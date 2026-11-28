@@ -377,7 +377,9 @@ public final class NreplConnection implements AutoCloseable {
 
     private void receive(Map<String, Object> fields) throws IOException {
         String id = text(fields, "id"), session = text(fields, "session");
-        String out = text(fields, "out"), err = text(fields, "err"), cloned = text(fields, "new-session");
+        String out = text(fields, "out"), err = text(fields, "err");
+        // Session ownership needs a valid ID; the request handler validates the clone payload.
+        String cloned = fields.get("new-session") instanceof String s ? s : null;
         Set<String> statuses = status(fields);
         Pending item;
         boolean live, mismatch = false, terminal = false;

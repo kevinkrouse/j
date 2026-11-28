@@ -17,8 +17,9 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
 
 /**
  * The source-evaluation commands ({@code cljEvalRegion}, {@code cljEvalDefn},
- * {@code cljEvalLastExpression}, {@code cljLoadFile}), namespace setup and
- * switching ({@code cljInitializeNamespace}, {@code cljSwitchNamespace}) and
+ * {@code cljEvalLastExpression}, {@code cljLoadFile}), namespace setup,
+ * cancellation and switching ({@code cljInitializeNamespace},
+ * {@code cljCancelNamespaceSetup}, {@code cljSwitchNamespace}) and
  * the runtime classification commands ({@code cljSetRuntimeProfile},
  * {@code cljVerifySession}, {@code cljSetSessionDialect}).
  *
@@ -211,17 +212,71 @@ public final class ClojureSourceCommands {
             return;
         String namespace = declared.name();
         NreplSession session = target.get().session();
-        editor.status(namespace + ": initializing namespace...");
+        // A cancelled setup that would not stop may still hold the runtime's
+        // load locks; the explicit retry is the user's call, so warn and go on.
+        editor.status(setup.get().stuck(namespace)
+                ? namespace + ": the earlier setup may still be running and holding locks; initializing namespace..."
+                : namespace + ": initializing namespace...");
         setup.get().ensure(namespace, declared.form(), true)
                 .whenComplete((ready, failure) -> SwingUtilities.invokeLater(() -> {
                     ClojureRuntime runtime = ClojureExtension.runtime();
                     if (runtime == null || !runtime.isCurrent(target.get().key(), session))
                         editor.status(namespace + ": connection was replaced; namespace not initialized");
+                    else if (failure instanceof NamespaceSetup.SetupCancelled)
+                        editor.status(namespace + ": namespace setup cancelled; not initialized");
                     else if (failure != null)
                         editor.status(namespace + ": namespace initialization failed: " + cause(failure));
                     else
                         editor.status(namespace + ": namespace ready");
                 }));
+    }
+
+    /**
+     * {@code cljCancelNamespaceSetup}: cancel the project's running namespace
+     * setup. It is interrupted and given a bounded time to stop; one that will
+     * not stop has its tooling session retired and replaced.
+     */
+    public static void cancelNamespaceSetup() {
+        Editor editor = Editor.currentEditor();
+        Optional<Target> target = sourceTarget(editor);
+        if (target.isEmpty())
+            return;
+        Optional<NamespaceSetup> setup = setup(editor, target.get());
+        if (setup.isEmpty())
+            return;
+        if (!cancelSetup(editor, target.get().key(), target.get().session(), setup.get()))
+            editor.status("No namespace setup is running");
+    }
+
+    /** Cancels {@code setup}'s running namespace setup and reports the outcome on the EDT. */
+    static boolean cancelSetup(Editor editor, String key, NreplSession session, NamespaceSetup setup) {
+        NamespaceSetup.Cancellation cancellation = setup.cancel();
+        String namespace = cancellation.namespace();
+        if (namespace == null)
+            return false;
+        editor.status(namespace + ": cancelling namespace setup...");
+        cancellation.outcome().whenComplete((outcome, failure) -> SwingUtilities.invokeLater(() -> {
+            ClojureRuntime runtime = ClojureExtension.runtime();
+            if (runtime == null || !runtime.isCurrent(key, session))
+                editor.status("Connection changed during namespace setup cancellation");
+            else
+                editor.status(cancelReport(namespace, session, outcome, failure));
+        }));
+        return true;
+    }
+
+    private static String cancelReport(String namespace, NreplSession session, NamespaceSetup.CancelOutcome outcome,
+            Throwable failure) {
+        String prefix = namespace == null ? "" : namespace + ": ";
+        if (failure != null)
+            return prefix + "namespace setup cancellation failed: " + cause(failure);
+        return switch (outcome) {
+            case NONE -> "No namespace setup is running";
+            case STOPPED -> prefix + "namespace setup cancelled";
+            case RETIRED -> prefix + "setup did not stop; its tooling session was retired and replaced "
+                    + "(the old work may still be running)";
+            case RECONNECT_NEEDED -> prefix + session.toolingUnavailable().getMessage();
+        };
     }
 
     /** {@code cljSetRuntimeProfile}: prompt for the endpoint's profile. */
@@ -474,6 +529,10 @@ public final class ClojureSourceCommands {
                 editor.status(label + ": connection was replaced; not sent");
             else if (session.ready().toCompletableFuture().isCompletedExceptionally())
                 editor.status(label + ": connect failed: " + cause(failure));
+            else if (needed != null && failure instanceof NamespaceSetup.SetupCancelled)
+                editor.status(label + ": namespace " + needed + " setup cancelled; not sent");
+            else if (failure instanceof NamespaceSetup.SetupStuck)
+                editor.status(label + ": " + failure.getMessage());
             else if (needed != null && failure instanceof NamespaceSetup.SetupFailure)
                 editor.status(label + ": namespace " + needed + " not initialized: " + cause(failure)
                         + "; not sent (fix and retry, or run cljInitializeNamespace)");

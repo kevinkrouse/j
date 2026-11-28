@@ -26,7 +26,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
-| 4 | 4a — namespace awareness and explicit initialization | In progress — slices 1–2 reviewed | Source capture, setup, ordered file-scoped evals, persistent switching and tracked file loads are implemented. Cancellation and the automated real-server fixture remain. |
+| 4 | 4a — namespace awareness and explicit initialization | In progress — slices 1–3 reviewed | Source capture, setup, ordered file-scoped evals, persistent switching, tracked file loads and bounded setup cancellation are implemented. Slice 4 is the automated real-server fixture and phase-level review. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
@@ -943,6 +943,25 @@ merely narrate the code, restate names or duplicate nearby documentation.
   an aliased form, switched namespace and ran `(shout)` at an
   `app.core [clj]=>` prompt. The full Clojure extension suite passes
   1,757/1,757.
+
+- **4a slice 3 — cancellation and tooling-session replacement:** a setup
+  interrupt targets its tooling eval ID. If the eval does not finish in
+  five seconds, its waiters fail and other namespaces can use a fresh
+  tooling session without waiting for the retired request. A second stuck
+  session requires reconnect; the user session stays usable. Review repairs
+  prevent an edited `ns` form in the old queue from restarting the cancelled
+  setup and keep late `need-input` or `done` from intervening in replacement.
+  An Xvfb drive against Clojure 1.11.3 / nREPL 1.3.0 observed the configured
+  one-second slow notice in the status and REPL, cancelled a waiting `require`
+  with `cljInterrupt`, evaluated another namespace and kept the `user` prompt.
+  The fake server covers the case in which the retired request never sends `done`.
+  Three paired review rounds and post-repair reviews are complete. Regressions
+  cover REPL code and stdin drafts, replacement handshake failure, malformed
+  late replies, cancellation races and reconnect guidance. The final review
+  pair found no blockers; the extension suite passes 1,788/1,788. Two minor
+  findings are accepted: a test-only subsecond threshold displays as `0s`
+  (the preference accepts whole seconds), and the exhaustive status switch
+  includes `NONE`, handled before that switch by the command.
 
 
 ### Phase 1 work slices

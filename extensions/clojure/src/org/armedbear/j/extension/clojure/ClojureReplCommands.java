@@ -163,7 +163,9 @@ public final class ClojureReplCommands {
     /**
      * The {@code cljInterrupt} command: interrupt the project's running user
      * evaluation, from its REPL or from any of its source buffers, so a
-     * source eval can be stopped without switching to the REPL.
+     * source eval can be stopped without switching to the REPL. With the user
+     * session idle and a namespace setup running, the foreground eval is
+     * waiting on that setup, so it is cancelled instead.
      */
     public static void interrupt() {
         Editor editor = Editor.currentEditor();
@@ -180,12 +182,19 @@ public final class ClojureReplCommands {
         interrupt(editor, repl);
     }
 
-    /** Interrupt the REPL's running evaluation. */
+    /** Interrupt the REPL's running evaluation, or the namespace setup an idle user session waits on. */
     static void interrupt(Editor editor, ClojureReplBuffer repl) {
         Optional<NreplSession> session = sessionFor(repl);
         if (session.isEmpty()) {
             editor.status("Not connected");
             return;
+        }
+        if (!session.get().busy(NreplSession.Role.USER)) {
+            ClojureRuntime runtime = ClojureExtension.runtime();
+            Optional<NamespaceSetup> setup = runtime == null ? Optional.empty()
+                    : runtime.namespaceSetup(repl.projectKey(), session.get());
+            if (setup.isPresent() && ClojureSourceCommands.cancelSetup(editor, repl.projectKey(), session.get(), setup.get()))
+                return;
         }
         session.get().interrupt(NreplSession.Role.USER, null);
         editor.status("Interrupt sent");

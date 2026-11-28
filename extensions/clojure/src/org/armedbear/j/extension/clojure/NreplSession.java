@@ -4,6 +4,7 @@ package org.armedbear.j.extension.clojure;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -47,16 +48,20 @@ public final class NreplSession implements AutoCloseable {
 
     public static final class Request {
         private final String id;
+        private final String sessionId;
         private final Dialect dialect;
         private final CompletionStage<Reply> result;
 
-        private Request(String id, Dialect dialect, CompletableFuture<Reply> result) {
+        private Request(String id, String sessionId, Dialect dialect, CompletableFuture<Reply> result) {
             this.id = id;
+            this.sessionId = sessionId;
             this.dialect = dialect;
             this.result = result.minimalCompletionStage();
         }
 
         public String id() { return id; }
+        /** The server session this request was sent on; null when it was refused before dispatch. */
+        public String sessionId() { return sessionId; }
         /**
          * The classified dialect this request was routed under when it was
          * dispatched: its session's, or for namespace setup the user's.
@@ -68,21 +73,29 @@ public final class NreplSession implements AutoCloseable {
     private enum Operation { CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT }
 
     private static final class Peer {
+        final Role role;
         String id;
         String namespace;
         long dispatched;   // count of dispatched requests that may move the persistent namespace
         long namespaceSeq; // dispatch order of the newest applied namespace observation
         String waiting;
-        String submittedInputFor; // Preserve the blocked eval if queued stdin fails.
+        Pending submittedInput; // A failed stdin can reopen only its own input prompt.
         Dialect dialect = Dialect.UNKNOWN;
         boolean declared; // dialect came from cljSetSessionDialect, not classification
         Set<String> capabilities = Set.of();
+
+        Peer(Role role) { this.role = role; }
     }
 
     private static final class Pending {
         final Role role;
         final Operation operation;
+        // The peer this request was dispatched on; a retired peer keeps its own
+        // bookkeeping, so responses must never be routed through peers.get(role).
+        Peer peer;
+        String inputTarget;
         final boolean explicitNamespace;
+        final boolean namespaceSetup;
         final CompletableFuture<Reply> result = new CompletableFuture<>();
         Map<String, Object> control;
         String value;
@@ -96,11 +109,12 @@ public final class NreplSession implements AutoCloseable {
         final StringBuilder stderr; // namespace setup only: the tail of this request's err stream
         boolean stderrTruncated;
 
-        Pending(Role role, Operation operation, boolean explicitNamespace, boolean keepStderr) {
+        Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup) {
             this.role = role;
             this.operation = operation;
             this.explicitNamespace = explicitNamespace;
-            this.stderr = keepStderr ? new StringBuilder() : null;
+            this.namespaceSetup = namespaceSetup;
+            this.stderr = namespaceSetup ? new StringBuilder() : null;
         }
 
         void control(String key, Object value) {
@@ -157,14 +171,28 @@ public final class NreplSession implements AutoCloseable {
     private NreplConnection connection;
     private Consumer<Event> events;
     private Thread handshakeDeadline;
+    private final int handshakeMillis;
+    // Accepted requests still awaiting their terminal reply, by request ID; each
+    // knows the peer it was sent on, current or retired.
+    private final Map<String, Pending> outstanding = new HashMap<>();
+    // Stuck tooling peers: their requests drain into their own bookkeeping, and
+    // their late output keeps its session's role, but nothing new is sent to them.
+    private final List<Peer> retired = new ArrayList<>();
+    private CompletableFuture<Void> toolingReady = new CompletableFuture<>();
+    private CompletionStage<Void> toolingReadyView = toolingReady.minimalCompletionStage();
+    private boolean toolingPending = true; // the current tooling peer's clone/describe is unsettled
+    private boolean toolingReplaced;       // the stop-cloning limit: one replacement per connection
+    private IOException toolingUnavailable;
 
-    private NreplSession(RuntimeProfile profile, EndpointSource source, NreplJournal journal, Consumer<Event> events) {
+    private NreplSession(RuntimeProfile profile, EndpointSource source, NreplJournal journal, Consumer<Event> events,
+            int handshakeMillis) {
         this.runtimeProfile = Objects.requireNonNull(profile);
         this.endpointSource = Objects.requireNonNull(source);
         this.journal = Objects.requireNonNull(journal);
         this.events = Objects.requireNonNull(events);
+        this.handshakeMillis = handshakeMillis;
         for (Role role : Role.values())
-            peers.put(role, new Peer());
+            peers.put(role, new Peer(role));
     }
 
     public static NreplSession connect(NreplConnection.Endpoint endpoint, NreplJournal journal, Consumer<Event> events) {
@@ -182,7 +210,7 @@ public final class NreplSession implements AutoCloseable {
         long milliseconds = timeout.toMillis();
         if (milliseconds < 1 || milliseconds > Integer.MAX_VALUE)
             throw new IllegalArgumentException("Handshake timeout is outside socket timeout range");
-        NreplSession session = new NreplSession(profile, source, journal, events);
+        NreplSession session = new NreplSession(profile, source, journal, events, (int) milliseconds);
         session.connection = NreplConnection.connect(endpoint, timeout, journal, session::output, session::terminated);
         session.start((int) milliseconds);
         return session;
@@ -300,10 +328,128 @@ public final class NreplSession implements AutoCloseable {
         synchronized (lock) { return state == State.READY && peers.get(Objects.requireNonNull(role)).waiting != null; }
     }
 
-    boolean inputWaitingFor(Role role, String requestId) {
+    enum ToolingInput { NONE, SETUP, OTHER }
+
+    /** A retired peer's input wait must never trigger cancellation on the live connection. */
+    ToolingInput toolingInput(String requestId) {
         synchronized (lock) {
-            return state == State.READY && Objects.equals(peers.get(role).waiting, requestId);
+            Peer peer = peers.get(Role.TOOLING);
+            Pending item = outstanding.get(requestId);
+            if (state != State.READY || toolingUnavailable != null || item == null
+                    || item.peer != peer || !requestId.equals(peer.waiting))
+                return ToolingInput.NONE;
+            return item.namespaceSetup ? ToolingInput.SETUP : ToolingInput.OTHER;
         }
+    }
+
+    /** Whether the role's current session has an outstanding eval or load. */
+    boolean busy(Role role) {
+        synchronized (lock) {
+            Peer peer = peers.get(Objects.requireNonNull(role));
+            for (Pending item : outstanding.values())
+                if (item.peer == peer && (item.operation == Operation.EVAL || item.operation == Operation.LOAD))
+                    return true;
+            return false;
+        }
+    }
+
+    /**
+     * Completes once the current tooling session is cloned and described: at
+     * first with the handshake, then anew after each replacement. It fails
+     * permanently once tooling is unavailable.
+     */
+    CompletionStage<Void> toolingReady() {
+        synchronized (lock) { return toolingReadyView; }
+    }
+
+    IOException toolingUnavailable() {
+        synchronized (lock) { return toolingUnavailable; }
+    }
+
+    /**
+     * Retires a stuck tooling session behind a fresh clone on the same
+     * connection. Its outstanding requests keep draining into their own
+     * bookkeeping; nothing new is sent to it. A stale ID, already replaced,
+     * answers the current {@link #toolingReady()}. Clones are cheap but a
+     * second stuck session points at the runtime itself, so cloning stops
+     * after one replacement and tooling becomes unavailable.
+     */
+    CompletionStage<Void> replaceTooling(String stuckSessionId) {
+        CompletableFuture<Void> unavailable = null;
+        IOException reason = null;
+        CompletionStage<Void> next;
+        synchronized (lock) {
+            Peer current = peers.get(Role.TOOLING);
+            if (state != State.READY || stuckSessionId == null || !stuckSessionId.equals(current.id)
+                    || toolingUnavailable != null)
+                return toolingReadyView;
+            retired.add(current);
+            Peer fresh = new Peer(Role.TOOLING);
+            peers.put(Role.TOOLING, fresh);
+            if (!toolingReplaced) {
+                toolingReplaced = true;
+                fresh.dialect = switchCapable() ? Dialect.UNKNOWN : Dialect.CLJ;
+                toolingPending = true;
+                toolingReady = new CompletableFuture<>();
+                toolingReadyView = toolingReady.minimalCompletionStage();
+            } else {
+                reason = new IOException("The replacement tooling session is also stuck; "
+                        + "reconnect with cljConnect or restart the runtime. Old server work may continue.");
+                unavailable = toolingFailure(reason);
+            }
+            next = toolingReadyView;
+        }
+        if (unavailable != null)
+            unavailable.completeExceptionally(reason);
+        else
+            cloneAndDescribe(Role.TOOLING).orTimeout(handshakeMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .whenComplete((ignored, failure) -> settleReplacement(failure));
+        return next;
+    }
+
+    private void settleReplacement(Throwable failure) {
+        CompletableFuture<Void> stage = null;
+        IOException reason = null;
+        synchronized (lock) {
+            if (!toolingPending || state != State.READY)
+                return; // a stop-cloning failure or the disconnect already settled it
+            if (failure == null) {
+                toolingPending = false;
+                stage = toolingReady;
+            } else {
+                // The cause's text goes into the message: statuses show the
+                // deepest cause, which would drop the reconnect advice.
+                Throwable cause = unwrap(failure);
+                String detail = cause instanceof java.util.concurrent.TimeoutException ? "handshake timed out"
+                        : cause.getMessage();
+                reason = new IOException("The replacement tooling session could not be started (" + detail
+                        + "); reconnect with cljConnect or restart the runtime. Old server work may continue.");
+                retired.add(peers.put(Role.TOOLING, new Peer(Role.TOOLING)));
+                stage = toolingFailure(reason);
+            }
+        }
+        if (reason != null) {
+            stage.completeExceptionally(reason);
+        } else {
+            notifyDialect(Role.TOOLING);
+            stage.complete(null);
+        }
+    }
+
+    /**
+     * Marks tooling unavailable; caller holds the lock and fails the returned
+     * stage once outside it. A settled stage is replaced so the failure is
+     * what every later {@link #toolingReady()} reports.
+     */
+    private CompletableFuture<Void> toolingFailure(IOException reason) {
+        if (toolingUnavailable == null)
+            toolingUnavailable = reason;
+        if (!toolingPending) {
+            toolingReady = new CompletableFuture<>();
+            toolingReadyView = toolingReady.minimalCompletionStage();
+        }
+        toolingPending = false;
+        return toolingReady;
     }
 
     /**
@@ -342,7 +488,7 @@ public final class NreplSession implements AutoCloseable {
         // Tooling requests never inherit a namespace left by an earlier query or setup.
         if (role == Role.TOOLING)
             message.putIfAbsent("ns", "user");
-        return send(role, Operation.EVAL, message, false, automatic, cljsSource(evaluation.file()), false, -1);
+        return send(role, Operation.EVAL, message, false, automatic, cljsSource(evaluation.file()), false);
     }
 
     private static Map<String, Object> evalMessage(Evaluation evaluation) {
@@ -414,29 +560,45 @@ public final class NreplSession implements AutoCloseable {
      */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
             boolean automatic, boolean cljsSource, boolean setup) {
-        return send(role, operation, message, internal, automatic, cljsSource, setup, -1);
+        return send(role, operation, message, internal, automatic, cljsSource, setup, null, -1);
     }
 
-    /** {@code describeSeq}, when not negative, is the dispatch order a describe's namespace answer counts as. */
+    /**
+     * {@code target}, when given, is the peer a follow-up must reach, refused
+     * once retired; {@code describeSeq}, when not negative, is the dispatch
+     * order a describe's namespace answer counts as.
+     */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
-            boolean automatic, boolean cljsSource, boolean setup, long describeSeq) {
+            boolean automatic, boolean cljsSource, boolean setup, Peer target, long describeSeq) {
         Objects.requireNonNull(role);
         Pending item = new Pending(role, operation, message.containsKey("ns"), setup);
         NreplConnection.Request raw;
         boolean dialectChanged = false;
         Dialect dispatched;
-        String inputTarget;
+        String sessionId = null;
         synchronized (lock) {
-            Peer peer = peers.get(role);
+            Peer current = peers.get(role);
+            Peer peer = target != null ? target : current;
+            // An interrupt follows its target request to the session it was sent on, even a retired one.
+            if (operation == Operation.INTERRUPT && message.get("interrupt-id") instanceof String interruptId
+                    && outstanding.get(interruptId) instanceof Pending interrupted && interrupted.role == role)
+                peer = interrupted.peer;
+            item.peer = peer;
             Peer gated = setup ? peers.get(Role.USER) : peer;
             dispatched = gated.dialect;
-            inputTarget = operation == Operation.STDIN ? peer.waiting : null;
+            item.inputTarget = operation == Operation.STDIN ? peer.waiting : null;
             String op = (String) message.get("op");
             IOException failure = null;
             if (state == State.CLOSED)
                 failure = new IOException("nREPL session is closed");
             else if (!internal && state != State.READY)
                 failure = new IOException("nREPL handshake is not complete");
+            else if (target != null && target != current)
+                failure = new IOException("nREPL session was retired");
+            else if (!internal && role == Role.TOOLING && (operation == Operation.EVAL || operation == Operation.LOAD)
+                    && (toolingPending || toolingUnavailable != null))
+                failure = toolingUnavailable != null ? new IOException(toolingUnavailable.getMessage())
+                        : new IOException("A replacement tooling session is starting; wait until it is ready");
             else if (cljsSource)
                 failure = new IOException("ClojureScript runtime operations need a selected CLJS session, "
                         + "which is not supported yet; local editing remains available");
@@ -451,6 +613,8 @@ public final class NreplSession implements AutoCloseable {
                     message.put("session", peer.id);
                 raw = connection.request(message, response -> response(item, response));
                 if (raw.accepted()) {
+                    sessionId = (String) message.get("session");
+                    outstanding.put(raw.id(), item);
                     if ((operation == Operation.EVAL || operation == Operation.LOAD)
                             && switchCapable() && peer.dialect != Dialect.UNKNOWN) {
                         // A declaration lasts only until the next request that
@@ -460,8 +624,8 @@ public final class NreplSession implements AutoCloseable {
                         dialectChanged = true;
                     }
                     if (operation == Operation.STDIN) {
-                        if (inputTarget != null)
-                            peer.submittedInputFor = inputTarget;
+                        if (item.inputTarget != null)
+                            peer.submittedInput = item;
                         peer.waiting = null;
                     } else if (operation == Operation.LOAD) {
                         // JVM load-file suppresses :ns; describe observes the target afterward.
@@ -481,15 +645,14 @@ public final class NreplSession implements AutoCloseable {
         if (dialectChanged)
             notifyDialect(role);
         raw.result().whenComplete((terminal, failure) -> {
-            if (inputTarget != null) {
-                synchronized (lock) {
-                    Peer peer = peers.get(role);
-                    if (inputTarget.equals(peer.submittedInputFor)) {
-                        peer.submittedInputFor = null;
-                        if ((failure != null || item.error) && state == State.READY
-                                && connection.state() == NreplConnection.State.CONNECTED)
-                            peer.waiting = inputTarget;
-                    }
+            synchronized (lock) {
+                outstanding.remove(raw.id(), item);
+                Peer peer = item.peer;
+                if (peer.submittedInput == item) {
+                    peer.submittedInput = null;
+                    if ((failure != null || item.error) && state == State.READY
+                            && connection.state() == NreplConnection.State.CONNECTED)
+                        peer.waiting = item.inputTarget;
                 }
             }
             if (failure != null)
@@ -497,19 +660,16 @@ public final class NreplSession implements AutoCloseable {
             else
                 item.result.complete(item.reply());
             if (operation == Operation.LOAD && raw.accepted() && state == State.READY)
-                describe(role, item.seq);
+                describe(item.peer, item.seq);
         });
-        return new Request(raw.id(), dispatched, item.result);
+        return new Request(raw.id(), sessionId, dispatched, item.result);
     }
 
     private void start(int timeoutMillis) {
         handshakeDeadline = Thread.ofVirtual().name("nrepl-handshake-" + connectionId()).unstarted(() -> {
             try {
                 Thread.sleep(timeoutMillis);
-                synchronized (lock) {
-                    if (state == State.CONNECTING)
-                        fail(new IOException("nREPL handshake timed out"));
-                }
+                fail(new IOException("nREPL handshake timed out"));
             }
             catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
         });
@@ -537,7 +697,7 @@ public final class NreplSession implements AutoCloseable {
                 fail(asIOException(failure));
                 return;
             }
-            boolean accepted = false;
+            CompletableFuture<Void> toolingStage = null;
             synchronized (lock) {
                 if (state == State.CONNECTING && connection.state() == NreplConnection.State.CONNECTED) {
                     HashSet<String> all = new HashSet<>();
@@ -547,14 +707,16 @@ public final class NreplSession implements AutoCloseable {
                     detectedSwitchCapability |= cljsSignal(capabilities);
                     classify(false);
                     state = State.READY;
-                    accepted = true;
+                    toolingPending = false;
+                    toolingStage = toolingReady;
                 }
             }
-            if (accepted) {
+            if (toolingStage != null) {
                 interruptDeadline();
                 notifyDialect(Role.USER);
                 notifyDialect(Role.TOOLING);
                 ready.complete(this);
+                toolingStage.complete(null);
             }
         });
     }
@@ -628,11 +790,15 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private CompletableFuture<?> cloneAndDescribe(Role role) {
-        Request clone = send(role, Operation.CLONE, message("clone"), true);
+        Peer peer;
+        synchronized (lock) { peer = peers.get(role); }
+        Request clone = send(role, Operation.CLONE, message("clone"), true, false, false, false, peer, -1);
         return clone.result().thenCompose(reply -> {
-            if (reply.error() || sessionId(role).isEmpty())
-                return CompletableFuture.failedFuture(new IOException("nREPL clone did not return a session"));
-            return describe(role).result();
+            synchronized (lock) {
+                if (reply.error() || peer.id == null)
+                    return CompletableFuture.failedFuture(new IOException("nREPL clone did not return a session"));
+            }
+            return describe(peer, -1).result();
         }).thenAccept(reply -> {
             if (reply.error())
                 throw new IllegalStateException("nREPL describe failed");
@@ -650,21 +816,17 @@ public final class NreplSession implements AutoCloseable {
                     throw new IllegalStateException("nREPL operation name is not text");
                 names.add(name);
             }
-            synchronized (lock) { peers.get(role).capabilities = Set.copyOf(names); }
+            synchronized (lock) { peer.capabilities = Set.copyOf(names); }
         }).toCompletableFuture();
-    }
-
-    private Request describe(Role role) {
-        return describe(role, -1);
     }
 
     /**
      * A describe after a load answers for the load's place in dispatch order,
      * so it cannot overwrite a namespace an unscoped eval sent after the load
-     * already reported.
+     * already reported. It goes to the load's own session, never a replacement.
      */
-    private Request describe(Role role, long seq) {
-        return send(role, Operation.DESCRIBE, message("describe"), true, false, false, false, seq);
+    private Request describe(Peer peer, long seq) {
+        return send(peer.role, Operation.DESCRIBE, message("describe"), true, false, false, false, peer, seq);
     }
 
     /** Applies a persistent namespace observation unless a later-dispatched one already answered; caller holds the lock. */
@@ -695,7 +857,7 @@ public final class NreplSession implements AutoCloseable {
             synchronized (lock) {
                 if (state == State.CLOSED)
                     return;
-                Peer peer = peers.get(item.role);
+                Peer peer = item.peer;
                 item.status = message.status();
                 if (item.stderr != null && fields.get("err") instanceof String err)
                     item.stderr(err);
@@ -711,7 +873,7 @@ public final class NreplSession implements AutoCloseable {
                         observed = current;
                         persistent = observe(peer, item, current);
                     }
-                    if (state == State.READY) {
+                    if (state == State.READY && peer == peers.get(item.role)) {
                         // A later describe (after load) refreshes capabilities. Merge rather
                         // than replace: a bare descriptor must not shrink what was advertised.
                         Set<String> names = operationNames(fields.get("ops"));
@@ -746,7 +908,7 @@ public final class NreplSession implements AutoCloseable {
                         && peer.dialect == Dialect.CLJ && cljsResponse(value, exception)) {
                     peer.dialect = Dialect.UNKNOWN;
                     peer.declared = false;
-                    dialectChanged = true;
+                    dialectChanged = peer == peers.get(item.role);
                 }
                 for (String status : message.status()) {
                     item.error |= status.equals("error") || status.equals("unknown-op")
@@ -758,13 +920,13 @@ public final class NreplSession implements AutoCloseable {
                         && (item.operation == Operation.EVAL || item.operation == Operation.LOAD);
                 if (needInput) {
                     peer.waiting = message.requestId();
-                    peer.submittedInputFor = null;
+                    peer.submittedInput = null;
                 }
                 if (message.status().contains("done")) {
                     if (message.requestId().equals(peer.waiting))
                         peer.waiting = null;
-                    if (message.requestId().equals(peer.submittedInputFor))
-                        peer.submittedInputFor = null;
+                    if (peer.submittedInput != null && message.requestId().equals(peer.submittedInput.inputTarget))
+                        peer.submittedInput = null;
                 }
             }
             if (reclassified) {
@@ -786,18 +948,26 @@ public final class NreplSession implements AutoCloseable {
             }
         }
         catch (IOException failure) {
-            fail(failure);
+            if (!fail(failure, item.peer))
+                item.result.completeExceptionally(failure);
         }
     }
 
+    /** Routes out/err by session, so a retired session's late output keeps its role. */
     private void output(NreplConnection.Message message) {
         Role role = null;
         synchronized (lock) {
             if (state == State.CLOSED)
                 return;
-            for (Map.Entry<Role, Peer> peer : peers.entrySet())
-                if (message.sessionId() != null && message.sessionId().equals(peer.getValue().id))
-                    role = peer.getKey();
+            String session = message.sessionId();
+            if (session != null) {
+                for (Peer peer : peers.values())
+                    if (session.equals(peer.id))
+                        role = peer.role;
+                for (Peer peer : retired)
+                    if (session.equals(peer.id))
+                        role = peer.role;
+            }
         }
         if (message.fields().get("out") instanceof String out)
             emit(message, role, Kind.OUT, out, false);
@@ -831,17 +1001,26 @@ public final class NreplSession implements AutoCloseable {
 
     private void terminated(NreplConnection.Closed event) {
         Consumer<Event> listener;
+        CompletableFuture<Void> tooling;
+        IOException toolingReason;
         synchronized (lock) {
             state = State.CLOSED;
             for (Peer peer : peers.values()) {
                 peer.waiting = null;
-                peer.submittedInputFor = null;
+                peer.submittedInput = null;
             }
+            for (Peer peer : retired) {
+                peer.waiting = null;
+                peer.submittedInput = null;
+            }
+            tooling = toolingFailure(event.reason());
+            toolingReason = toolingUnavailable;
             listener = events;
             events = null;
         }
         interruptDeadline();
         ready.completeExceptionally(event.reason());
+        tooling.completeExceptionally(toolingReason);
         if (listener != null)
             deliver(listener, new Event(event.connectionId(), null, null, null, Kind.DISCONNECTED, event.reason().getMessage(), false));
     }
@@ -859,14 +1038,27 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private void fail(IOException reason) {
+        fail(reason, null);
+    }
+
+    /** No source means initial handshake failure. Replacement and retired peers fail locally. */
+    private boolean fail(IOException reason, Peer source) {
+        CompletableFuture<Void> tooling;
+        IOException toolingReason;
         synchronized (lock) {
-            if (state == State.CLOSED)
-                return;
+            if (source == null ? state != State.CONNECTING
+                    : state == State.CLOSED || source != peers.get(source.role)
+                            || source.role == Role.TOOLING && state == State.READY && toolingPending)
+                return false;
             state = State.CLOSED;
             connection.close(reason);
+            tooling = toolingFailure(reason);
+            toolingReason = toolingUnavailable;
         }
         interruptDeadline();
         ready.completeExceptionally(reason);
+        tooling.completeExceptionally(toolingReason);
+        return true;
     }
 
     @Override

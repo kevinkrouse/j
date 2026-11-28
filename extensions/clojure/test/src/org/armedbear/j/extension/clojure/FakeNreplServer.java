@@ -24,6 +24,12 @@ import java.util.concurrent.atomic.AtomicReference;
 final class FakeNreplServer implements AutoCloseable {
     static final String USER = "user-session";
     static final String TOOL = "tool-session";
+
+    /** The tooling session of a replacement generation: {@link #TOOL} first, then each fresh clone. */
+    static String tool(int generation) {
+        return generation == 1 ? TOOL : "tool-session-" + generation;
+    }
+
     private final ServerSocket server;
     private final Thread reader;
     private final boolean automaticHandshake;
@@ -72,7 +78,8 @@ final class FakeNreplServer implements AutoCloseable {
                     throw new IOException("Fake-server request queue overflow");
                 String op = (String) request.get("op");
                 if (automaticHandshake && op.equals("clone")) {
-                    send(reply(request, Map.of("new-session", ++clones == 1 ? USER : TOOL, "status", List.of("done"))));
+                    ++clones;
+                    send(reply(request, Map.of("new-session", clones == 1 ? USER : tool(clones - 1), "status", List.of("done"))));
                 } else if (automaticHandshake && answerDescribe && op.equals("describe")) {
                     Object ops;
                     if (listOperations) {

@@ -92,6 +92,14 @@ public final class ClojureMode extends AbstractMode implements Mode {
         return positiveInteger(LOG_MESSAGES_MAX_SNIPPET_BYTES, 16 * 1024);
     }
 
+    /** Seconds a namespace setup may run before it is reported as still running. */
+    public static final String SLOW_SETUP_SECONDS = "ClojureMode.slowSetupSeconds";
+
+    /** The slow namespace-setup notice threshold; 60 seconds by default. */
+    public static int slowSetupSeconds() {
+        return positiveInteger(SLOW_SETUP_SECONDS, 60);
+    }
+
     /** A positive integer preference; a missing, malformed or non-positive value reads as the default. */
     private static int positiveInteger(String key, int defaultValue) {
         String value = Editor.preferences().getStringProperty(key);

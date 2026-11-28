@@ -3,6 +3,7 @@
 package org.armedbear.j.extension.clojure;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -13,6 +14,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.armedbear.j.extension.clojure.NreplSession.Evaluation;
 import org.armedbear.j.extension.clojure.NreplSession.Reply;
@@ -33,7 +38,9 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * on the setup chain are taken under one lock, so concurrent ensures cannot
  * reorder. Each setup turn first awaits the captured session's handshake: an
  * ensure made while CONNECTING queues instead of failing, and a failed
- * handshake fails its waiters. Before reusing evidence (a successful ns form
+ * handshake fails its waiters. Every tooling request then awaits
+ * {@link NreplSession#toolingReady}, so it reaches a replacement tooling
+ * session, never a retired one. Before reusing evidence (a successful ns form
  * or tracked load) it rechecks on
  * the tooling session that the namespace still exists. Only a successful
  * check answers: true keeps the evidence, false drops it and reruns the
@@ -67,6 +74,16 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * setups and loads each wait only for what was reserved before them, so the
  * chain cannot cycle; {@code beforeLoad} documents the evidence rules.
  *
+ * <p>{@link #cancel} interrupts the setup request in flight by its own ID on
+ * the session it was sent on, then waits a bounded time for it to end. If it
+ * ends, its record is FAILED and the next ensure reruns it. If not, the
+ * record is STUCK: its waiters fail, the chain moves on at once and the
+ * session retires that tooling session behind a fresh clone. A stuck
+ * namespace is not set up again automatically, since its load may still hold
+ * runtime locks; only an explicit ensure retries it. A request that runs past
+ * the slow threshold is reported once and never interrupted on a timer.
+ * Replies to a cancelled request settle nothing.
+ *
  * <p>{@link #invalidate} on disconnect or replacement fails every pending
  * waiter and every pending load gate with a connection error, and a late
  * outcome settles nothing. The instance belongs to one
@@ -74,7 +91,37 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * its own records, never a newer generation's.
  */
 final class NamespaceSetup {
-    private enum State { READY, FAILED, PENDING }
+    private enum State { READY, FAILED, PENDING, STUCK }
+
+    enum CancelOutcome {
+        /** No setup request was in flight. */
+        NONE,
+        /** The interrupted request ended; the next ensure reruns it. */
+        STOPPED,
+        /** The request would not stop; its tooling session was replaced. */
+        RETIRED,
+        /** The request would not stop and no replacement tooling session is available. */
+        RECONNECT_NEEDED
+    }
+
+    record Cancellation(String namespace, CompletionStage<CancelOutcome> outcome) {
+        static final Cancellation NONE = new Cancellation(null, CompletableFuture.completedStage(CancelOutcome.NONE));
+    }
+
+    /** The waiter's setup was cancelled. */
+    static final class SetupCancelled extends IOException {
+        SetupCancelled(String namespace) {
+            super(namespace + ": namespace setup was cancelled");
+        }
+    }
+
+    /** The namespace's cancelled setup never stopped, so it is not set up again automatically. */
+    static final class SetupStuck extends IOException {
+        SetupStuck(String namespace) {
+            super(namespace + ": namespace setup did not stop after cancellation and may still be running; "
+                    + "run cljInitializeNamespace to retry it");
+        }
+    }
 
     /**
      * The server ran the setup or the existence check and reported an
@@ -104,6 +151,8 @@ final class NamespaceSetup {
         // dropped once the initializer starts or the record settles.
         List<CompletionStage<?>> prior;
         final CompletableFuture<Void> future = new CompletableFuture<>();
+        // Ends the record's chain turn; a stuck request ends it before its reply.
+        final CompletableFuture<Void> turnEnded = new CompletableFuture<>();
         State state = State.PENDING;
 
         Record(String namespace, String fingerprint, boolean initializer, long loadsBefore,
@@ -113,6 +162,24 @@ final class NamespaceSetup {
             this.initializer = initializer;
             this.loadsBefore = loadsBefore;
             this.prior = prior;
+        }
+    }
+
+    /** One sent tooling setup request: an existence check or a bootstrap. */
+    private static final class Flight {
+        final Record record;
+        final NreplSession.Request request;
+        final CompletableFuture<Reply> result = new CompletableFuture<>();
+        CompletableFuture<CancelOutcome> outcome;
+        Cancellation cancellation;
+        ScheduledFuture<?> slowNotice;
+        ScheduledFuture<?> cancelWait;
+        // The cancellation settled as STOPPED or STUCK.
+        boolean decided;
+
+        Flight(Record record, NreplSession.Request request) {
+            this.record = record;
+            this.request = request;
         }
     }
 
@@ -134,6 +201,10 @@ final class NamespaceSetup {
 
     private final NreplSession session;
     private final Consumer<Runnable> dispatcher;
+    private final ScheduledExecutorService timer;
+    private final Duration slowAfter;
+    private final Duration cancelWait;
+    private final Consumer<String> notices;
     private final Object lock = new Object();
     // The current record per namespace, consulted only to share a pending setup.
     private final Map<String, Record> records = new HashMap<>();
@@ -146,6 +217,10 @@ final class NamespaceSetup {
     private long loadCount;
     // Every record not yet settled, including ones a newer fingerprint superseded.
     private final Set<Record> outstanding = new HashSet<>();
+    // Namespaces whose cancelled setup never stopped; only an explicit ensure reruns them.
+    private final Set<String> stuck = new HashSet<>();
+    // The setup request sent and not yet answered or given up on.
+    private Flight inFlight;
     // Evals reserved per namespace that have not finished yet, in reservation order.
     private final Map<String, Set<CompletionStage<?>>> reservations = new HashMap<>();
     // The single chain every tooling setup request and tracked load runs on, one after another.
@@ -155,15 +230,57 @@ final class NamespaceSetup {
     private boolean invalidated;
 
     /**
-     * {@code dispatcher} runs each queued item's dispatch or failure, in
-     * order; the editor passes its EDT scheduler.
+     * {@code notices} gets one message, on the dispatcher, for each setup
+     * request still running after {@code slowAfter}; {@link #cancel} waits up
+     * to {@code cancelWait} for an interrupted request to end.
      */
-    NamespaceSetup(NreplSession session, Consumer<Runnable> dispatcher) {
+    NamespaceSetup(NreplSession session, Consumer<Runnable> dispatcher, ScheduledExecutorService timer,
+            Duration slowAfter, Duration cancelWait, Consumer<String> notices) {
         this.session = Objects.requireNonNull(session);
         this.dispatcher = Objects.requireNonNull(dispatcher);
+        this.timer = Objects.requireNonNull(timer);
+        this.slowAfter = Objects.requireNonNull(slowAfter);
+        this.cancelWait = Objects.requireNonNull(cancelWait);
+        this.notices = Objects.requireNonNull(notices);
     }
 
     NreplSession session() { return session; }
+
+    /** Whether the namespace's cancelled setup never stopped and awaits an explicit retry. */
+    boolean stuck(String namespace) {
+        synchronized (lock) {
+            return stuck.contains(namespace);
+        }
+    }
+
+    /**
+     * Cancels the setup request in flight: interrupts it by its own ID and
+     * waits up to the cancel wait for it to end. Its waiters fail with
+     * {@link SetupCancelled} before the outcome completes. Concurrent calls
+     * share one cancellation; the outcome never completes exceptionally.
+     */
+    Cancellation cancel() {
+        return cancel(null);
+    }
+
+    /** A setup asking for stdin follows the same bounded cancellation policy, never a connection close. */
+    Cancellation cancel(String requestId) {
+        Flight flight;
+        synchronized (lock) {
+            flight = inFlight;
+            if (flight == null || invalidated || requestId != null && !requestId.equals(flight.request.id()))
+                return Cancellation.NONE;
+            if (flight.cancellation != null)
+                return flight.cancellation;
+            flight.outcome = new CompletableFuture<>();
+            flight.cancellation = new Cancellation(flight.record.namespace, flight.outcome.minimalCompletionStage());
+            cancelTimer(flight.slowNotice);
+            session.interrupt(NreplSession.Role.TOOLING, flight.request.id());
+            // An acknowledged interrupt is not an ended request: only its reply or this timer decides.
+            flight.cancelWait = schedule(() -> giveUp(flight), cancelWait);
+        }
+        return flight.cancellation;
+    }
 
     /**
      * Ensures {@code namespace} is initialized by {@code nsForm} on this
@@ -172,7 +289,8 @@ final class NamespaceSetup {
      * connection is gone. {@code explicit} reruns the initializer even over
      * READY evidence and never shares a pending existence-only probe. Any
      * initializer this runs waits for the evals reserved before this call.
-     * Safe to call while the session is still CONNECTING.
+     * A stuck namespace fails a non-explicit request with {@link SetupStuck}
+     * at once. Safe to call while the session is still CONNECTING.
      */
     CompletionStage<Void> ensure(String namespace, String nsForm, boolean explicit) {
         return ensure(namespace, nsForm, explicit, null);
@@ -195,11 +313,13 @@ final class NamespaceSetup {
         Objects.requireNonNull(nsForm);
         Record record;
         CompletionStage<Void> shared = null;
-        CompletableFuture<Void> slot = null;
         CompletionStage<Void> previous = null;
         synchronized (lock) {
             if (invalidated)
                 return CompletableFuture.failedFuture(disconnected());
+            IOException unavailable = session.toolingUnavailable();
+            if (unavailable != null)
+                return CompletableFuture.failedFuture(unavailable);
             Record existing = records.get(namespace);
             // An explicit rerun may share a pending initializer, never a
             // pending existence-only probe: the probe would settle it without
@@ -209,6 +329,8 @@ final class NamespaceSetup {
                     && existing.loadsBefore == loadCount && (existing.initializer || !explicit)) {
                 record = existing;
                 shared = existing.future;
+            } else if (!explicit && stuck.contains(namespace)) {
+                return CompletableFuture.failedFuture(new SetupStuck(namespace));
             } else {
                 // With no load ahead, only setups of this namespace change its
                 // evidence before this record's turn, and those leave this
@@ -216,15 +338,14 @@ final class NamespaceSetup {
                 // which a non-explicit request shares instead.
                 boolean initializer = explicit || (loads.isEmpty() && !nsForm.equals(evidence.get(namespace)));
                 Set<CompletionStage<?>> reserved = reservations.get(namespace);
+                // The record takes its place on the chain under the same lock
+                // as its insertion, so concurrent ensures cannot reorder.
                 record = new Record(namespace, nsForm, initializer, loadCount,
                         reserved == null ? List.of() : List.copyOf(reserved));
                 records.put(namespace, record);
                 outstanding.add(record);
-                // The record takes its place on the chain under the same lock
-                // as its insertion, so concurrent ensures cannot reorder.
-                slot = new CompletableFuture<>();
                 previous = setups;
-                setups = slot;
+                setups = record.turnEnded;
             }
             // Reserved after the snapshot: an ensure never waits for itself.
             if (evalFinished != null)
@@ -234,7 +355,6 @@ final class NamespaceSetup {
             evalFinished.whenComplete((ignored, failure) -> release(namespace, evalFinished));
         if (shared != null)
             return shared;
-        CompletableFuture<Void> turnEnded = slot;
         // The setup itself starts outside the lock.
         previous.whenComplete((ignored, earlier) -> {
             CompletionStage<Void> turn;
@@ -244,7 +364,7 @@ final class NamespaceSetup {
             catch (RuntimeException unexpected) {
                 turn = settle(record, unexpected);
             }
-            turn.whenComplete((value, failure) -> turnEnded.complete(null));
+            turn.whenComplete((value, failure) -> record.turnEnded.complete(null));
         });
         return record.future;
     }
@@ -330,12 +450,15 @@ final class NamespaceSetup {
     }
 
     /**
-     * Fails every pending setup waiter and load gate, drops all evidence and
-     * refuses later setup and loads. A late load outcome settles nothing.
+     * Fails every pending setup waiter and load gate, drops all evidence,
+     * cancels pending timers and refuses later setup and loads. A late load
+     * outcome settles nothing. A cancellation still waiting reports STOPPED:
+     * the connection's end stopped the request.
      */
     void invalidate() {
         List<Record> pending = new ArrayList<>();
         List<Load> reserved;
+        Flight cancelling = null;
         synchronized (lock) {
             if (invalidated)
                 return;
@@ -351,8 +474,19 @@ final class NamespaceSetup {
             outstanding.clear();
             reservations.clear();
             evidence.clear();
+            stuck.clear();
             reserved = List.copyOf(loads);
             loads.clear();
+            Flight flight = inFlight;
+            inFlight = null;
+            if (flight != null) {
+                cancelTimer(flight.slowNotice);
+                cancelTimer(flight.cancelWait);
+                if (flight.cancellation != null && !flight.decided) {
+                    flight.decided = true;
+                    cancelling = flight;
+                }
+            }
         }
         IOException reason = disconnected();
         for (Record record : pending)
@@ -361,6 +495,10 @@ final class NamespaceSetup {
         for (Load load : reserved) {
             load.gate.completeExceptionally(reason);
             load.turnEnded.complete(null);
+        }
+        if (cancelling != null) {
+            cancelling.result.completeExceptionally(reason);
+            cancelling.outcome.complete(CancelOutcome.STOPPED);
         }
     }
 
@@ -388,9 +526,10 @@ final class NamespaceSetup {
         synchronized (lock) {
             if (loads.remove(load) && succeeded != null)
                 for (Map.Entry<String, String> declaration : load.declarations.entrySet())
-                    if (succeeded)
+                    if (succeeded) {
                         evidence.put(declaration.getKey(), declaration.getValue());
-                    else
+                        stuck.remove(declaration.getKey());
+                    } else
                         evidence.remove(declaration.getKey());
         }
         load.turnEnded.complete(null);
@@ -405,13 +544,16 @@ final class NamespaceSetup {
      * fallback bootstrap share one turn, so no other setup interleaves.
      */
     private CompletionStage<Void> setUp(Record record) {
-        return session.ready().handle((ready, failure) -> {
+        return session.toolingReady().handle((ready, failure) -> {
             if (failure != null)
                 return settle(record, unwrap(failure));
             boolean check;
             synchronized (lock) {
                 if (invalidated)
                     return settle(record, disconnected());
+                // A cancellation already failed this queued record: its turn sends nothing.
+                if (record.state != State.PENDING)
+                    return CompletableFuture.<Void>completedFuture(null);
                 check = !record.initializer && record.fingerprint.equals(evidence.get(record.namespace));
             }
             return check ? recheck(record) : initialize(record);
@@ -426,7 +568,7 @@ final class NamespaceSetup {
      */
     private CompletionStage<Void> recheck(Record record) {
         String code = "(clojure.core/some? (clojure.core/find-ns (quote " + record.namespace + ")))";
-        return tooling(code).handle((reply, failure) -> {
+        return tooling(record, code).handle((reply, failure) -> {
             if (failure != null)
                 return settle(record, unwrap(failure));
             if (reply == null)
@@ -465,7 +607,7 @@ final class NamespaceSetup {
     }
 
     private CompletionStage<Void> bootstrap(Record record) {
-        return tooling(record.fingerprint).handle((reply, failure) -> {
+        return tooling(record, record.fingerprint).handle((reply, failure) -> {
             if (failure != null)
                 return settle(record, unwrap(failure));
             if (reply == null)
@@ -479,11 +621,122 @@ final class NamespaceSetup {
 
     /**
      * One tooling setup request with an explicit namespace, never one left by
-     * an earlier request. The session applies the dialect policy atomically
-     * at dispatch, so a refusal fails the request before anything is sent.
+     * an earlier request, sent once the current tooling session is ready. The
+     * session applies the dialect policy atomically at dispatch, so a refusal
+     * fails the request before anything is sent. A cancelled request answers
+     * {@link SetupCancelled} whatever its reply says.
      */
-    private CompletionStage<Reply> tooling(String code) {
-        return session.evalNamespaceSetup(new Evaluation(code, "user", null, 1, 0)).result();
+    private CompletionStage<Reply> tooling(Record record, String code) {
+        NreplSession.Request request;
+        Flight flight;
+        synchronized (lock) {
+            if (invalidated)
+                return CompletableFuture.failedFuture(disconnected());
+            // An immediate need-input must find this flight when it asks to cancel by ID.
+            request = session.evalNamespaceSetup(new Evaluation(code, "user", null, 1, 0));
+            if (request.sessionId() == null)
+                return request.result();
+            flight = new Flight(record, request);
+            inFlight = flight;
+            flight.slowNotice = schedule(() -> dispatcher.accept(() -> slow(flight)), slowAfter);
+        }
+        request.result().whenComplete((reply, failure) -> {
+            boolean cancelled;
+            synchronized (lock) {
+                if (inFlight == flight)
+                    inFlight = null;
+                cancelTimer(flight.slowNotice);
+                cancelTimer(flight.cancelWait);
+                cancelled = flight.cancellation != null;
+                if (cancelled) {
+                    // Once the timer wins, only its replacement path may release the chain turn.
+                    if (flight.decided)
+                        return;
+                    flight.decided = true;
+                }
+            }
+            if (cancelled) {
+                failCancelled(record, false);
+                flight.outcome.complete(CancelOutcome.STOPPED);
+                flight.result.completeExceptionally(new SetupCancelled(record.namespace));
+            } else if (failure != null)
+                flight.result.completeExceptionally(unwrap(failure));
+            else
+                flight.result.complete(reply);
+        });
+        return flight.result;
+    }
+
+    private void slow(Flight flight) {
+        synchronized (lock) {
+            if (inFlight != flight || flight.cancellation != null)
+                return;
+        }
+        notices.accept(flight.record.namespace + ": namespace setup still running after "
+                + slowAfter.toSeconds() + "s; keep waiting, or run cljCancelNamespaceSetup");
+    }
+
+    /**
+     * The interrupted request did not end in time: it may never send
+     * {@code done}. Its record is STUCK, its waiters fail, and its chain turn
+     * ends without waiting for it; its late reply settles nothing.
+     */
+    private void giveUp(Flight flight) {
+        Record record = flight.record;
+        synchronized (lock) {
+            if (flight.decided || invalidated)
+                return;
+            flight.decided = true;
+            if (inFlight == flight)
+                inFlight = null;
+        }
+        // Retire before the chain moves on, so the next setup awaits the
+        // replacement instead of reaching the stuck session.
+        CompletionStage<Void> replaced = session.replaceTooling(flight.request.sessionId());
+        failCancelled(record, true);
+        flight.result.completeExceptionally(new SetupCancelled(record.namespace));
+        replaced.whenComplete((ignored, failure) -> flight.outcome.complete(
+                failure == null ? CancelOutcome.RETIRED : CancelOutcome.RECONNECT_NEEDED));
+    }
+
+    /** Snapshot and fail the old queue before callbacks can submit a fresh retry. */
+    private void failCancelled(Record cancelled, boolean didNotStop) {
+        List<Record> pending = new ArrayList<>();
+        synchronized (lock) {
+            if (invalidated)
+                return;
+            String namespace = cancelled.namespace;
+            evidence.remove(namespace);
+            if (didNotStop)
+                stuck.add(namespace);
+            for (var it = outstanding.iterator(); it.hasNext();) {
+                Record record = it.next();
+                if (record.namespace.equals(namespace)) {
+                    record.state = didNotStop && record == cancelled ? State.STUCK : State.FAILED;
+                    record.prior = List.of();
+                    it.remove();
+                    pending.add(record);
+                }
+            }
+        }
+        SetupCancelled failure = new SetupCancelled(cancelled.namespace);
+        for (Record record : pending)
+            record.future.completeExceptionally(failure);
+    }
+
+    /** A shut-down timer only loses the notice or the bounded wait; the reply still settles the request. */
+    private ScheduledFuture<?> schedule(Runnable task, Duration delay) {
+        try {
+            return timer.schedule(task, delay.toNanos(), TimeUnit.NANOSECONDS);
+        }
+        catch (RejectedExecutionException shutDown) {
+            return null;
+        }
+    }
+
+    private static void cancelTimer(ScheduledFuture<?> timer) {
+        if (timer != null)
+            timer.cancel(false);
     }
 
     /**
@@ -523,10 +776,10 @@ final class NamespaceSetup {
     }
 
     /**
-     * Records the outcome: success marks READY and leaves its form as the
-     * namespace's evidence, failure marks FAILED, drops the evidence and fails
-     * the waiters. An invalidated record stays failed; a late reply cannot
-     * revive it. The chain continues either way.
+     * Records the outcome: success marks READY, leaves its form as the
+     * namespace's evidence and clears STUCK; failure marks FAILED, drops the
+     * evidence and fails the waiters. An invalidated or cancelled record stays
+     * failed; a late reply cannot revive it. The chain continues either way.
      */
     private CompletionStage<Void> settle(Record record, Throwable failure) {
         boolean ready;
@@ -536,10 +789,12 @@ final class NamespaceSetup {
             ready = failure == null && record.state == State.PENDING && !invalidated;
             if (record.state == State.PENDING) {
                 record.state = ready ? State.READY : State.FAILED;
-                if (ready)
+                if (ready) {
                     evidence.put(record.namespace, record.fingerprint);
-                else
+                    stuck.remove(record.namespace);
+                } else {
                     evidence.remove(record.namespace);
+                }
             }
         }
         if (ready)
