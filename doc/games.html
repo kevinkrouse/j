@@ -37,10 +37,11 @@
 </pre>
 
 <p>
-  The board is drawn in its own read-only buffer. The cursor starts on
-  the first blank cell. Move it from cell to cell, type a digit to enter
+  The board is drawn in its own read-only buffer. On a new board the
+  cursor starts on the first blank cell; a resumed game keeps the cursor
+  where you left it. Move it from cell to cell, type a digit to enter
   it, and erase with <code>0</code>, space or backspace. The clues are
-  bold blue; the digits you enter are colored by their value — 1 red, 2
+  bold blue; the digits you enter are colored by their value &mdash; 1 red, 2
   orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 pink, 8 brown, 9 gray.
   A digit that repeats in its row, column or box is shown in red on a
   light-red ground. The cursor is the block caret: it sits on the cell
@@ -60,8 +61,12 @@ empty cell, or in note mode, clear its pencil marks instead.</dd>
 <dt><code>N</code></dt>
 <dd><b>sudokuToggleNote</b>: toggle note mode: digits then pencil-mark
 candidates in the cell instead of committing them.</dd>
+<dt><code>H</code></dt>
+<dd><b>sudokuHint</b>: reveal the cursor cell: its solution digit is
+entered as a move (clues are never revealed).</dd>
 <dt><code>n</code></dt>
-<dd><b>sudokuNew</b>: a new game at the same difficulty.</dd>
+<dd><b>sudokuNew</b>: a new game at the same difficulty; asks first if
+the current game has progress.</dd>
 <dt><code>u</code></dt>
 <dd><b>sudokuUndo</b>: undo the last move.</dd>
 <dt><code>r</code></dt>
@@ -73,6 +78,23 @@ candidates in the cell instead of committing them.</dd>
 <p>
   The buffer is read-only: keys the game does not bind cannot change the
   board. The game keeps its own undo history, separate from the editor's.
+  The help popup (<code>?</code>) has an <b>Assist</b> group with an
+  <b>auto-clear</b> switch: with it on, entering a digit also erases the
+  same digit from the cells you entered in its row, column or box
+  (clues stay), so a placement never conflicts with your own earlier
+  digits.
+</p>
+
+<p>
+  One game is in progress at a time, and it survives a restart: the board
+  is saved after every move under j's state directory (normally
+  <code>~/.local/state/j/games/sudoku/game.edn</code>; see
+  <a href="filelocations.html">Where J Keeps Its Files</a>), and
+  <code>:sudoku</code> resumes it. A finished or untouched game is not
+  kept: the next <code>:sudoku</code> deals a fresh board. Starting a
+  new game (<code>n</code>, or <code>:sudoku hard</code>) while the
+  current one has progress asks first, since the new game replaces the
+  saved one.
 </p>
 
 <p>

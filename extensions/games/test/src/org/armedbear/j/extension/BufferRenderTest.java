@@ -31,6 +31,7 @@ import java.util.Collections;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Command;
 import org.armedbear.j.CommandTable;
+import org.armedbear.j.Directories;
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Formatter;
@@ -64,22 +65,62 @@ public class BufferRenderTest {
             Extensions.loadFrom(dir, Collections.<String>emptySet());
         }
         h = EditorHarness.create("scratch\n");
+        // The save file lives in the scratch home and outlives a test;
+        // each one starts with no game in progress.
+        deleteSaveFile();
     }
 
     @AfterEach
     public void tearDown() {
+        Buffer buf = gameBuffer();
+        if (buf != null) {
+            stubProgressPrompt(buf, null);
+        }
         killGameBuffers();
+        deleteSaveFile();
         h.close();
     }
 
+    private static java.nio.file.Path saveFile() {
+        return Directories.getStateDirectory().toPath().resolve("games/sudoku/game.edn");
+    }
+
+    private static void deleteSaveFile() {
+        try {
+            java.nio.file.Files.deleteIfExists(saveFile());
+        }
+        catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Answers the progress prompt without a dialog: the extension's
+     * confirm hook is a static BiPredicate, reached reflectively since
+     * the extension's classes are off the test classpath.
+     */
+    private static void stubProgressPrompt(Buffer buf, java.util.function.BiPredicate<Object, Object> answer) {
+        try {
+            buf.getClass().getMethod("setConfirmProgress", java.util.function.BiPredicate.class).invoke(null, answer);
+        }
+        catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     // The harness's close() only drops its own buffer; the game buffer the
-    // command made would otherwise outlive the test and its caret.
-    private static void killGameBuffers() {
+    // command made would otherwise outlive the test and its caret. The
+    // editor must not be left showing a buffer that is no longer in the
+    // list: the next makeNext would assert on it.
+    private void killGameBuffers() {
         java.util.List<Buffer> doomed = new java.util.ArrayList<>();
         for (Buffer b : Editor.getBufferList()) {
             if (b.getClass().getSimpleName().equals("SudokuBuffer")) {
                 doomed.add(b);
             }
+        }
+        if (doomed.contains(h.editor().getBuffer())) {
+            h.showBuffer(h.buffer());
         }
         for (Buffer b : doomed) {
             Editor.getBufferList().remove(b);
@@ -102,6 +143,9 @@ public class BufferRenderTest {
         sudoku.run(h.editor(), argument);
         Buffer buf = gameBuffer();
         assertNotNull(buf, "the command made a SudokuBuffer");
+        // The progress prompt is a dialog; tests answer it directly.
+        // openGame says yes; a test that wants no re-stubs after.
+        stubProgressPrompt(buf, (e, q) -> true);
         h.showBuffer(buf);
         int[] start = firstEmptyCell(buf);
         cursorRow = start[0];
@@ -267,6 +311,132 @@ public class BufferRenderTest {
         h.keys("0");
         String[] cleared = textOf(buf).split("\n", -1);
         assertEquals('\u00b7', cleared[caretLine(cell[0])].charAt(caretCol(cell[1])), "erase cleared the marks");
+    }
+
+    @Test
+    public void hintRevealsTheCursorCell() {
+        Buffer buf = openGame(null);
+        int[] cell = firstEmptyCell(buf);
+        moveTo(cell[0], cell[1]);
+        h.keys("H");
+        String[] after = textOf(buf).split("\n", -1);
+        char shown = after[caretLine(cell[0])].charAt(caretCol(cell[1]));
+        assertTrue(shown != '\u00b7' && shown != '?', "the cell now shows a digit");
+        assertEquals("Sudoku easy - 1 moves", h.status(), "a hint is a move");
+        String filled = textOf(buf);
+        h.keys("H");
+        assertEquals(filled, textOf(buf), "hinting an already-revealed cell does nothing");
+        assertEquals("Sudoku easy - 1 moves", h.status(), "and is not another move");
+    }
+
+    @Test
+    public void autoClearErasesTheSameDigitFromPeers() throws Exception {
+        Buffer buf = openGame(null);
+        // Three empty cells in one row: fill two with 5, a conflict.
+        // An easy board has 41 empties, so some row has at least three.
+        int[] a = null;
+        int[] b = null;
+        for (int r = 0; r < 9 && a == null; r++) {
+            int[] e = emptyCellsInRow(buf, r);
+            if (e.length >= 3) {
+                a = new int[] { r, e[0] };
+                b = new int[] { r, e[1] };
+            }
+        }
+        assertNotNull(a, "some row has three empty cells");
+        moveTo(a[0], a[1]);
+        h.keys("5");
+        moveTo(b[0], b[1]);
+        h.keys("5");
+        // The extension's classes are off the test classpath (its own
+        // loader owns them), so reach the setter reflectively, through
+        // the loaded class.
+        buf.getClass().getMethod("setAutoClear", Boolean.class).invoke(buf, Boolean.TRUE);
+        int[] c = nextEmptyCellInRow(buf, b[0], b[1] + 1);
+        moveTo(c[0], c[1]);
+        h.keys("5");
+        String[] after = textOf(buf).split("\n", -1);
+        assertEquals('5', after[caretLine(c[0])].charAt(caretCol(c[1])), "the new digit stands");
+        assertEquals('\u00b7', after[caretLine(a[0])].charAt(caretCol(a[1])), "the first peer was erased");
+        assertEquals('\u00b7', after[caretLine(b[0])].charAt(caretCol(b[1])), "the second peer was erased");
+        assertEquals("Sudoku easy - 3 moves", h.status(), "auto-clear is still one move");
+    }
+
+    /** The columns of row r0's empty cells. */
+    private static int[] emptyCellsInRow(Buffer buf, int r0) {
+        String[] lines = textOf(buf).split("\n", -1);
+        String line = lines[2 + 4 * (r0 / 3) + r0 % 3];
+        java.util.List<Integer> cols = new java.util.ArrayList<>();
+        for (int c = 0; c < 9; c++)
+            if (line.charAt(2 + 2 * c + 2 * (c / 3)) == '\u00b7')
+                cols.add(c);
+        return cols.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    /** The first empty cell at or after column c0 in row r0. */
+    private static int[] nextEmptyCellInRow(Buffer buf, int r0, int c0) {
+        for (int c : emptyCellsInRow(buf, r0))
+            if (c >= c0)
+                return new int[] { r0, c };
+        throw new AssertionError("no empty cell left in row " + r0);
+    }
+
+    @Test
+    public void aMoveSavesTheGameAndTheNextCommandResumesIt() {
+        Buffer buf = openGame(null);
+        int[] cell = firstEmptyCell(buf);
+        moveTo(cell[0], cell[1]);
+        h.keys("5");
+        // A restart: the buffer goes away, the save file does not.
+        killGameBuffers();
+        Buffer resumed = openGame(null);
+        String[] after = textOf(resumed).split("\n", -1);
+        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the saved digit is back");
+        assertEquals("Sudoku easy - 1 moves", h.status(), "with its move count");
+        // The saved cursor comes back too: it sat on the cell just played.
+        cursorRow = cell[0];
+        cursorCol = cell[1];
+        h.assertCursorAt(caretLine(cell[0]), caretCol(cell[1]));
+    }
+
+    @Test
+    public void aCorruptSaveFileStartsAFreshGame() throws Exception {
+        java.nio.file.Files.createDirectories(saveFile().getParent());
+        // Unterminated: the reader itself throws, not just the validator.
+        java.nio.file.Files.writeString(saveFile(), "{:version 1 :game {[");
+        openGame(null);
+        assertEquals("Sudoku easy - 0 moves", h.status(), "the junk save is ignored");
+        assertFalse(java.nio.file.Files.exists(saveFile()), "the fresh game's save replaced the junk");
+    }
+
+    @Test
+    public void aDifficultyArgumentWithProgressAsksFirst() {
+        Buffer buf = openGame(null);
+        int[] cell = firstEmptyCell(buf);
+        moveTo(cell[0], cell[1]);
+        h.keys("5");
+        stubProgressPrompt(buf, (e, q) -> false);
+        CommandTable.getCommand("sudoku").run(h.editor(), "hard");
+        assertEquals("Sudoku easy - 1 moves", h.status(), "declining keeps the easy game");
+        stubProgressPrompt(buf, (e, q) -> true);
+        CommandTable.getCommand("sudoku").run(h.editor(), "hard");
+        assertEquals("Sudoku hard - 0 moves", h.status(), "accepting deals a hard board");
+    }
+
+    @Test
+    public void startingANewGameWithProgressAsksFirst() {
+        Buffer buf = openGame(null);
+        int[] cell = firstEmptyCell(buf);
+        moveTo(cell[0], cell[1]);
+        h.keys("5");
+        stubProgressPrompt(buf, (e, q) -> false);
+        h.keys("n");
+        String[] after = textOf(buf).split("\n", -1);
+        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "declining keeps the board");
+        assertEquals("Sudoku easy - 1 moves", h.status());
+        stubProgressPrompt(buf, (e, q) -> true);
+        h.keys("n");
+        assertEquals("Sudoku easy - 0 moves", h.status(), "accepting starts fresh");
     }
 
     @Test
