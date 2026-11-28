@@ -47,6 +47,21 @@
   (is (<= (count (:givens (core/new-game :easy))) 40))
   (is (>= (count (:givens (core/new-game :expert))) 22)))
 
+(deftest generated-boards-rate-within-their-difficulty
+  ;; The difficulty's technique ceiling is a guarantee: a generated board
+  ;; never needs a harder ladder move than its difficulty allows, and
+  ;; never needs guessing at all.
+  (doseq [d [:easy :medium :hard :expert]]
+    (let [g (core/new-game d)
+          r (core/rate (:board g))
+          order '(:singles :pair :pointing :hidden-pair)]
+      (is (= (some #{r} order) r) (str d " rates within the ladder"))
+      (is (<= (.indexOf order r) (.indexOf order (get-in core/difficulties [d :ceiling])))
+          (str d " stays at or below its ceiling")))))
+
+(deftest the-rater-solves-what-it-rates
+  (is (= :singles (core/rate (:solution (core/new-game :easy))))))
+
 (deftest count-solutions-distinguishes-unique-from-ambiguous
   (let [g (core/new-game :easy)
         unique (:board g)

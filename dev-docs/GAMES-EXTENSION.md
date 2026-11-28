@@ -469,7 +469,16 @@ Verified during the bridge probes; each is a real failure mode:
   Assist group has an `auto-clear` switch (a `Transient$Switch` bound to
   the buffer): with it on, `set-cell-auto-clear` also erases the same
   digit from peers — one move, so undo restores everything.
-- Difficulty by solving-technique depth, not just clue count.
+- ~~Difficulty by solving-technique depth, not just clue count.~~
+  Done: `core/rate` solves a board with a ladder of human techniques
+  (naked/hidden singles, naked pair, pointing/claiming, hidden pair) and
+  rates it by the hardest needed; a board the ladder cannot finish rates
+  `:guess`. Each difficulty is a ceiling (`:singles`/`:pair`/
+  `:pointing`/`:hidden-pair`) plus the clue target where digging stops;
+  `dig-rated` keeps a removal only while the puzzle stays unique and
+  within the ceiling, and `dig-technique` retries a few grids (bounded
+  by a 1s budget) aiming to reach it. The ceiling is a guarantee: no
+  generated board ever needs guessing.
 - In-game timer and best-times per difficulty (persisted under
   `<state>/games/sudoku/`).
 - `sudokuHelp` overlay.
