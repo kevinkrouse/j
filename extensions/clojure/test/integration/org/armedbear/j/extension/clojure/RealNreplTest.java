@@ -1,0 +1,184 @@
+/* Copyright (C) 2026 Kevin Krouse
+ * Licensed under the GNU General Public License, version 2 or later. */
+package org.armedbear.j.extension.clojure;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import org.armedbear.j.extension.clojure.NreplSession.Evaluation;
+import org.armedbear.j.extension.clojure.NreplSession.Event;
+import org.armedbear.j.extension.clojure.NreplSession.Kind;
+import org.armedbear.j.extension.clojure.NreplSession.Reply;
+import org.armedbear.j.extension.clojure.NreplSession.Role;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Wire contracts that cannot be established by a simulated nREPL server. */
+public class RealNreplTest {
+    private static final Duration WAIT = Duration.ofSeconds(30);
+    private static final String NS_FORM = "(ns app.core (:require [clojure.string :as str]))";
+
+    @TempDir
+    Path tempDir;
+
+    private RealNreplServer server;
+    private NreplSession session;
+    private final List<Event> events = new ArrayList<>();
+
+    @BeforeEach
+    void connect() throws Exception {
+        server = RealNreplServer.start(tempDir);
+        session = NreplSession.connect(server.endpoint(), WAIT, new NreplJournal(), this::record);
+        value(session.ready());
+    }
+
+    @AfterEach
+    void disconnect() throws Exception {
+        try {
+            if (session != null) {
+                session.close();
+                value(session.closed());
+            }
+        }
+        finally {
+            if (server != null)
+                server.close();
+        }
+    }
+
+    @Test
+    void namespaceBootstrapScopedEvalAndPersistentSwitch() throws Exception {
+        assertEquals("user", value(eval(Role.USER, "(ns-name *ns*)", null)).value());
+        assertEquals("false", value(eval(Role.TOOLING, "(boolean (find-ns 'app.core))", "user")).value());
+        String tooling = session.sessionId(Role.TOOLING).orElseThrow();
+        try (ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor()) {
+            NamespaceSetup setup = new NamespaceSetup(session, Runnable::run, timer, WAIT, WAIT, ignored -> {});
+            try {
+                value(setup.ensure("app.core", NS_FORM, false));
+            } finally {
+                setup.invalidate();
+            }
+        }
+        synchronized (events) {
+            assertTrue(events.stream().anyMatch(e -> e.kind() == Kind.NAMESPACE && e.role() == Role.TOOLING
+                    && tooling.equals(e.sessionId()) && "app.core".equals(e.text())), "setup ran on the tooling clone");
+        }
+        Reply scoped = value(eval(Role.USER, "[(str/join \"-\" [1 2]) (ns-name *ns*)]", "app.core"));
+        assertEquals("[\"1-2\" app.core]", scoped.value());
+        assertEquals("user", session.namespace(Role.USER).orElseThrow());
+        assertEquals("user", value(eval(Role.USER, "(ns-name *ns*)", null)).value());
+        assertFalse(value(eval(Role.USER, "(in-ns 'app.core)", null)).error());
+        assertEquals("app.core", session.namespace(Role.USER).orElseThrow());
+        assertEquals("app.core", value(eval(Role.USER, "(ns-name *ns*)", null)).value());
+    }
+
+    @Test
+    void readLineTakesInputThenAnswersNilAtEofAfterNeedInput() throws Exception {
+        NreplSession.Request line = eval(Role.USER, "(read-line)", null);
+        await(() -> seen(line.id(), Kind.NEED_INPUT), "read-line did not ask for input");
+        assertTrue(session.inputWaiting(Role.USER));
+        assertFalse(value(session.stdin(Role.USER, "hello\n")).error());
+        assertEquals("\"hello\"", value(line).value());
+        assertFalse(session.inputWaiting(Role.USER));
+
+        NreplSession.Request eof = eval(Role.USER, "(read-line)", null);
+        await(() -> seen(eof.id(), Kind.NEED_INPUT), "the second read-line did not ask for input");
+        assertTrue(session.inputWaiting(Role.USER));
+        // An empty stdin payload is the runtime's EOF, as the REPL's Ctrl-D sends it.
+        assertFalse(value(session.stdin(Role.USER, "")).error());
+        Reply answer = value(eof);
+        assertFalse(answer.error());
+        assertEquals("nil", answer.value());
+        assertFalse(session.inputWaiting(Role.USER));
+    }
+
+    @Test
+    void lateFutureOutputArrivesAfterDoneForOriginatingRequest() throws Exception {
+        String userSession = session.sessionId(Role.USER).orElseThrow();
+        NreplSession.Request origin = eval(Role.USER,
+                "(do (def release (promise)) (future (print @release) (flush)) :started)", null);
+        assertEquals(":started", value(origin).value());
+        await(() -> seen(origin.id(), Kind.DONE), "the originating eval did not report DONE");
+        // The future is parked on the promise, so none of its output can exist yet.
+        assertEquals("", output(origin.id()));
+
+        // A second eval releases the promise; its own reply carries none of the output.
+        NreplSession.Request deliver = eval(Role.USER, "(deliver release \"late\")", null);
+        assertFalse(value(deliver).error());
+        await(() -> output(origin.id()).equals("late"),
+                "the future's output never arrived for the originating request");
+        synchronized (events) {
+            assertEquals("", output(deliver.id()));
+            for (Event event : events)
+                if (event.kind() == Kind.OUT && origin.id().equals(event.requestId())) {
+                    assertEquals(Role.USER, event.role());
+                    assertEquals(userSession, event.sessionId());
+                }
+        }
+    }
+
+    private void record(Event event) {
+        synchronized (events) {
+            events.add(event);
+            events.notifyAll();
+        }
+    }
+
+    private NreplSession.Request eval(Role role, String code, String namespace) {
+        return session.eval(role, new Evaluation(code, namespace, null, 1, 0));
+    }
+
+    private static Reply value(NreplSession.Request request) throws Exception {
+        return value(request.result());
+    }
+
+    private static <T> T value(CompletionStage<T> stage) throws Exception {
+        return stage.toCompletableFuture().get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private boolean seen(String requestId, Kind kind) {
+        synchronized (events) {
+            for (Event event : events)
+                if (event.kind() == kind && requestId.equals(event.requestId()))
+                    return true;
+            return false;
+        }
+    }
+
+    /** Everything the request's stdout produced so far, in arrival order. */
+    private String output(String requestId) {
+        StringBuilder text = new StringBuilder();
+        synchronized (events) {
+            for (Event event : events)
+                if (event.kind() == Kind.OUT && requestId.equals(event.requestId()))
+                    text.append(event.text());
+        }
+        return text.toString();
+    }
+
+    /** Waits for the condition, woken by each event, failing after {@link #WAIT}. */
+    private void await(BooleanSupplier condition, String message) throws InterruptedException {
+        long deadline = System.nanoTime() + WAIT.toNanos();
+        synchronized (events) {
+            while (!condition.getAsBoolean()) {
+                long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remaining <= 0)
+                    fail(message + " within " + WAIT);
+                events.wait(remaining);
+            }
+        }
+    }
+}

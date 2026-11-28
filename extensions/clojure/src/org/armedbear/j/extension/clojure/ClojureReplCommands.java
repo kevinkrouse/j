@@ -163,9 +163,9 @@ public final class ClojureReplCommands {
     /**
      * The {@code cljInterrupt} command: interrupt the project's running user
      * evaluation, from its REPL or from any of its source buffers, so a
-     * source eval can be stopped without switching to the REPL. With the user
-     * session idle and a namespace setup running, the foreground eval is
-     * waiting on that setup, so it is cancelled instead.
+     * source eval can be stopped without switching to the REPL. If the
+     * invoking buffer is waiting for setup, interrupt the blocking tooling
+     * request, not an unrelated running user evaluation.
      */
     public static void interrupt() {
         Editor editor = Editor.currentEditor();
@@ -182,18 +182,26 @@ public final class ClojureReplCommands {
         interrupt(editor, repl);
     }
 
-    /** Interrupt the REPL's running evaluation, or the namespace setup an idle user session waits on. */
+    /** Prefer a blocking setup for its waiting source buffer, or when no user eval is running. */
     static void interrupt(Editor editor, ClojureReplBuffer repl) {
         Optional<NreplSession> session = sessionFor(repl);
         if (session.isEmpty()) {
             editor.status("Not connected");
             return;
         }
-        if (!session.get().busy(NreplSession.Role.USER)) {
-            ClojureRuntime runtime = ClojureExtension.runtime();
-            Optional<NamespaceSetup> setup = runtime == null ? Optional.empty()
-                    : runtime.namespaceSetup(repl.projectKey(), session.get());
-            if (setup.isPresent() && ClojureSourceCommands.cancelSetup(editor, repl.projectKey(), session.get(), setup.get()))
+        ClojureRuntime runtime = ClojureExtension.runtime();
+        Optional<NamespaceSetup> setup = runtime == null ? Optional.empty()
+                : runtime.namespaceSetup(repl.projectKey(), session.get());
+        if (setup.isPresent()) {
+            NamespaceSetup.Cancellation blocking = setup.get().cancelBlockingSetup(editor.getBuffer());
+            if (blocking != null) {
+                if (ClojureSourceCommands.reportCancellation(editor, repl.projectKey(), session.get(), blocking))
+                    return;
+                editor.status("Source command is queued; no blocking namespace setup to interrupt");
+                return;
+            }
+            if (!session.get().busy(NreplSession.Role.USER)
+                    && ClojureSourceCommands.reportCancellation(editor, repl.projectKey(), session.get(), setup.get().cancel()))
                 return;
         }
         session.get().interrupt(NreplSession.Role.USER, null);
@@ -323,7 +331,7 @@ public final class ClojureReplCommands {
         request.result().whenComplete((reply, failure) -> {
             if (failure != null || (reply != null && reply.error()))
                 javax.swing.SwingUtilities.invokeLater(() -> {
-                    if (repl.isEvaluating() && request.id().equals(repl.pendingEvalId())) {
+                    if (sessionFor(repl).equals(session) && repl.isEvaluating() && request.id().equals(repl.pendingEvalId())) {
                         repl.transcriptWrite("(eval failed: "
                                 + (failure != null ? failure.getMessage() : "error") + ")\n");
                         repl.setPendingEvalId(null);

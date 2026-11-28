@@ -136,7 +136,7 @@ that accepts text without pairing, indentation or completion. Enter sends the
 input, including a blank line; Ctrl J inserts a literal newline. Ctrl D sends
 EOF only when the input is empty. If a stdin request fails while the session
 is still waiting, the unsent input reappears so it can be retried.
-If a background tooling request asks for input, it is interrupted instead of
+If a background tooling request other than namespace setup asks for input, it is interrupted instead of
 using the REPL's input. If it cannot be interrupted, the connection is closed
 so that the request does not remain hidden and stuck.
 <p>
@@ -194,7 +194,8 @@ or run <code>cljInitializeNamespace</code>, which reruns the current file's
 <code>ns</code> form even when the namespace is already set up. An incomplete
 <code>ns</code> form, or one that names no namespace, refuses evaluation.
 Files without an <code>ns</code> form use the user session's current
-namespace when the command is issued. <code>cljLoadFile</code> sends the file's own
+namespace when the command is issued (or first observed at connection). If
+that namespace is unknown, nothing is sent. <code>cljLoadFile</code> sends the file's own
 <code>ns</code> forms with the rest of the file and needs no separate setup. A
 successful load counts as setup for the namespaces it declares, and evaluations
 issued after a load wait for it to finish before their namespace checks.
@@ -207,7 +208,9 @@ the project's REPL say so. This notice does not interrupt setup or disconnect
 the session. If setup asks for stdin, j cancels it rather than taking input
 from the REPL. Run <code>cljCancelNamespaceSetup</code> to interrupt
 the setup and wait up to five seconds for it to stop. <code>cljInterrupt</code>
-does the same if the user session is idle; otherwise it interrupts the user evaluation.
+does the same from a source buffer waiting on setup, even if the REPL is
+waiting for input. Otherwise it interrupts the running user evaluation, or
+the setup if the user session is idle.
 The evaluations waiting on it are not sent, and the status says so. A setup
 that does not stop in time may still hold the runtime's load locks, so its
 tooling session is retired and a new one replaces it; the connection, the user

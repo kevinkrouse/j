@@ -26,7 +26,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 1 | 5a — shared completion and initial Java provider | Accepted; two independent reviews complete | Async API/popup, explicit trigger, cancellation, revision checks, Java keywords/buffer identifiers, Unicode prefixes and deterministic replay. Review repairs cover ordinary-quote state and text-cache invalidation; both have regression coverage. |
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
-| 4 | 4a — namespace awareness and explicit initialization | In progress — slices 1–3 reviewed | Source capture, setup, ordered file-scoped evals, persistent switching, tracked file loads and bounded setup cancellation are implemented. Slice 4 is the automated real-server fixture and phase-level review. |
+| 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
@@ -962,6 +962,28 @@ merely narrate the code, restate names or duplicate nearby documentation.
   findings are accepted: a test-only subsecond threshold displays as `0s`
   (the preference accepts whole seconds), and the exhaustive status switch
   includes `NONE`, handled before that switch by the command.
+
+- **4a slice 4 — real-server acceptance:** `bb test` runs three tests
+  against a child JVM with Clojure 1.11.3 and nREPL 1.3.0. Run just these
+  with `bb test RealNreplTest`; narrower test runs report when the fixture
+  was not selected. The server starts in `user`; tooling initializes
+  `app.core` and its alias. A scoped eval sees the alias without moving
+  the user session; an unscoped `in-ns` persists. Separate tests exercise
+  `read-line`, EOF and future output delivered after the originating eval's
+  `done`. All three slice review rounds and the post-repair pair completed.
+- **4a phase review — accepted:** source with no declaration now reserves
+  the observed user namespace through completion and refuses an unknown
+  namespace. A load that was never sent preserves readiness; a dispatched
+  load cannot leave stale evidence for an incomplete final declaration.
+  Gate results are read-only. A foreground interrupt distinguishes an
+  actual blocking setup from a command merely awaiting editor dispatch.
+  Reconnect fences old output, journal entries and failed-eval recovery.
+  The existing policy remains: an explicit successful file load can
+  re-establish evidence, and non-setup tooling input retains Phase 3's
+  cancellation policy. Final independent re-review found no remaining
+  blocker. Bare `bb test` passed 3,322 core and three real-server tests;
+  after phase repairs, all 1,799 Clojure extension tests and all three
+  real-server tests passed. Next: Phase 5b.
 
 
 ### Phase 1 work slices

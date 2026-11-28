@@ -215,6 +215,11 @@ public class ClojureSourceCommandsTest {
     }
 
     private static void completeHandshake(FakeNreplServer server) throws Exception {
+        completeHandshake(server, "start-user");
+    }
+
+    /** With {@code userNamespace} null, the user session's describe names no current namespace. */
+    private static void completeHandshake(FakeNreplServer server, String userNamespace) throws Exception {
         Map<String, Object> userClone = server.next("clone");
         Map<String, Object> toolClone = server.next("clone");
         server.send(FakeNreplServer.reply(userClone,
@@ -226,9 +231,10 @@ public class ClojureSourceCommandsTest {
             ops.put(operation, Map.of());
         for (int i = 0; i < 2; ++i) {
             Map<String, Object> describe = server.next("describe");
-            String namespace = FakeNreplServer.USER.equals(describe.get("session")) ? "start-user" : "start-tool";
-            server.send(FakeNreplServer.reply(describe, Map.of("ops", ops,
-                    "aux", Map.of("current-ns", namespace), "status", List.of("done"))));
+            String namespace = FakeNreplServer.USER.equals(describe.get("session")) ? userNamespace : "start-tool";
+            server.send(FakeNreplServer.reply(describe, namespace == null
+                    ? Map.of("ops", ops, "status", List.of("done"))
+                    : Map.of("ops", ops, "aux", Map.of("current-ns", namespace), "status", List.of("done"))));
         }
     }
 
@@ -632,7 +638,7 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
-    void loadDeclarationsCreditTheLastCompleteFormPerNamespace() {
+    void loadDeclarationsCreditTheLastCompleteFormAndInvalidateAnIncompleteOne() {
         List<org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared> declared = List.of(
                 new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.a", "(ns app.a)", true),
                 new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared(null, "(ns)", true),
@@ -641,10 +647,45 @@ public class ClojureSourceCommandsTest {
                 new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.b", "(ns app.b (:require", false));
         var clj = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.clj", "a.clj", 1, 0, null, declared);
         // app.a's last complete form wins; app.b's last declaration never
-        // finished, so the load is no evidence for it.
-        assertEquals(Map.of("app.a", "(ns app.a (:require x))"), ClojureSourceCommands.loadDeclarations(clj));
+        // finished after a complete one ran, so the load credits nothing for
+        // it and only names it, distinctly, for invalidation.
+        NamespaceSetup.LoadDeclarations load = ClojureSourceCommands.loadDeclarations(clj);
+        assertEquals(Map.of("app.a", "(ns app.a (:require x))"), load.forms());
+        assertEquals(Set.of("app.b"), load.incomplete());
         var cljs = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.cljs", "a.cljs", 1, 0, null, declared);
-        assertTrue(ClojureSourceCommands.loadDeclarations(cljs).isEmpty(), "a refused .cljs load declares nothing");
+        assertEquals(NamespaceSetup.LoadDeclarations.NONE, ClojureSourceCommands.loadDeclarations(cljs),
+                "a refused .cljs load declares nothing");
+        assertThrows(IllegalArgumentException.class, () -> new NamespaceSetup.LoadDeclarations(
+                Map.of("app.a", "(ns app.a)"), Set.of("app.a")), "a namespace is credited or invalidated, never both");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void loadEndingInAnIncompleteNsFormLeavesNoStaleEvidence(boolean succeeded, @TempDir Path directory)
+            throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            initialize(f);
+            // The load runs app.core's complete form, then a redeclaration
+            // that never finished: no reliable ns form ran last for app.core.
+            f.run(() -> f.buffer().setText(APP_SOURCE + "\n(ns app.core (:require"));
+            f.caret(0, 0);
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> load = f.server.next("load-file");
+            if (succeeded) {
+                done(f.server, load, "nil");
+                f.awaitStatus("Load core.clj => nil");
+            } else {
+                f.server.send(FakeNreplServer.reply(load, Map.of("ex", "class clojure.lang.LispReader$ReaderException",
+                        "status", List.of("eval-error", "done"))));
+                f.awaitStatus("(see REPL)");
+            }
+            // The earlier setup's evidence is gone whatever the outcome: the
+            // ns form reruns instead of an existence recheck reusing it.
+            evalDefnAt(f, 2);
+            done(f.server, tooling(f.server, NS), "nil");
+            done(f.server, fileEval(f.server, "(defn f [] 1)"), "#'app.core/f");
+            f.awaitStatus("=> #'app.core/f");
+        }
     }
 
     @Test
@@ -898,6 +939,131 @@ public class ClojureSourceCommandsTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"src/scratch.clj", "src/app.cljs"})
+    void noNsEvalWithAnUnknownSessionNamespaceIsRefusedNeverSentUnscoped(String file, @TempDir Path directory)
+            throws Exception {
+        FakeNreplServer server = new FakeNreplServer(false);
+        try (Fixture f = new Fixture(directory, file, "(defn f [] 1)\n", null, server, false)) {
+            String refusal = file.endsWith(".cljs") ? "ClojureScript" : "namespace is unknown; not sent";
+            // Queued while connecting: the handshake observes no namespace.
+            evalDefnAt(f, 0);
+            completeHandshake(server, null);
+            f.awaitStatus(refusal);
+            assertTrue(f.session.namespace(NreplSession.Role.USER).isEmpty(), "the describe named no namespace");
+            f.assertNoEarlierEval();
+            // Invoked on the ready session: none is captured either.
+            f.run(() -> f.editor().status(""));
+            evalDefnAt(f, 0);
+            f.awaitStatus(refusal);
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
+    void readySourceWaitingOnlyForTheEditorDoesNotInterruptAnIndependentSetup(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/scratch.clj", "(defn f [] 1)\n", null)) {
+            var setup = f.runtime.namespaceSetup(f.key, f.session).orElseThrow();
+            var initialized = setup.ensure("app.core", NS, true);
+            Map<String, Object> bootstrap = tooling(f.server, NS);
+            f.run(() -> {
+                f.caret(0, 1);
+                ClojureSourceCommands.evalDefn();
+                ClojureReplCommands.interrupt();
+                assertEquals("Source command is queued; no blocking namespace setup to interrupt", f.harness.status());
+            });
+            done(f.server, f.server.next("eval"), "#'start-user/f");
+            done(f.server, bootstrap, "nil");
+            initialized.toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void noNsEvalReservesTheCapturedNamespaceUntilItFinishes(boolean fails, @TempDir Path directory)
+            throws Exception {
+        try (Fixture f = new Fixture(directory, "src/scratch.clj", "(defn f [] 1)\n", null)) {
+            evalDefnAt(f, 0);
+            Map<String, Object> eval = f.server.next("eval");
+            assertEquals(FakeNreplServer.USER, eval.get("session"));
+            assertEquals("start-user", eval.get("ns"));
+            // The file now declares the namespace the eval runs in, and its
+            // setup is requested while the eval is still running.
+            f.run(() -> {
+                f.buffer().setText("(ns start-user)\n");
+                f.caret(0, 1); // setText replaces the harness's Line objects.
+                ClojureSourceCommands.initializeNamespace();
+            });
+            f.assertNoEarlierEval(); // The ns form cannot rerun under the running eval.
+            f.run(ClojureReplCommands::interrupt);
+            assertEquals("Source command is queued; no blocking namespace setup to interrupt", f.status());
+            if (fails) {
+                f.server.send(FakeNreplServer.reply(eval, Map.of("ex", "class clojure.lang.ExceptionInfo",
+                        "status", List.of("eval-error", "done"))));
+            } else {
+                done(f.server, eval, "#'start-user/f");
+            }
+            // Either outcome releases the reservation.
+            done(f.server, tooling(f.server, "(ns start-user)"), "nil");
+            f.awaitStatus("start-user: namespace ready");
+        }
+    }
+
+    @Test
+    void noNsEvalDuringConnectReservesTheNamespaceItsHandshakeObserves(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer(false);
+        try (Fixture f = new Fixture(directory, "src/scratch.clj", "(defn f [] 1)\n", null, server, false)) {
+            evalDefnAt(f, 0);
+            // Requested after the eval, before its namespace is known.
+            f.run(() -> {
+                f.buffer().setText("(ns start-user)\n");
+                f.caret(0, 1);
+                ClojureSourceCommands.initializeNamespace();
+            });
+            completeHandshake(server);
+            Map<String, Object> eval = server.next("eval");
+            assertEquals(FakeNreplServer.USER, eval.get("session"), "the eval goes before the setup: " + eval);
+            assertEquals("(defn f [] 1)", eval.get("code"));
+            assertEquals("start-user", eval.get("ns"), "the namespace the handshake observed");
+            f.assertNoEarlierEval();
+            done(server, eval, "#'start-user/f");
+            done(server, tooling(server, "(ns start-user)"), "nil");
+            f.awaitStatus("start-user: namespace ready");
+        }
+    }
+
+    @Test
+    void noNsEvalDuringConnectDoesNotHoldAnotherNamespacesSetup(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer(false);
+        try (Fixture f = new Fixture(directory, "src/scratch.clj", "(defn f [] 1)\n", null, server, false)) {
+            evalDefnAt(f, 0);
+            f.run(() -> {
+                f.buffer().setText(NS + "\n");
+                f.caret(0, 1);
+                ClojureSourceCommands.initializeNamespace();
+            });
+            completeHandshake(server);
+            // The eval resolves to start-user, so app.core's setup need not
+            // wait for it: both reach the server, in either order.
+            Map<String, Object> eval = null, bootstrap = null;
+            for (int i = 0; i < 2; ++i) {
+                Map<String, Object> request = server.next("eval");
+                if (FakeNreplServer.USER.equals(request.get("session")))
+                    eval = request;
+                else
+                    bootstrap = request;
+            }
+            assertNotNull(eval);
+            assertNotNull(bootstrap);
+            assertEquals("start-user", eval.get("ns"));
+            assertEquals(NS, bootstrap.get("code"));
+            done(server, bootstrap, "nil");
+            f.awaitStatus("app.core: namespace ready");
+            done(server, eval, "#'start-user/f");
+            f.awaitStatus("=> #'start-user/f");
+        }
+    }
+
     @Test
     void caretMovementAndEditsAloneSendNothing(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
@@ -989,15 +1155,21 @@ public class ClojureSourceCommandsTest {
         }
     }
 
-    @Test
-    void interruptWhileAFileEvalWaitsOnSetupCancelsTheBootstrapOnTooling(@TempDir Path directory)
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptWhileAFileEvalWaitsOnSetupCancelsTheBootstrapOnTooling(boolean userBusy, @TempDir Path directory)
             throws Exception {
         try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            if (userBusy) {
+                f.session.eval(NreplSession.Role.USER, new NreplSession.Evaluation("(read-line)"));
+                Map<String, Object> read = f.server.next("eval");
+                f.server.send(FakeNreplServer.reply(read, Map.of("status", List.of("need-input"))));
+            }
             evalDefnAt(f, 2);
             Map<String, Object> bootstrap = tooling(f.server, NS);
             f.run(ClojureReplCommands::interrupt);
             Map<String, Object> interrupt = f.server.next("interrupt");
-            assertEquals(FakeNreplServer.TOOL, interrupt.get("session"), "the idle user session is not interrupted");
+            assertEquals(FakeNreplServer.TOOL, interrupt.get("session"), "leave the user session alone");
             assertEquals(bootstrap.get("id"), interrupt.get("interrupt-id"));
             f.server.send(FakeNreplServer.reply(bootstrap, Map.of("status", List.of("interrupted", "done"))));
             f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));

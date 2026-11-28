@@ -902,6 +902,19 @@ public class NamespaceSetupTest {
     }
 
     @Test
+    void loadRefusedBeforeDispatchPreservesReadiness() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer(); NreplSession session = connected(server)) {
+            NamespaceSetup setup = ready(server, session);
+            CompletableFuture<Boolean> loaded = new CompletableFuture<>();
+            await(setup.beforeLoad(Map.of("app.core", NS), loaded));
+            loaded.complete(null);
+            CompletionStage<Void> core = setup.ensure("app.core", NS, false);
+            done(server, tooling(server, CHECK), "true");
+            await(core);
+        }
+    }
+
+    @Test
     void failedLoadIsNoReadinessAndDropsEarlierEvidence() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer();
                 NreplSession session = connected(server)) {

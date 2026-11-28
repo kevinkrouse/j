@@ -1,11 +1,23 @@
 ;; Clojure runs in the connected nREPL server, not in the editor.
 {:paths []
 
+ ;; build.clj resolves this project's basis with :root nil, so the
+ ;; repositories have to be named here rather than inherited.
  :mvn/repos
- {"central" {:url "https://repo1.maven.org/maven2/"}}
+ {"central" {:url "https://repo1.maven.org/maven2/"}
+  "clojars" {:url "https://repo.clojars.org"}}
 
  :deps {}
 
  :aliases
  {:test
-  {:extra-deps {org.junit.platform/junit-platform-console-standalone {:mvn/version "6.1.3"}}}}}
+  {:extra-deps {org.junit.platform/junit-platform-console-standalone {:mvn/version "6.1.3"}}}
+
+  ;; The pinned runtime for the real-server integration test
+  ;; (`bb test RealNreplTest`): Clojure and nREPL for the fixture's own
+  ;; server JVM, which build.clj hands it as j.test.nrepl.classpath.
+  ;; nREPL's crypto-random and crypto-equality come from Clojars. These
+  ;; jars never join the editor's or any test JVM's classpath.
+  :nrepl-it
+  {:extra-deps {org.clojure/clojure {:mvn/version "1.11.3"}
+                nrepl/nrepl {:mvn/version "1.3.0"}}}}}

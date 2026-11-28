@@ -124,11 +124,13 @@
 
 (defn- junit!
   "Run test classes on the JUnit Platform, headless: a unit test must not
-  depend on a display, or open a window on a machine that has one."
-  [basis cp selectors what]
+  depend on a display, or open a window on a machine that has one.
+  :java-opts adds options for the few callers that need them (see the
+  Clojure integration tests)."
+  [basis cp selectors what & {:keys [java-opts] :or {java-opts []}}]
   (when-not (zero? (:exit (java! {:basis     basis
                                   :cp        cp
-                                  :java-opts ["-Djava.awt.headless=true"]
+                                  :java-opts (into ["-Djava.awt.headless=true"] java-opts)
                                   :main      'org.junit.platform.console.ConsoleLauncher
                                   ;; On the command line, not in a properties file, so
                                   ;; an extension's own junit-platform.properties is
@@ -387,25 +389,36 @@
          distinct
          sort)))
 
-(defn test "Build and run the unit tests. With :only, just those named (see
-  only-selectors); with :changed, just those git sees as modified; with both,
-  the union."
+(def ^:private clojure-integration-src-dir (str extensions-dir "/clojure/test/integration"))
+
+(declare clojure-integration-test!)
+
+(defn- core-tests! [selectors]
+  (let [basis (basis :test)
+        cp    [(abs-path classes-dir) (abs-path test-dir)]]
+    (javac-against! {:src-dirs [test-src-dir] :class-dir test-dir :basis basis} cp)
+    (copy-test-resources! test-src-dir test-dir)
+    (junit! basis cp selectors "unit tests")))
+
+(defn test "Build and run the unit tests and the Clojure integration tests.
+  With :only, just those named (see only-selectors); with :changed, just
+  those git sees as modified; with both, the union."
   [{:keys [only changed] :as opts}]
   (build opts)
-  (if-let [classes (test-classes test-src-dir)]
-    (let [selectors (if (or (seq only) changed)
-                      (vec (distinct (concat (only-selectors classes only)
-                                             (when changed
-                                               (class-selectors (changed-test-classes test-src-dir))))))
-                      (class-selectors classes))
-          basis     (basis :test)
-          cp        [(abs-path classes-dir) (abs-path test-dir)]]
-      (if (empty? selectors)
-        (println "no modified tests under" test-src-dir)
-        (do (javac-against! {:src-dirs [test-src-dir] :class-dir test-dir :basis basis} cp)
-            (copy-test-resources! test-src-dir test-dir)
-            (junit! basis cp selectors "unit tests"))))
-    (println "no tests found under" test-src-dir))
+  (let [it-classes (set (test-classes clojure-integration-src-dir))
+        classes    (concat (test-classes test-src-dir) (sort it-classes))
+        selectors  (if (or (seq only) changed)
+                     (distinct (concat (only-selectors classes only)
+                                       (when changed
+                                         (class-selectors (mapcat changed-test-classes
+                                                                  [test-src-dir clojure-integration-src-dir])))))
+                     (class-selectors classes))
+        {it true core false} (group-by (fn [[_ sel]] (contains? it-classes (first (str/split sel #"#" 2))))
+                                       selectors)]
+    (if it
+      (clojure-integration-test! it)
+      (println "Real nREPL integration tests not selected"))
+    (when core (core-tests! core)))
   opts)
 
 
@@ -827,12 +840,29 @@
     (println "no extensions found under" extensions-dir))
   opts)
 
+(def ^:private clojure-integration-dir (str build-dir "/clojure-integration"))
+
+(defn- clojure-integration-test!
+  "Compile the client and fixture together, keeping the server jars off the JUnit classpath."
+  [selectors]
+  (let [basis  (basis :test)
+        server (join-paths (lib-jars (extension-basis "clojure" :nrepl-it)))
+        cp     [(abs-path classes-dir) (abs-path clojure-integration-dir)]]
+    (b/delete {:path clojure-integration-dir})
+    (javac-against! {:src-dirs  [(:src (extension-paths "clojure")) clojure-integration-src-dir]
+                     :class-dir clojure-integration-dir
+                     :basis     basis}
+                    cp)
+    (junit! basis cp selectors "Clojure integration tests"
+            :java-opts [(str "-Dj.test.nrepl.classpath=" server)])))
+
 (declare test)
 
 (defn test-extensions "Build and run the extensions' unit tests."
   [opts]
+  (println "Real nREPL integration tests not selected; run bb test RealNreplTest")
   (extensions opts)
-  (test (dissoc opts :only :changed))
+  (core-tests! (class-selectors (test-classes test-src-dir)))
   (doseq [name (extension-names)]
     (let [{:keys [test-src classes test]} (extension-paths name)]
       (if-let [tests (test-classes test-src)]

@@ -111,6 +111,8 @@ public final class ClojureRuntime implements AutoCloseable {
      * {@link RuntimeProfile#AUTO}. {@code source} is the endpoint's provenance:
      * a shadow port-file endpoint is switch-capable by construction. The
      * session classifies its dialect afresh on every (re)connect.
+     * Called by the editor on its UI thread: replacement and REPL display
+     * callbacks are serialized there. Protocol and journal threads are not.
      */
     public synchronized NreplSession connect(String projectKey, NreplConnection.Endpoint endpoint,
             RuntimeProfile profile, EndpointSource source) {
@@ -143,7 +145,11 @@ public final class ClojureRuntime implements AutoCloseable {
                     if (connections.get(projectKey) == connection)
                         repl.handleBatch(dropped, batch);
                 });
-        connections.put(projectKey, connection);
+        // The output buffer survives reconnect. Publish its new generation
+        // atomically with respect to the previous reader's check and append.
+        synchronized (previous != null ? previous : connection) {
+            connections.put(projectKey, connection);
+        }
         if (previous != null) {
             retire(previous);
             consoleScheduler.accept(() -> {
@@ -161,7 +167,11 @@ public final class ClojureRuntime implements AutoCloseable {
                         cancelToolingInput(projectKey, connection, event);
                     return;
                 }
-                route(output, event);
+                synchronized (connection) {
+                    if (connections.get(projectKey) != connection)
+                        return;
+                    route(output, event);
+                }
                 replQueue.accept(event);
             });
         }
@@ -347,6 +357,8 @@ public final class ClojureRuntime implements AutoCloseable {
         // The pump thread and a showConsole call can both pump; serialize so the
         // cursor never moves backwards and batches never overlap.
         synchronized (connection) {
+            if (connections.get(projectKey) != connection)
+                return;
             // Drain until caught up, bounded so a flood cannot spin forever.
             for (int round = 0; round < 16; ++round) {
                 NreplJournal.Batch batch = connection.journal.readAfter(connection.messagesCursor, 512);

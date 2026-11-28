@@ -44,6 +44,11 @@ jfmt and, on Linux, Xvfb on your PATH.
 Run `bb build` to compile the source.
 Run `bb tasks` to see a list of available targets.
 
+`bb test` includes a real nREPL integration test. To run it alone, use
+`bb test RealNreplTest`. The first run needs Maven Central and Clojars (or
+cached artifacts) for Clojure 1.11.3 and nREPL 1.3.0. The fixture starts
+its own JVM on an ephemeral loopback port; neither jar is bundled with J.
+
 `bb fuzz-windows` runs J on a private Xvfb display and does random window,
 split and buffer operations, checking the layout after each; a failure prints
 the steps that led to it, which the same seed repeats

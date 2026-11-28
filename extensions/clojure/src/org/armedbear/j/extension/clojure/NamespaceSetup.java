@@ -19,6 +19,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import org.armedbear.j.Buffer;
 import org.armedbear.j.extension.clojure.NreplSession.Evaluation;
 import org.armedbear.j.extension.clojure.NreplSession.Reply;
 
@@ -58,7 +59,11 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * the reservations made before it, and its initializer runs only once those
  * evals finished (a shared request copies nothing and takes no chain turn),
  * so a changed or explicit setup never mutates a namespace under an earlier
- * submission's eval, even one still waiting in the dispatch queue. An ensure
+ * submission's eval, even one still waiting in the dispatch queue.
+ * {@link #reserveForEval} reserves the user session's namespace the same way
+ * for an eval of a file without an {@code ns} form; that namespace may become
+ * known only at the handshake, and an ensure made before then waits for the
+ * eval only if it resolves to the ensure's namespace. An ensure
  * never waits for its own or a later reservation, and an existence-only
  * check waits for none. Every tooling setup request, existence checks and
  * bootstraps for any namespace, runs on one serialized chain. Nothing here
@@ -151,6 +156,7 @@ final class NamespaceSetup {
         // dropped once the initializer starts or the record settles.
         List<CompletionStage<?>> prior;
         final CompletableFuture<Void> future = new CompletableFuture<>();
+        final CompletionStage<Void> view = future.minimalCompletionStage();
         // Ends the record's chain turn; a stuck request ends it before its reply.
         final CompletableFuture<Void> turnEnded = new CompletableFuture<>();
         State state = State.PENDING;
@@ -183,17 +189,50 @@ final class NamespaceSetup {
         }
     }
 
+    /**
+     * What a tracked file load declares, from one reader snapshot:
+     * {@code forms} maps each namespace whose last {@code ns} declaration is
+     * complete to that form, credited when the load succeeds;
+     * {@code incomplete} names each namespace whose last declaration never
+     * finished, so the load runs no reliable form for it. The two never share
+     * a namespace.
+     */
+    record LoadDeclarations(Map<String, String> forms, Set<String> incomplete) {
+        static final LoadDeclarations NONE = new LoadDeclarations(Map.of(), Set.of());
+
+        LoadDeclarations {
+            forms = Map.copyOf(forms);
+            incomplete = Set.copyOf(incomplete);
+            for (String namespace : incomplete)
+                if (forms.containsKey(namespace))
+                    throw new IllegalArgumentException(namespace + " is both complete and incomplete");
+        }
+    }
+
     /** One tracked file load's place on the setup chain. */
     private static final class Load {
-        // Namespace to the last complete ns form the file runs for it.
-        final Map<String, String> declarations;
+        // The forms the load credits and the namespaces it can only invalidate.
+        final LoadDeclarations declarations;
         // Opens once every earlier setup and load had its turn and the handshake succeeded.
         final CompletableFuture<Void> gate = new CompletableFuture<>();
         // Ends once the outcome settled, the gate failed, or the generation died.
         final CompletableFuture<Void> turnEnded = new CompletableFuture<>();
 
-        Load(Map<String, String> declarations) {
+        Load(LoadDeclarations declarations) {
             this.declarations = declarations;
+        }
+    }
+
+    /** A source eval's reservation of the user session's namespace, which may resolve only at the handshake. */
+    private static final class UserReservation {
+        final CompletionStage<String> namespace;
+        final CompletionStage<?> evalFinished;
+        // The namespace it is reserved under once resolved; null while unresolved or unknown.
+        String reserved;
+
+        UserReservation(CompletionStage<String> namespace, CompletionStage<?> evalFinished) {
+            this.namespace = namespace;
+            this.evalFinished = evalFinished;
         }
     }
 
@@ -206,6 +245,9 @@ final class NamespaceSetup {
     private final Duration cancelWait;
     private final Consumer<String> notices;
     private final Object lock = new Object();
+    private record SourceWait(Buffer source, CompletableFuture<?> gate, boolean ordered) {}
+    // Submission order matters: a later source command can be blocked by an earlier command's gate.
+    private final List<SourceWait> sourceWaits = new ArrayList<>();
     // The current record per namespace, consulted only to share a pending setup.
     private final Map<String, Record> records = new HashMap<>();
     // Namespace to the ns form of its last successful setup or tracked load:
@@ -223,6 +265,8 @@ final class NamespaceSetup {
     private Flight inFlight;
     // Evals reserved per namespace that have not finished yet, in reservation order.
     private final Map<String, Set<CompletionStage<?>>> reservations = new HashMap<>();
+    // User-namespace reservations whose namespace has not resolved yet.
+    private final Set<UserReservation> unresolved = new HashSet<>();
     // The single chain every tooling setup request and tracked load runs on, one after another.
     private CompletionStage<Void> setups = CompletableFuture.completedFuture(null);
     // The ordered source queue: an item's turn ends once it was dispatched or failed.
@@ -307,6 +351,60 @@ final class NamespaceSetup {
         return ensure(namespace, nsForm, false, Objects.requireNonNull(evalFinished));
     }
 
+    /** Keep a source buffer's interrupt off unrelated user requests until its command dispatches. */
+    void trackWait(Buffer source, CompletionStage<?> dispatched, CompletableFuture<?> gate, boolean ordered) {
+        SourceWait wait = new SourceWait(source, gate, ordered);
+        synchronized (lock) {
+            sourceWaits.add(wait);
+        }
+        dispatched.whenComplete((ignored, failure) -> {
+            synchronized (lock) {
+                sourceWaits.remove(wait);
+            }
+        });
+    }
+
+    /** Null: no queued command. NONE: the queued command is not blocked by a live tooling request. */
+    Cancellation cancelBlockingSetup(Buffer source) {
+        synchronized (lock) {
+            boolean earlierBlocked = false;
+            boolean waiting = false;
+            for (SourceWait wait : sourceWaits) {
+                boolean blocked = wait.gate != null && !wait.gate.isDone();
+                if (wait.source == source) {
+                    waiting = true;
+                    if (blocked || wait.ordered && earlierBlocked)
+                        return cancel();
+                }
+                earlierBlocked |= wait.ordered && blocked;
+            }
+            return waiting ? Cancellation.NONE : null;
+        }
+    }
+
+    /**
+     * Reserves the user session's namespace for a source eval of a file
+     * without an {@code ns} form until {@code evalFinished} completes,
+     * normally or not. {@code namespace} resolves to the namespace the eval
+     * runs in: the one captured at invocation or, for a session still
+     * connecting, the one its handshake observes; null, a failure or a dead
+     * generation reserves nothing. A later ensure for that namespace runs no
+     * initializer before the eval finishes, even one made before the
+     * namespace resolved. Nothing here waits; the caller completes
+     * {@code evalFinished} on every outcome.
+     */
+    void reserveForEval(CompletionStage<String> namespace, CompletionStage<?> evalFinished) {
+        UserReservation reservation = new UserReservation(Objects.requireNonNull(namespace),
+                Objects.requireNonNull(evalFinished));
+        synchronized (lock) {
+            if (invalidated)
+                return;
+            unresolved.add(reservation);
+        }
+        namespace.whenComplete((name, failure) -> resolve(reservation, failure == null ? name : null));
+        evalFinished.whenComplete((ignored, failure) -> release(reservation));
+    }
+
     private CompletionStage<Void> ensure(String namespace, String nsForm, boolean explicit,
             CompletionStage<?> evalFinished) {
         Objects.requireNonNull(namespace);
@@ -316,10 +414,10 @@ final class NamespaceSetup {
         CompletionStage<Void> previous = null;
         synchronized (lock) {
             if (invalidated)
-                return CompletableFuture.failedFuture(disconnected());
+                return CompletableFuture.failedStage(disconnected());
             IOException unavailable = session.toolingUnavailable();
             if (unavailable != null)
-                return CompletableFuture.failedFuture(unavailable);
+                return CompletableFuture.failedStage(unavailable);
             Record existing = records.get(namespace);
             // An explicit rerun may share a pending initializer, never a
             // pending existence-only probe: the probe would settle it without
@@ -328,20 +426,18 @@ final class NamespaceSetup {
             if (existing != null && existing.state == State.PENDING && existing.fingerprint.equals(nsForm)
                     && existing.loadsBefore == loadCount && (existing.initializer || !explicit)) {
                 record = existing;
-                shared = existing.future;
+                shared = existing.view;
             } else if (!explicit && stuck.contains(namespace)) {
-                return CompletableFuture.failedFuture(new SetupStuck(namespace));
+                return CompletableFuture.failedStage(new SetupStuck(namespace));
             } else {
                 // With no load ahead, only setups of this namespace change its
                 // evidence before this record's turn, and those leave this
                 // form as evidence only when a pending setup of it is current,
                 // which a non-explicit request shares instead.
                 boolean initializer = explicit || (loads.isEmpty() && !nsForm.equals(evidence.get(namespace)));
-                Set<CompletionStage<?>> reserved = reservations.get(namespace);
                 // The record takes its place on the chain under the same lock
                 // as its insertion, so concurrent ensures cannot reorder.
-                record = new Record(namespace, nsForm, initializer, loadCount,
-                        reserved == null ? List.of() : List.copyOf(reserved));
+                record = new Record(namespace, nsForm, initializer, loadCount, reservedFor(namespace));
                 records.put(namespace, record);
                 outstanding.add(record);
                 previous = setups;
@@ -366,33 +462,41 @@ final class NamespaceSetup {
             }
             turn.whenComplete((value, failure) -> record.turnEnded.complete(null));
         });
-        return record.future;
+        return record.view;
+    }
+
+    /** {@link #beforeLoad(LoadDeclarations, CompletionStage)} for a load whose every declaration is complete. */
+    CompletionStage<Void> beforeLoad(Map<String, String> forms, CompletionStage<Boolean> outcome) {
+        return beforeLoad(new LoadDeclarations(forms, Set.of()), outcome);
     }
 
     /**
      * Reserves a tracked file load's place on the setup chain, before the
-     * load is queued. {@code declarations} maps each namespace the file
-     * declares to the last complete {@code ns} form it runs for it, taken from
-     * one reader snapshot; an empty map gives no reliable declaration. The
-     * returned stage opens once every earlier setup and load had its turn and
-     * the handshake succeeded, and fails when the handshake fails or the
-     * connection is gone; the load must not dispatch before it opens. The
-     * caller settles {@code outcome} true only when the complete load ran
-     * successfully, and false on an error, refusal, skip or replacement.
+     * load is queued. {@code declarations} gives the last complete {@code ns}
+     * form the file runs for each namespace and names each namespace whose
+     * last declaration is incomplete; {@link LoadDeclarations#NONE} gives no
+     * reliable declaration. The returned stage opens once every earlier setup
+     * and load had its turn and the handshake succeeded, and fails when the
+     * handshake fails or the connection is gone; the load must not dispatch
+     * before it opens. The caller settles {@code outcome} with true for a
+     * successful load, false for a dispatched load that failed, or null if
+     * no request was sent. An unsent load leaves earlier evidence intact.
      *
      * <p>Every setup requested after this call, for any namespace, waits for
-     * the outcome. Success credits each declared namespace with its own form
+     * the outcome. Success credits each complete namespace with its own form
      * as evidence a later request rechecks for existence before reusing;
-     * failure credits nothing and drops the evidence of every declared
-     * namespace. A load runs no tooling request itself.
+     * failure credits nothing and drops the evidence of every complete
+     * namespace. Whatever the outcome, a load that ran drops the evidence of
+     * every incomplete namespace: it ran no reliable form for it, and may
+     * have run an earlier one. A load runs no tooling request itself.
      */
-    CompletionStage<Void> beforeLoad(Map<String, String> declarations, CompletionStage<Boolean> outcome) {
-        Load load = new Load(Map.copyOf(declarations));
+    CompletionStage<Void> beforeLoad(LoadDeclarations declarations, CompletionStage<Boolean> outcome) {
+        Load load = new Load(Objects.requireNonNull(declarations));
         Objects.requireNonNull(outcome);
         CompletionStage<Void> previous;
         synchronized (lock) {
             if (invalidated)
-                return CompletableFuture.failedFuture(disconnected());
+                return CompletableFuture.failedStage(disconnected());
             loads.add(load);
             ++loadCount;
             // Taken under the same lock as every setup's place, so a setup
@@ -413,9 +517,9 @@ final class NamespaceSetup {
             }
             load.gate.complete(null);
             outcome.whenComplete((succeeded, error) ->
-                    endLoad(load, error == null && Boolean.TRUE.equals(succeeded)));
+                    endLoad(load, error == null ? succeeded : Boolean.FALSE));
         }));
-        return load.gate;
+        return load.gate.minimalCompletionStage();
     }
 
     /**
@@ -425,7 +529,7 @@ final class NamespaceSetup {
      * prerequisite's failure. Either runs through the dispatcher, in
      * submission order.
      */
-    <T> void submit(CompletionStage<T> prerequisite, Consumer<? super T> dispatch, Consumer<Throwable> failed) {
+    <T> CompletionStage<Void> submit(CompletionStage<T> prerequisite, Consumer<? super T> dispatch, Consumer<Throwable> failed) {
         Objects.requireNonNull(prerequisite);
         Objects.requireNonNull(dispatch);
         Objects.requireNonNull(failed);
@@ -447,6 +551,7 @@ final class NamespaceSetup {
                         turn.complete(null);
                     }
                 })));
+        return turn.minimalCompletionStage();
     }
 
     /**
@@ -473,6 +578,7 @@ final class NamespaceSetup {
                 }
             outstanding.clear();
             reservations.clear();
+            unresolved.clear();
             evidence.clear();
             stuck.clear();
             reserved = List.copyOf(loads);
@@ -514,23 +620,66 @@ final class NamespaceSetup {
         }
     }
 
+    /** Moves a still-held reservation under its resolved namespace; an unknown one reserves nothing. */
+    private void resolve(UserReservation reservation, String namespace) {
+        synchronized (lock) {
+            // Released, or the generation died, before the namespace was known.
+            if (!unresolved.remove(reservation) || namespace == null)
+                return;
+            reservation.reserved = namespace;
+            reservations.computeIfAbsent(namespace, ignored -> new LinkedHashSet<>()).add(reservation.evalFinished);
+        }
+    }
+
+    private void release(UserReservation reservation) {
+        synchronized (lock) {
+            if (!unresolved.remove(reservation) && reservation.reserved != null)
+                release(reservation.reserved, reservation.evalFinished);
+        }
+    }
+
     /**
-     * Ends a load's turn: {@code succeeded} true credits each declared
-     * namespace with its form, false drops their evidence, null (the load
-     * never dispatched) changes nothing. A failed load may have redefined or
+     * The evals an ensure for {@code namespace} made now must let finish
+     * before its initializer: those reserved for it, and each unresolved
+     * user-namespace eval once it resolves to it. Caller holds the lock.
+     */
+    private List<CompletionStage<?>> reservedFor(String namespace) {
+        Set<CompletionStage<?>> reserved = reservations.get(namespace);
+        if (unresolved.isEmpty())
+            return reserved == null ? List.of() : List.copyOf(reserved);
+        List<CompletionStage<?>> prior = reserved == null ? new ArrayList<>() : new ArrayList<>(reserved);
+        for (UserReservation pending : unresolved) {
+            CompletionStage<Object> finished = pending.evalFinished.handle((ignored, failure) -> null);
+            prior.add(pending.namespace.handle((name, failure) -> failure == null ? name : null)
+                    .thenCompose(name -> namespace.equals(name) ? finished
+                            : CompletableFuture.<Object>completedStage(null)));
+        }
+        return prior;
+    }
+
+    /**
+     * Ends a load's turn: {@code succeeded} true credits each complete
+     * namespace with its form, false drops their evidence, and either drops
+     * the evidence of each incomplete namespace; null (the load never
+     * dispatched) changes nothing. A failed load may have redefined or
      * removed more than its declarations show, so it never counts as
      * evidence. Its other namespaces keep theirs: they are rechecked for
      * existence before reuse, and nothing here can tell what else it touched.
+     * Only a credited form re-establishes a namespace, so only it clears
+     * STUCK.
      */
     private void endLoad(Load load, Boolean succeeded) {
         synchronized (lock) {
-            if (loads.remove(load) && succeeded != null)
-                for (Map.Entry<String, String> declaration : load.declarations.entrySet())
+            if (loads.remove(load) && succeeded != null) {
+                for (Map.Entry<String, String> declaration : load.declarations.forms().entrySet())
                     if (succeeded) {
                         evidence.put(declaration.getKey(), declaration.getValue());
                         stuck.remove(declaration.getKey());
                     } else
                         evidence.remove(declaration.getKey());
+                for (String namespace : load.declarations.incomplete())
+                    evidence.remove(namespace);
+            }
         }
         load.turnEnded.complete(null);
     }
