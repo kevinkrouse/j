@@ -488,6 +488,17 @@ public class BufferRenderTest {
     }
 
     @Test
+    public void aNewGameLeavesNoteMode() {
+        openGame(null);
+        h.keys("N");
+        assertTrue(statusNoClock().endsWith("notes"), "note mode is on");
+        h.keys("n");
+        assertFalse(statusNoClock().endsWith("notes"), "the fresh board is played with digits");
+        h.keys("N");
+        assertTrue(statusNoClock().endsWith("notes"), "and note mode can be entered again");
+    }
+
+    @Test
     public void theDifficultyArgumentNamesTheGame() {
         Buffer buf = openGame("hard");
         assertTrue(textOf(buf).startsWith("Sudoku hard"), "the title carries the difficulty");
