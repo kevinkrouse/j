@@ -98,6 +98,14 @@ the current game has progress.</dd>
 </p>
 
 <p>
+  The status line carries a clock: it runs while the game is open,
+  survives a restart (the time is saved with the game), and stops when
+  the board is solved. The fastest time per difficulty is kept under
+  j's state directory alongside the saved game; finishing a board shows
+  <b>new best!</b> or the time you did not quite beat.
+</p>
+
+<p>
   The digit colors have light and dark variants picked from the theme's
   background. A theme may set any of them outright:
   <code>SudokuMode.color.digit1</code> through
