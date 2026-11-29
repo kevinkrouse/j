@@ -21,8 +21,7 @@
    :init init
    :constructors {[org.armedbear.j.Buffer] [org.armedbear.j.Buffer]}
    :state state)
-  (:require [org.armedbear.j.game.sudoku.buffer]
-            [org.armedbear.j.game.sudoku.core :as core]
+  (:require [org.armedbear.j.game.sudoku.core :as core]
             [org.armedbear.j.game.sudoku.render :as render])
   (:import [org.armedbear.j Buffer DefaultTheme FormatTable Formatter Line LineSegment LineSegmentList]))
 
@@ -56,10 +55,14 @@
   [^Buffer buffer]
   (org.armedbear.j.game.SudokuFormatter. buffer))
 
+;; Duck-typed on purpose: naming the buffer class here (require, instance?)
+;; would close a compile-time cycle -- the buffer ns requires this one for
+;; its spec's :formatter. Any buffer this formatter is made for is a game
+;; buffer, which all carry a render method.
 (defn- render-of [this]
   (let [buffer (:buffer (.-state this))]
-    (when (instance? org.armedbear.j.game.SudokuBuffer buffer)
-      (.render ^org.armedbear.j.game.SudokuBuffer buffer))))
+    (when (some-> buffer .getClass .getSimpleName (= "SudokuBuffer"))
+      (.render buffer))))
 
 ;; A conflict's ground: the error color washed toward the background, so it
 ;; reads as light red on a light theme and a muted red on a dark one.

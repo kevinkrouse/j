@@ -514,6 +514,16 @@ Verified during the bridge probes; each is a real failure mode:
   when `core/in-progress?` (moves > 0 and not solved).
 
 **Phase 4 — more games.**
-- Generalize the glue: a `GameBuffer`/`GameMode` base shape and a game
+- ~~Generalize the glue: a `GameBuffer`/`GameMode` base shape and a game
   registry, so the next game (2048, Minesweeper) is a new pure core +
-  render + a keymap, reusing the buffer/mode/extension scaffolding.
+  render + a keymap, reusing the buffer/mode/extension scaffolding.~~
+  Done: `game/glue.clj` holds the mechanics (render/save/clock/caret/
+  status/open/confirm/help plumbing, driven through a spec map read off
+  the buffer's state atom), `game/registry.clj` holds the specs, and
+  `game/mode.clj` is one generic `GameMode` whose keymap and formatter
+  come from the spec. The extension registers every game's commands and
+  mode descriptors from the registry. Sudoku's buffer is now a thin
+  delegate: its spec plus the sudoku-specific state (note mode,
+  auto-clear) and command surface. A new game is a spec entry, a pure
+  core + render + persist, and its own command surface -- no new
+  mechanics. (The spec contract is documented in `registry.clj`.)
