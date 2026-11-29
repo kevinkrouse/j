@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CommandTable;
+import org.armedbear.j.DefaultTheme;
 import org.armedbear.j.Directories;
 import org.armedbear.j.Editor;
 import org.armedbear.j.File;
@@ -251,6 +252,14 @@ public final class Extensions {
             Log.error("version control in " + directory + " failed to register");
             Log.error(e);
         }
+        try {
+            for (ThemeProvider provider : ServiceLoader.load(ThemeProvider.class, loader))
+                DefaultTheme.register(provider);
+        }
+        catch (Throwable e) {
+            Log.error("theme in " + directory + " failed to register");
+            Log.error(e);
+        }
     }
 
     private static void initialize(Extension extension, ClassLoader loader) {
@@ -292,6 +301,7 @@ public final class Extensions {
         // reloaded extension's instance lives in a newer one, so the
         // statics a caller reads are not the ones the instance writes.
         loaders.clear();
+        DefaultTheme.clearProviders();
         languageClient.shutdown();
         hooks = EditorHooks.NONE;
         keyMaps = KeyMapProvider.NONE;

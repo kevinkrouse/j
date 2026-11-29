@@ -28,8 +28,79 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.armedbear.j.extension.ThemeProvider;
 
 public final class DefaultTheme {
+
+    // Built-in defaults an extension supplies for its own mode, consulted
+    // ahead of the per-mode branches below. Registered by Extensions before
+    // any format table is built, and cleared with the extension loaders on
+    // shutdown so a reload cannot resolve against stale classes.
+    private static final List<ThemeProvider> providers = new ArrayList<>();
+
+    /** Adds a provider, unless a provider for its mode name is registered. */
+    public static synchronized void register(ThemeProvider provider) {
+        for (ThemeProvider p : providers)
+            if (p.modeName().equals(provider.modeName())) {
+                Log.error("theme for " + provider.modeName() + " not registered: taken");
+                return;
+            }
+        providers.add(provider);
+    }
+
+    /** Drops every provider, for the extension reload cycle. */
+    public static synchronized void clearProviders() {
+        providers.clear();
+    }
+
+    // The registry as a copy, and put back whole: for a test that registers
+    // or clears and must leave what it found -- an extension loaded earlier
+    // in the same JVM registered providers that outlive the test.
+    /*package*/ static synchronized List<ThemeProvider> getProviders() {
+        return List.copyOf(providers);
+    }
+
+    /*package*/ static synchronized void setProviders(List<ThemeProvider> found) {
+        providers.clear();
+        providers.addAll(found);
+    }
+
+    private static synchronized Color providerColor(String mode, String thing, boolean dark) {
+        if (mode == null)
+            return null;
+        for (ThemeProvider p : providers)
+            if (p.modeName().equals(mode)) {
+                Color c = p.getColor(thing, dark);
+                if (c != null)
+                    return c;
+            }
+        return null;
+    }
+
+    private static synchronized int providerStyle(String mode, String thing) {
+        if (mode == null)
+            return -1;
+        for (ThemeProvider p : providers)
+            if (p.modeName().equals(mode)) {
+                int style = p.getStyle(thing);
+                if (style >= 0)
+                    return style;
+            }
+        return -1;
+    }
+
+    private static synchronized String providerLink(String mode, String thing) {
+        if (mode == null)
+            return null;
+        for (ThemeProvider p : providers)
+            if (p.modeName().equals(mode)) {
+                String link = p.getLink(thing);
+                if (link != null)
+                    return link;
+            }
+        return null;
+    }
+
     public static final Color getColor(String thing) {
         return getColor(null, thing);
     }
@@ -166,6 +237,9 @@ public final class DefaultTheme {
      * for whatever the thing's own preferences leave out.
      */
     public static String getLink(String mode, String thing) {
+        String fromProvider = providerLink(mode, thing);
+        if (fromProvider != null)
+            return fromProvider;
         String any = null;
         for (String[] link : LINKS) {
             if (!link[1].equals(thing))
@@ -193,13 +267,17 @@ public final class DefaultTheme {
     }
 
     /**
-     * A mode's own default for a thing first, then a shared style's color
-     * for the background, then the colors every mode shares. Returns null if
+     * A mode's own default for a thing first -- an extension's provider,
+     * then core's own branch -- then a shared style's color for the
+     * background, then the colors every mode shares. Returns null if
      * mode/thing not found.
      */
     public static final Color getColor(String mode, String thing, boolean dark) {
         if (thing == null)
             return null;
+        Color provider = providerColor(mode, thing, dark);
+        if (provider != null)
+            return provider;
         thing = thing.intern();
         if (mode != null) {
             mode = mode.intern();
@@ -271,33 +349,6 @@ public final class DefaultTheme {
                     return new Color(dark ? 0xf778ba : 0xbf3989);
                 if (thing == "heading6")
                     return new Color(dark ? 0x8b949e : 0x6e7781);
-            } else if (mode == "SudokuMode") {
-                // The board: clues bold blue, and the digits you enter
-                // colored by value -- red, orange, yellow, green, blue,
-                // purple, pink, brown, gray -- deep shades on a light
-                // ground, bright ones on a dark one.
-                if (thing == "given")
-                    return new Color(dark ? 0x79c0ff : 0x0550ae);
-                if (thing == "note")
-                    return new Color(dark ? 0x8b949e : 0x6e7781);
-                if (thing == "digit1")
-                    return new Color(dark ? 0xef5350 : 0xd32f2f);
-                if (thing == "digit2")
-                    return new Color(dark ? 0xffa726 : 0xf57c00);
-                if (thing == "digit3")
-                    return new Color(dark ? 0xffee58 : 0xbf9300);
-                if (thing == "digit4")
-                    return new Color(dark ? 0x66bb6a : 0x2e7d32);
-                if (thing == "digit5")
-                    return new Color(dark ? 0x42a5f5 : 0x1976d2);
-                if (thing == "digit6")
-                    return new Color(dark ? 0xce93d8 : 0x6a1b9a);
-                if (thing == "digit7")
-                    return new Color(dark ? 0xf06292 : 0xd81b60);
-                if (thing == "digit8")
-                    return new Color(dark ? 0xa1887f : 0x8d6e63);
-                if (thing == "digit9")
-                    return new Color(dark ? 0x9e9e9e : 0x757575);
             } else if (mode == "HtmlMode") {
                 if (thing == "tag")
                     return new Color(0, 0, 153);
@@ -505,6 +556,9 @@ public final class DefaultTheme {
     public static final int getStyle(String mode, String thing) {
         if (thing == null)
             return -1;
+        int fromProvider = providerStyle(mode, thing);
+        if (fromProvider >= 0)
+            return fromProvider;
         thing = thing.intern();
         if (mode != null) {
             mode = mode.intern();
@@ -562,9 +616,6 @@ public final class DefaultTheme {
                     return Font.BOLD; // A name git ignores, shown.
                 if (thing == "ignored")
                     return Font.ITALIC;
-            } else if (mode == "SudokuMode") {
-                if (thing == "given")
-                    return Font.BOLD;
             } else if (mode == "TclMode") {
                 if (thing == "brace")
                     return Font.BOLD;
