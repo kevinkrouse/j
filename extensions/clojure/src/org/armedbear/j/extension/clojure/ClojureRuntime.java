@@ -36,12 +36,14 @@ public final class ClojureRuntime implements AutoCloseable {
         final ClojureConsole output;
         final ClojureConsole messages;
         final ClojureReplBuffer repl;
+        // Guards the messages cursor and appends; user output uses the connection monitor.
+        final Object drainLock = new Object();
         // Set right after registration: the session's events are gated on this
         // connection being current, so it must be in the map before any can arrive.
         volatile NreplSession session;
         // This generation's namespace setup gate and ordered source queue.
         volatile NamespaceSetup setup;
-        volatile long messagesCursor;
+        long messagesCursor;
 
         Connection(NreplJournal journal, ClojureConsole output, ClojureConsole messages, ClojureReplBuffer repl) {
             this.journal = journal;
@@ -145,9 +147,15 @@ public final class ClojureRuntime implements AutoCloseable {
                     if (connections.get(projectKey) == connection)
                         repl.handleBatch(dropped, batch);
                 });
-        // The output buffer survives reconnect. Publish its new generation
-        // atomically with respect to the previous reader's check and append.
-        synchronized (previous != null ? previous : connection) {
+        // Fence both reused buffers. Wait for the old messages pump *before*
+        // taking the output lock: USER replies can still finish during that wait.
+        if (previous != null) {
+            synchronized (previous.drainLock) {
+                synchronized (previous) {
+                    connections.put(projectKey, connection);
+                }
+            }
+        } else {
             connections.put(projectKey, connection);
         }
         if (previous != null) {
@@ -356,7 +364,7 @@ public final class ClojureRuntime implements AutoCloseable {
             return;
         // The pump thread and a showConsole call can both pump; serialize so the
         // cursor never moves backwards and batches never overlap.
-        synchronized (connection) {
+        synchronized (connection.drainLock) {
             if (connections.get(projectKey) != connection)
                 return;
             // Drain until caught up, bounded so a flood cannot spin forever.

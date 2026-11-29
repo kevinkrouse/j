@@ -164,8 +164,8 @@ public final class ClojureReplCommands {
      * The {@code cljInterrupt} command: interrupt the project's running user
      * evaluation, from its REPL or from any of its source buffers, so a
      * source eval can be stopped without switching to the REPL. If the
-     * invoking buffer is waiting for setup, interrupt the blocking tooling
-     * request, not an unrelated running user evaluation.
+     * invoking buffer is waiting for setup, target the tooling request or
+     * tracked file load blocking it, not an unrelated user evaluation.
      */
     public static void interrupt() {
         Editor editor = Editor.currentEditor();
@@ -193,9 +193,14 @@ public final class ClojureReplCommands {
         Optional<NamespaceSetup> setup = runtime == null ? Optional.empty()
                 : runtime.namespaceSetup(repl.projectKey(), session.get());
         if (setup.isPresent()) {
-            NamespaceSetup.Cancellation blocking = setup.get().cancelBlockingSetup(editor.getBuffer());
+            NamespaceSetup.SourceBlocker blocking = setup.get().cancelBlockingSetup(editor.getBuffer());
             if (blocking != null) {
-                if (ClojureSourceCommands.reportCancellation(editor, repl.projectKey(), session.get(), blocking))
+                if (blocking.loadId() != null) {
+                    session.get().interrupt(NreplSession.Role.USER, blocking.loadId());
+                    editor.status("Interrupt sent");
+                    return;
+                }
+                if (ClojureSourceCommands.reportCancellation(editor, repl.projectKey(), session.get(), blocking.setup()))
                     return;
                 editor.status("Source command is queued; no blocking namespace setup to interrupt");
                 return;

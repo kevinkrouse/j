@@ -957,6 +957,18 @@ public class ClojureSourceCommandsTest {
             evalDefnAt(f, 0);
             f.awaitStatus(refusal);
             f.assertNoEarlierEval();
+            if (file.endsWith(".clj")) {
+                // The recommended REPL query observes the real namespace without switching it.
+                var query = f.session.eval(NreplSession.Role.USER, new NreplSession.Evaluation("clojure.core/*ns*"));
+                Map<String, Object> request = f.server.next("eval");
+                f.server.send(FakeNreplServer.reply(request,
+                        Map.of("ns", "scratch", "value", "scratch", "status", List.of("done"))));
+                query.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                evalDefnAt(f, 0);
+                Map<String, Object> scoped = f.server.next("eval");
+                assertEquals("scratch", scoped.get("ns"));
+                done(f.server, scoped, "#'scratch/f");
+            }
         }
     }
 
@@ -1152,6 +1164,39 @@ public class ClojureSourceCommandsTest {
                 Editor.preferences().removeProperty(key);
             else
                 Editor.preferences().setProperty(key, previous);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptTargetsTheTrackedLoadHoldingTheSourceCommandsSetup(boolean initialize, @TempDir Path directory)
+            throws Exception {
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null)) {
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> load = f.server.next("load-file");
+            assertEquals(FakeNreplServer.USER, load.get("session"));
+            if (initialize)
+                f.run(ClojureSourceCommands::initializeNamespace);
+            else
+                evalDefnAt(f, 2);
+            f.run(ClojureReplCommands::interrupt);
+            Map<String, Object> interrupt = f.server.next("interrupt");
+            assertEquals(FakeNreplServer.USER, interrupt.get("session"));
+            assertEquals(load.get("id"), interrupt.get("interrupt-id"), "never interrupt unrelated USER work");
+            f.server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+            f.assertNoEarlierEval(); // Acknowledging the interrupt does not end the load's turn.
+            f.server.send(FakeNreplServer.reply(load, Map.of("status", List.of("interrupted", "done"))));
+            done(f.server, tooling(f.server, NS), "nil");
+            if (!initialize) {
+                Map<String, Object> eval = fileEval(f.server, "(defn f [] 1)");
+                // This new initializer waits on an eval reservation, not the settled load.
+                f.run(ClojureSourceCommands::initializeNamespace);
+                f.run(ClojureReplCommands::interrupt);
+                assertEquals("Source command is queued; no blocking namespace setup to interrupt", f.status());
+                done(f.server, eval, "#'app.core/f");
+                done(f.server, tooling(f.server, NS), "nil");
+            }
+            f.awaitStatus("app.core: namespace ready");
         }
     }
 

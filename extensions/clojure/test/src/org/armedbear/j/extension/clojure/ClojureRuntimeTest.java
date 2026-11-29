@@ -7,7 +7,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
 import org.armedbear.j.mode.clojure.ClojureMode;
@@ -82,6 +86,48 @@ public class ClojureRuntimeTest {
             finally {
                 d.runtime.close();
             }
+        }
+    }
+
+    @Test
+    void userReplyRestoresThePromptWhileTheMessagesPumpIsPaused() throws Exception {
+        var tasks = new ConcurrentLinkedQueue<Runnable>();
+        var pumpThread = new AtomicReference<Thread>();
+        var paused = new CountDownLatch(1);
+        var release = new CompletableFuture<Void>();
+        try (var server = new FakeNreplServer(); var runtime = new ClojureRuntime(task -> {
+            if (Thread.currentThread() == pumpThread.get()) {
+                // Pause only the messages console's first enqueue, inside the journal drain.
+                paused.countDown();
+                release.join();
+            }
+            tasks.add(task);
+        }, 100)) {
+            NreplSession session = runtime.connect("proj", server.endpoint());
+            session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            runtime.journal("proj").orElseThrow().diagnostic("c", "paused diagnostic");
+            Thread pump = Thread.ofVirtual().unstarted(() -> runtime.pumpMessages("proj"));
+            pumpThread.set(pump);
+            pump.start();
+            try {
+                assertTrue(paused.await(5, TimeUnit.SECONDS), "the pump reached its first console append");
+                var repl = runtime.replConsole("proj").orElseThrow();
+                var eval = session.eval(NreplSession.Role.USER, new NreplSession.Evaluation("(+ 1 2)"));
+                repl.setEvaluating(true);
+                repl.setPendingEvalId(eval.id());
+                server.send(FakeNreplServer.reply(server.next("eval"),
+                        Map.of("value", "3", "status", List.of("done"))));
+                eval.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                for (Runnable task; (task = tasks.poll()) != null;)
+                    task.run();
+                assertTrue(text(runtime.outputConsole("proj").orElseThrow()).contains("3"));
+                assertFalse(repl.isEvaluating(), "DONE reached the interactive REPL");
+                assertTrue(repl.hasLiveInput(), "the prompt returned before releasing the pump");
+            } finally {
+                release.complete(null);
+                pump.join(5000);
+            }
+            assertFalse(pump.isAlive(), "the released pump finished");
         }
     }
 

@@ -115,8 +115,10 @@ public final class ClojureSourceCommands {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
             }
-            return session.loadFileSource(NreplSession.Role.USER,
+            NreplSession.Request request = session.loadFileSource(NreplSession.Role.USER,
                     source.source(), source.path(), source.filename());
+            setup.get().loadDispatched(request);
+            return request;
         });
     }
 
@@ -435,7 +437,7 @@ public final class ClojureSourceCommands {
         enqueue(editor, t, setup.get(), label, needed, finished, needed != null, prerequisite, namespace -> {
             if (namespace == null && !cljs) {
                 editor.status(label + ": the session's namespace is unknown; not sent "
-                        + "(evaluate a file with an ns form or run cljSwitchNamespace)");
+                        + "(evaluate clojure.core/*ns* in the REPL, or use cljSwitchNamespace in a file with an ns form)");
                 return null;
             }
             return session.evalSource(NreplSession.Role.USER, new NreplSession.Evaluation(

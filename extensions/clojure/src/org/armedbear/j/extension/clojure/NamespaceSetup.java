@@ -113,6 +113,11 @@ final class NamespaceSetup {
         static final Cancellation NONE = new Cancellation(null, CompletableFuture.completedStage(CancelOutcome.NONE));
     }
 
+    /** A queued source command's interrupt target; neither when it only awaits dispatch. */
+    record SourceBlocker(Cancellation setup, String loadId) {
+        static final SourceBlocker NONE = new SourceBlocker(Cancellation.NONE, null);
+    }
+
     /** The waiter's setup was cancelled. */
     static final class SetupCancelled extends IOException {
         SetupCancelled(String namespace) {
@@ -263,6 +268,9 @@ final class NamespaceSetup {
     private final Set<String> stuck = new HashSet<>();
     // The setup request sent and not yet answered or given up on.
     private Flight inFlight;
+    // Loads hold the setup chain one at a time. Non-null only after dispatch
+    // accepted the USER request and until that load's turn ends.
+    private String activeLoadId;
     // Evals reserved per namespace that have not finished yet, in reservation order.
     private final Map<String, Set<CompletionStage<?>>> reservations = new HashMap<>();
     // User-namespace reservations whose namespace has not resolved yet.
@@ -364,8 +372,15 @@ final class NamespaceSetup {
         });
     }
 
-    /** Null: no queued command. NONE: the queued command is not blocked by a live tooling request. */
-    Cancellation cancelBlockingSetup(Buffer source) {
+    void loadDispatched(NreplSession.Request request) {
+        synchronized (lock) {
+            if (!invalidated && request.sessionId() != null)
+                activeLoadId = request.id();
+        }
+    }
+
+    /** Null: not queued. Otherwise target only a request holding the waiting command's chain. */
+    SourceBlocker cancelBlockingSetup(Buffer source) {
         synchronized (lock) {
             boolean earlierBlocked = false;
             boolean waiting = false;
@@ -373,12 +388,16 @@ final class NamespaceSetup {
                 boolean blocked = wait.gate != null && !wait.gate.isDone();
                 if (wait.source == source) {
                     waiting = true;
-                    if (blocked || wait.ordered && earlierBlocked)
-                        return cancel();
+                    if (blocked || wait.ordered && earlierBlocked) {
+                        if (activeLoadId != null)
+                            return new SourceBlocker(Cancellation.NONE, activeLoadId);
+                        Cancellation cancellation = cancel();
+                        return cancellation == Cancellation.NONE ? SourceBlocker.NONE : new SourceBlocker(cancellation, null);
+                    }
                 }
                 earlierBlocked |= wait.ordered && blocked;
             }
-            return waiting ? Cancellation.NONE : null;
+            return waiting ? SourceBlocker.NONE : null;
         }
     }
 
@@ -583,6 +602,7 @@ final class NamespaceSetup {
             stuck.clear();
             reserved = List.copyOf(loads);
             loads.clear();
+            activeLoadId = null;
             Flight flight = inFlight;
             inFlight = null;
             if (flight != null) {
@@ -670,6 +690,7 @@ final class NamespaceSetup {
      */
     private void endLoad(Load load, Boolean succeeded) {
         synchronized (lock) {
+            activeLoadId = null;
             if (loads.remove(load) && succeeded != null) {
                 for (Map.Entry<String, String> declaration : load.declarations.forms().entrySet())
                     if (succeeded) {

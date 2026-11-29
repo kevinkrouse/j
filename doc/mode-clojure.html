@@ -195,7 +195,9 @@ or run <code>cljInitializeNamespace</code>, which reruns the current file's
 <code>ns</code> form, or one that names no namespace, refuses evaluation.
 Files without an <code>ns</code> form use the user session's current
 namespace when the command is issued (or first observed at connection). If
-that namespace is unknown, nothing is sent. <code>cljLoadFile</code> sends the file's own
+that namespace is unknown, nothing is sent. Evaluate <code>clojure.core/*ns*</code>
+in the REPL to observe it without changing it, or use <code>cljSwitchNamespace</code>
+in a file with a complete <code>ns</code> form. <code>cljLoadFile</code> sends the file's own
 <code>ns</code> forms with the rest of the file and needs no separate setup. A
 successful load counts as setup for the namespaces it declares, and evaluations
 issued after a load wait for it to finish before their namespace checks.
@@ -209,10 +211,12 @@ the session. If setup asks for stdin, j cancels it rather than taking input
 from the REPL. Run <code>cljCancelNamespaceSetup</code> to interrupt
 the setup and wait up to five seconds for it to stop. <code>cljInterrupt</code>
 does the same from a source buffer waiting on setup, even if the REPL is
-waiting for input. Otherwise it interrupts the running user evaluation, or
-the setup if the user session is idle.
-The evaluations waiting on it are not sent, and the status says so. A setup
-that does not stop in time may still hold the runtime's load locks, so its
+waiting for input. If a file load is blocking the command, the interrupt
+targets that load instead. A queued command with no such blocker leaves
+unrelated work alone. With no queued command, the interrupt targets the
+running user evaluation, or the setup if the user session is idle.
+Evaluations waiting on a cancelled setup are not sent, and the status says
+so. A setup that does not stop in time may still hold the runtime's load locks, so its
 tooling session is retired and a new one replaces it; the connection, the user
 session and the REPL are kept, and the old work may continue on the server.
 Other namespaces' setup uses the replacement session. The stuck namespace is
