@@ -47,14 +47,32 @@ public class ThemeWiringTest {
     @Test
     public void sudokuFacesComeFromTheProvider() {
         loadGames();
-        // The exact colors DefaultTheme's deleted SudokuMode branch had.
-        assertEquals(new Color(0x0550ae), DefaultTheme.getColor("SudokuMode", "given", false));
-        assertEquals(new Color(0x79c0ff), DefaultTheme.getColor("SudokuMode", "given", true));
-        assertEquals(new Color(0xd32f2f), DefaultTheme.getColor("SudokuMode", "digit1", false));
-        assertEquals(new Color(0xef5350), DefaultTheme.getColor("SudokuMode", "digit1", true));
-        assertEquals(new Color(0xbf9300), DefaultTheme.getColor("SudokuMode", "digit3", false));
-        assertEquals(new Color(0x9e9e9e), DefaultTheme.getColor("SudokuMode", "digit9", true));
-        assertEquals(new Color(0x6e7781), DefaultTheme.getColor("SudokuMode", "note", false));
+        // Every color DefaultTheme's deleted SudokuMode branch had, both
+        // variants: the migration check is the whole table, not a sample --
+        // a transposed light/dark pair must not pass silently.
+        String[] faces = {
+            "given", "note",
+            "digit1", "digit2", "digit3", "digit4", "digit5",
+            "digit6", "digit7", "digit8", "digit9",
+        };
+        int[] light = {
+            0x0550ae, 0x6e7781,
+            0xd32f2f, 0xf57c00, 0xbf9300, 0x2e7d32, 0x1976d2,
+            0x6a1b9a, 0xd81b60, 0x8d6e63, 0x757575,
+        };
+        int[] dark = {
+            0x79c0ff, 0x8b949e,
+            0xef5350, 0xffa726, 0xffee58, 0x66bb6a, 0x42a5f5,
+            0xce93d8, 0xf06292, 0xa1887f, 0x9e9e9e,
+        };
+        for (int i = 0; i < faces.length; i++) {
+            assertEquals(
+                new Color(light[i]), DefaultTheme.getColor("SudokuMode", faces[i], false),
+                faces[i] + " on a light ground");
+            assertEquals(
+                new Color(dark[i]), DefaultTheme.getColor("SudokuMode", faces[i], true),
+                faces[i] + " on a dark ground");
+        }
         assertEquals(Font.BOLD, DefaultTheme.getStyle("SudokuMode", "given"));
         // A thing the provider does not answer still falls through to the
         // built-ins every mode has (the conflict face's fallback to the
