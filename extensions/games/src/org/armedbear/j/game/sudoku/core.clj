@@ -170,11 +170,18 @@
      (some (fn [box]
              (some (fn [d]
                      (let [cs (filterv #(some #{d} (cands %)) box)]
-                       (when (and (> (count cs) 1) (apply = (map row-of cs)))
-                         (eliminate board cands
-                                    (remove (set box)
-                                            (map #(+ (* (row-of (first cs)) 9) %) (range 9)))
-                                    d))))
+                       (when (> (count cs) 1)
+                         (cond
+                          (apply = (map row-of cs))
+                          (eliminate board cands
+                                     (remove (set box)
+                                             (map #(+ (* (row-of (first cs)) 9) %) (range 9)))
+                                     d)
+                          (apply = (map col-of cs))
+                          (eliminate board cands
+                                     (remove (set box)
+                                             (map #(+ (* % 9) (col-of (first cs))) (range 9)))
+                                     d)))))
                    (range 1 10)))
            boxes)
      (some (fn [line]

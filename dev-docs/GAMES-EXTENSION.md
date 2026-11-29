@@ -180,10 +180,13 @@ otherwise. Everything else derives from it:
 1. Fill a solved grid by backtracking with a **randomized digit order** per
    cell, so boards vary.
 2. Dig holes: remove cells one at a time (random order), and after each
-   removal **count solutions**; keep the removal only if the puzzle still has
-   exactly one solution. Stop at the target clue count for the difficulty.
-3. Difficulty is the target clue count plus, in phase 2, the depth of the
-   solving techniques required (naked/hidden singles vs. pairs/trials).
+   removal **count solutions** and **rate** the puzzle; keep the removal
+   only if the puzzle still has exactly one solution and still rates at
+   or below the difficulty's technique ceiling. Stop at the clue target.
+3. Difficulty is the technique ceiling -- the hardest ladder move a
+   puzzle may need (singles / naked pair / pointing / hidden pair) --
+   with the clue target as where digging stops trying. `dig-technique`
+   digs a few grids and keeps the first that reaches the ceiling.
 
 Counting solutions with an early cutoff at 2 keeps generation fast: the
 uniqueness test never explores the full space once two solutions are found.
