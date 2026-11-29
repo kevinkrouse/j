@@ -588,6 +588,12 @@ Two layers, matching the two halves:
 
 Verified during the bridge probes; each is a real failure mode:
 
+- **`gen-class` dispatches every interface method to a var, including
+  Java `default` methods.** An `-implements` class must define a `-method`
+  for each one or the call throws `getLink (ns/-getLink not defined?)`
+  at runtime -- the Java default body is never reached. A provider that
+  does not override a default still defines the var (e.g.
+  `(defn -getLink [_ _] nil)` in `game/theme.clj`).
 - **`deftype` referencing top-level `def`s throws `Var$Unbound`** at runtime
   unless the namespace's `__init` is loaded first. `gen-class` avoids this:
   its static initializer loads the namespace, so a `gen-class` command can

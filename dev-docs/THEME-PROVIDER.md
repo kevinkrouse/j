@@ -88,10 +88,13 @@ public interface ThemeProvider {
 ```
 
 `getColor` is the whole requirement; `getStyle`/`getLink` are default
-methods so a provider that only colors things says only that. A provider
-is plain data over strings -- no state, no lifecycle -- so a Clojure
-extension implements it with a `gen-class :implements` exactly like
-`GamesModes` implements `ModeProvider`.
+methods so a Java implementor that only colors things says only that. A
+Clojure `gen-class :implements` provider is different: gen-class dispatches
+every interface method -- defaults included -- to a var, so it must define
+`-getStyle`/`-getLink` too (returning -1/nil), or the call throws at
+runtime. A provider is plain data over strings -- no state, no lifecycle
+-- so a Clojure extension implements it with a `gen-class :implements`
+exactly like `GamesModes` implements `ModeProvider`.
 
 ### Registration
 
