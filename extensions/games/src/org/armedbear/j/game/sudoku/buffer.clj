@@ -229,7 +229,7 @@
 (defn -sudokuNew []
   (glue/on-game (spec)
                 #(when (glue/confirm-new-game (spec) (.game %))
-                   (glue/new-game! % (:difficulty (.game %))))))
+                   (.newGame % (:difficulty (.game %))))))
 
 ;; Tests stub the progress prompt the way StatusActions.confirm is
 ;; stubbed: a BiPredicate (editor, question) -> truthy; nil restores the

@@ -53,14 +53,15 @@
       (.status editor (.statusText this)))
     (stop-clock this)))
 
-;; gen-class and reify bodies resolve their calls at compile time, so
-;; tick must be defined before the timer's listener names it.
+;; The timer reaches the buffer through its declared .tick method at
+;; runtime (the buffer delegates back to tick here), so the listener
+;; names no glue symbol at compile time.
 (defn start-clock [this]
   (let [s @(.-state this)]
     (when (and (:game s) (nil? (:tick-start s))
                (not ((:solved? (:spec s)) (:game s))))
       (let [t (Timer. 1000 (reify ActionListener
-                             (actionPerformed [_ _] (tick this))))]
+                             (actionPerformed [_ _] (.tick this))))]
         (.start t)
         (swap! (.-state this) assoc :tick-start (System/nanoTime) :timer t)))))
 
@@ -190,7 +191,7 @@
     (if-let [buf (find-buffer spec)]
       (do (show! editor buf)
           (when (and arg (confirm-new-game spec (.game buf)))
-            (new-game! buf diff))
+            (.newGame buf diff))
           (refresh! buf editor))
       (let [mode (.getModeFromModeName (ModeList/getInstance) (:mode-name spec))
             ;; invokeConstructor, not (.getConstructor ...): the no-arg
@@ -204,10 +205,10 @@
         ;; The game in progress, if any, survives a restart: a fresh
         ;; board only when there is nothing to resume.
         (if-let [saved ((:load spec))]
-          (do (restore! buf saved)
+          (do (.restoreGame buf saved)
               (when (and arg (confirm-new-game spec (.game buf)))
-                (new-game! buf diff)))
-          (new-game! buf diff))
+                (.newGame buf diff)))
+          (.newGame buf diff))
         (.refresh buf)
         (show! editor buf)
         (.parkCaret buf editor)
