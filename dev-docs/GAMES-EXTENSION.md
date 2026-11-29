@@ -462,8 +462,9 @@ format-table mechanism as sudoku's digits: a `MinesweeperMode` format
 table with faces `digit1..digit8` (theme-overridable as
 `MinesweeperMode.color.digit4` etc.), with light/dark built-in variants
 picked by background brightness -- 7's black needs a light variant on
-dark themes. The built-in variants are a `DefaultTheme` addition, the
-same shape the sudoku digit colors got.
+dark themes. The built-in variants come from a `MinesweeperTheme`
+`ThemeProvider` in the games jar (see `dev-docs/THEME-PROVIDER.md`), not
+a DefaultTheme edit -- the same shape sudoku's digit colors migrate to.
 
 `minesweeper.render` returns the same render map the glue and formatter
 expect: `:lines`, `:cell-pos` (`index -> [line col]`, so the block caret
@@ -715,7 +716,8 @@ Verified during the bridge probes; each is a real failure mode:
   first-click safety, reveal/cascade, flag, chord, predicates) +
   `render` + `persist`, with their `clojure.test` suites.
 - `MinesweeperBuffer` + spec + keymap + formatter + help popup;
-  `DefaultTheme` digit1..8 faces for `MinesweeperMode`.
+  `MinesweeperTheme` provider for the digit1..8 faces (ThemeProvider,
+  `dev-docs/THEME-PROVIDER.md` -- no core edit).
 - JUnit glue tests, including the two-games-coexist cases the
   single-game registry never exercised.
 - `doc/games.html`: a Minesweeper section beside Sudoku's.
