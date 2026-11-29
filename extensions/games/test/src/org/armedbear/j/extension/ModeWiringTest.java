@@ -91,8 +91,9 @@ public class ModeWiringTest {
         Mode mode = ModeList.getInstance().getModeFromModeName("Sudoku");
         assertNotNull(mode, "Sudoku mode registered");
         assertEquals("Sudoku", mode.getDisplayName());
-        // The class name is what preferences key on; gen-class gives it.
-        assertEquals("SudokuMode", mode.getClass().getSimpleName());
+        // One generic class for every game's mode; the display name and
+        // keymap come from the game's spec.
+        assertEquals("GameMode", mode.getClass().getSimpleName());
     }
 
     @Test
