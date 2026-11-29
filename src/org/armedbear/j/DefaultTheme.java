@@ -40,6 +40,13 @@ public final class DefaultTheme {
 
     /** Adds a provider, unless a provider for its mode name is registered. */
     public static synchronized void register(ThemeProvider provider) {
+        // A null mode name would poison every later lookup: the scans below
+        // call p.modeName() on every provider, so one null-named entry turns
+        // every theme query -- display refresh included -- into an NPE.
+        if (provider == null || provider.modeName() == null) {
+            Log.error("theme provider with no mode name not registered");
+            return;
+        }
         for (ThemeProvider p : providers)
             if (p.modeName().equals(provider.modeName())) {
                 Log.error("theme for " + provider.modeName() + " not registered: taken");

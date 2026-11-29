@@ -121,6 +121,15 @@ public class ThemeProviderTest {
     }
 
     @Test
+    public void aProviderWithNoModeNameIsRefused() {
+        // A null mode name would poison every later lookup: the scans call
+        // modeName() on every registered provider.
+        DefaultTheme.register(provider(null, (thing, dark) -> new Color(0x000000), thing -> -1, thing -> null));
+        DefaultTheme.register(toy());
+        assertEquals(new Color(0xff00ff), DefaultTheme.getColor(MODE, "toy", false));
+    }
+
+    @Test
     public void clearProvidersRestoresTheBuiltIns() {
         Color before = DefaultTheme.getColor("MarkdownMode", "heading2", false);
         DefaultTheme
