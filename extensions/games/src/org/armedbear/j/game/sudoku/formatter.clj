@@ -21,8 +21,7 @@
    :init init
    :constructors {[org.armedbear.j.Buffer] [org.armedbear.j.Buffer]}
    :state state)
-  (:require [org.armedbear.j.game.sudoku.core :as core]
-            [org.armedbear.j.game.sudoku.render :as render])
+  (:require [org.armedbear.j.game.sudoku.render :as render])
   (:import [org.armedbear.j Buffer DefaultTheme FormatTable Formatter Line LineSegment LineSegmentList]))
 
 (def ^:private F-TEXT 0)
@@ -57,11 +56,15 @@
 
 ;; Duck-typed on purpose: naming the buffer class here (require, instance?)
 ;; would close a compile-time cycle -- the buffer ns requires this one for
-;; its spec's :formatter. Any buffer this formatter is made for is a game
-;; buffer, which all carry a render method.
+;; its spec's :formatter. The gate is the capability the glue contract
+;; gives every game buffer -- a public no-arg render method -- so any
+;; game buffer passes and a rename cannot silently drop the colors.
 (defn- render-of [this]
   (let [buffer (:buffer (.-state this))]
-    (when (some-> buffer .getClass .getSimpleName (= "SudokuBuffer"))
+    (when (and buffer
+               (some #(and (= "render" (.getName ^java.lang.reflect.Method %))
+                           (zero? (alength (.getParameterTypes ^java.lang.reflect.Method %))))
+                     (.getMethods ^Class (.getClass buffer))))
       (.render buffer))))
 
 ;; A conflict's ground: the error color washed toward the background, so it
