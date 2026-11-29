@@ -172,16 +172,16 @@
                      (let [cs (filterv #(some #{d} (cands %)) box)]
                        (when (> (count cs) 1)
                          (cond
-                          (apply = (map row-of cs))
-                          (eliminate board cands
-                                     (remove (set box)
-                                             (map #(+ (* (row-of (first cs)) 9) %) (range 9)))
-                                     d)
-                          (apply = (map col-of cs))
-                          (eliminate board cands
-                                     (remove (set box)
-                                             (map #(+ (* % 9) (col-of (first cs))) (range 9)))
-                                     d)))))
+                           (apply = (map row-of cs))
+                           (eliminate board cands
+                                      (remove (set box)
+                                              (map #(+ (* (row-of (first cs)) 9) %) (range 9)))
+                                      d)
+                           (apply = (map col-of cs))
+                           (eliminate board cands
+                                      (remove (set box)
+                                              (map #(+ (* % 9) (col-of (first cs))) (range 9)))
+                                      d)))))
                    (range 1 10)))
            boxes)
      (some (fn [line]
@@ -305,7 +305,8 @@
      :difficulty difficulty
      :history []
      :redo []
-     :moves 0}))
+     :moves 0
+     :elapsed 0}))
 
 (defn solved?
   "Whether every cell matches the solution."

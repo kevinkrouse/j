@@ -75,3 +75,43 @@
             (Log/warn "sudoku: ignoring an unreadable saved game")))))
     (catch Exception e
       (Log/warn (str "sudoku: could not read the saved game: " e)))))
+
+(defn best-file
+  "The one file holding the best time per difficulty."
+  []
+  (File/getInstance
+   (File/getInstance
+    (File/getInstance (Directories/getStateDirectory) "games")
+    "sudoku")
+   "best.edn"))
+
+(defn load-best
+  "The saved best times {difficulty seconds}, or nil if there are none."
+  []
+  (try
+    (let [f (best-file)]
+      (when (.isFile f)
+        (let [m (edn/read-string
+                 (String. (java.nio.file.Files/readAllBytes (.toPath f)) "UTF-8"))]
+          (when (map? m) m))))
+    (catch Exception e
+      (Log/warn (str "sudoku: could not read the best times: " e)))))
+
+(defn record-best!
+  "Offer a finished time for the difficulty: it stands if it beats the
+  stored one. Returns {:best the time now on file :new? whether this one
+  won}."
+  [difficulty secs]
+  (let [best (load-best)
+        prev (get best difficulty)]
+    (if (and (number? prev) (<= prev secs))
+      {:best prev :new? false}
+      (do (try
+            (let [f (best-file)]
+              (.mkdirs (.getParentFile f))
+              (AtomicFiles/write (.toPath f)
+                                 (.getBytes (pr-str (assoc best difficulty secs)) "UTF-8")
+                                 true))
+            (catch Exception e
+              (Log/warn (str "sudoku: could not save the best time: " e))))
+          {:best secs :new? true}))))

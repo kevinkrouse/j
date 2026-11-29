@@ -482,9 +482,17 @@ Verified during the bridge probes; each is a real failure mode:
   within the ceiling, and `dig-technique` retries a few grids (bounded
   by a 1s budget) aiming to reach it. The ceiling is a guarantee: no
   generated board ever needs guessing.
-- In-game timer and best-times per difficulty (persisted under
-  `<state>/games/sudoku/`).
-- `sudokuHelp` overlay.
+- ~~In-game timer and best-times per difficulty (persisted under
+  `<state>/games/sudoku/`).~~
+  Done: a 1s `javax.swing.Timer` per buffer drives the status-line clock
+  (`banked :elapsed + live since tick-start`); the banked time rides in
+  the saved game, so a restart resumes the clock too. Solving banks the
+  final time, stops the clock, and `persist/record-best!` keeps the
+  fastest per difficulty in `<state>/games/sudoku/best.edn`; the status
+  says `new best!` or the standing time. The timer self-stops once the
+  buffer leaves the buffer list.
+- ~~`sudokuHelp` overlay.~~ Done: the `?` transient popup (Move / Play /
+  Assist groups), including the auto-clear switch.
 
 **Phase 3 — persistence.**
 - ~~One game in progress at a time, saved as EDN under j's state

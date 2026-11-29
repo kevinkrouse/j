@@ -85,9 +85,14 @@ public class BufferRenderTest {
         return Directories.getStateDirectory().toPath().resolve("games/sudoku/game.edn");
     }
 
+    private static java.nio.file.Path bestFile() {
+        return Directories.getStateDirectory().toPath().resolve("games/sudoku/best.edn");
+    }
+
     private static void deleteSaveFile() {
         try {
             java.nio.file.Files.deleteIfExists(saveFile());
+            java.nio.file.Files.deleteIfExists(bestFile());
         }
         catch (java.io.IOException e) {
             throw new IllegalStateException(e);
@@ -153,6 +158,12 @@ public class BufferRenderTest {
         return buf;
     }
 
+    /** The status line without its trailing clock (and best-time note):
+     *  the clock ticks, so tests match the part that does not move. */
+    private String statusNoClock() {
+        return h.status().replaceFirst(" - \\d+:\\d{2}( - (new best!|best \\d+:\\d{2}))?$", "");
+    }
+
     private static String textOf(Buffer b) {
         StringBuilder sb = new StringBuilder();
         for (Line line = b.getFirstLine(); line != null; line = line.next()) {
@@ -181,7 +192,7 @@ public class BufferRenderTest {
         Buffer buf = openGame(null);
         // The cursor starts on the first blank cell.
         h.assertCursorAt(caretLine(cursorRow), caretCol(cursorCol));
-        assertEquals("Sudoku easy - 0 moves", h.status());
+        assertEquals("Sudoku easy - 0 moves", statusNoClock());
     }
 
     @Test
@@ -293,21 +304,21 @@ public class BufferRenderTest {
         int[] cell = firstEmptyCell(buf);
         moveTo(cell[0], cell[1]);
         h.keys("N");
-        assertTrue(h.status().endsWith("notes"), "the status says note mode is on");
+        assertTrue(statusNoClock().endsWith("notes"), "the status says note mode is on");
         h.keys("5");
         String[] after = textOf(buf).split("\n", -1);
         // A lone mark shows as its digit in the cell; the status line
         // reads out the cursor cell's full set.
         assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the mark is drawn");
-        assertEquals("Sudoku easy - 0 moves - notes [5]", h.status(), "a note is not a move");
+        assertEquals("Sudoku easy - 0 moves - notes [5]", statusNoClock(), "a note is not a move");
         h.keys("7");
         assertEquals(
             '?',
             textOf(buf).split("\n", -1)[caretLine(cell[0])].charAt(caretCol(cell[1])),
             "two marks collapse to ?");
-        assertEquals("Sudoku easy - 0 moves - notes [5 7]", h.status(), "the status shows both");
+        assertEquals("Sudoku easy - 0 moves - notes [5 7]", statusNoClock(), "the status shows both");
         h.keys("N");
-        assertFalse(h.status().endsWith("notes"), "note mode is off again");
+        assertFalse(statusNoClock().endsWith("notes"), "note mode is off again");
         h.keys("0");
         String[] cleared = textOf(buf).split("\n", -1);
         assertEquals('\u00b7', cleared[caretLine(cell[0])].charAt(caretCol(cell[1])), "erase cleared the marks");
@@ -322,11 +333,11 @@ public class BufferRenderTest {
         String[] after = textOf(buf).split("\n", -1);
         char shown = after[caretLine(cell[0])].charAt(caretCol(cell[1]));
         assertTrue(shown != '\u00b7' && shown != '?', "the cell now shows a digit");
-        assertEquals("Sudoku easy - 1 moves", h.status(), "a hint is a move");
+        assertEquals("Sudoku easy - 1 moves", statusNoClock(), "a hint is a move");
         String filled = textOf(buf);
         h.keys("H");
         assertEquals(filled, textOf(buf), "hinting an already-revealed cell does nothing");
-        assertEquals("Sudoku easy - 1 moves", h.status(), "and is not another move");
+        assertEquals("Sudoku easy - 1 moves", statusNoClock(), "and is not another move");
     }
 
     @Test
@@ -359,7 +370,7 @@ public class BufferRenderTest {
         assertEquals('5', after[caretLine(c[0])].charAt(caretCol(c[1])), "the new digit stands");
         assertEquals('\u00b7', after[caretLine(a[0])].charAt(caretCol(a[1])), "the first peer was erased");
         assertEquals('\u00b7', after[caretLine(b[0])].charAt(caretCol(b[1])), "the second peer was erased");
-        assertEquals("Sudoku easy - 3 moves", h.status(), "auto-clear is still one move");
+        assertEquals("Sudoku easy - 3 moves", statusNoClock(), "auto-clear is still one move");
     }
 
     /** The columns of row r0's empty cells. */
@@ -392,7 +403,7 @@ public class BufferRenderTest {
         Buffer resumed = openGame(null);
         String[] after = textOf(resumed).split("\n", -1);
         assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the saved digit is back");
-        assertEquals("Sudoku easy - 1 moves", h.status(), "with its move count");
+        assertEquals("Sudoku easy - 1 moves", statusNoClock(), "with its move count");
         // The saved cursor comes back too: it sat on the cell just played.
         cursorRow = cell[0];
         cursorCol = cell[1];
@@ -405,7 +416,7 @@ public class BufferRenderTest {
         // Unterminated: the reader itself throws, not just the validator.
         java.nio.file.Files.writeString(saveFile(), "{:version 1 :game {[");
         openGame(null);
-        assertEquals("Sudoku easy - 0 moves", h.status(), "the junk save is ignored");
+        assertEquals("Sudoku easy - 0 moves", statusNoClock(), "the junk save is ignored");
         assertFalse(java.nio.file.Files.exists(saveFile()), "the fresh game's save replaced the junk");
     }
 
@@ -417,10 +428,10 @@ public class BufferRenderTest {
         h.keys("5");
         stubProgressPrompt(buf, (e, q) -> false);
         CommandTable.getCommand("sudoku").run(h.editor(), "hard");
-        assertEquals("Sudoku easy - 1 moves", h.status(), "declining keeps the easy game");
+        assertEquals("Sudoku easy - 1 moves", statusNoClock(), "declining keeps the easy game");
         stubProgressPrompt(buf, (e, q) -> true);
         CommandTable.getCommand("sudoku").run(h.editor(), "hard");
-        assertEquals("Sudoku hard - 0 moves", h.status(), "accepting deals a hard board");
+        assertEquals("Sudoku hard - 0 moves", statusNoClock(), "accepting deals a hard board");
     }
 
     @Test
@@ -433,10 +444,37 @@ public class BufferRenderTest {
         h.keys("n");
         String[] after = textOf(buf).split("\n", -1);
         assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "declining keeps the board");
-        assertEquals("Sudoku easy - 1 moves", h.status());
+        assertEquals("Sudoku easy - 1 moves", statusNoClock());
         stubProgressPrompt(buf, (e, q) -> true);
         h.keys("n");
-        assertEquals("Sudoku easy - 0 moves", h.status(), "accepting starts fresh");
+        assertEquals("Sudoku easy - 0 moves", statusNoClock(), "accepting starts fresh");
+    }
+
+    @Test
+    public void solvingTheBoardRecordsABestTime() {
+        Buffer buf = openGame(null);
+        // Hint every cell: givens and already-correct cells are no-ops,
+        // and every empty one takes its solution digit, so the sweep
+        // finishes the board.
+        for (int r = 0; r < 9; r++) {
+            for (int c = 0; c < 9; c++) {
+                moveTo(r, c);
+                h.keys("H");
+            }
+        }
+        assertTrue(h.status().contains("solved!"), "the board is solved");
+        assertTrue(h.status().contains("new best!"), "the first finish is a new best");
+        assertTrue(java.nio.file.Files.exists(bestFile()), "the best time is on file");
+        // The save file is gone: a solved game is nothing to resume.
+        assertFalse(java.nio.file.Files.exists(saveFile()));
+    }
+
+    @Test
+    public void theClockRunsWhileTheGameIsOpen() {
+        openGame(null);
+        // The status ends in the clock; a fresh game reads zero or a
+        // second in, depending on when the ticker last fired.
+        assertTrue(h.status().matches(".* - \\d+:\\d{2}$"), "the status carries a clock: " + h.status());
     }
 
     @Test
@@ -446,14 +484,14 @@ public class BufferRenderTest {
         moveTo(cell[0], cell[1]);
         h.keys("5");
         h.keys("n");
-        assertEquals("Sudoku easy - 0 moves", h.status(), "the move count resets");
+        assertEquals("Sudoku easy - 0 moves", statusNoClock(), "the move count resets");
     }
 
     @Test
     public void theDifficultyArgumentNamesTheGame() {
         Buffer buf = openGame("hard");
         assertTrue(textOf(buf).startsWith("Sudoku hard"), "the title carries the difficulty");
-        assertEquals("Sudoku hard - 0 moves", h.status());
+        assertEquals("Sudoku hard - 0 moves", statusNoClock());
     }
 
     @Test

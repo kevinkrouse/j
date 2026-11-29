@@ -45,6 +45,7 @@
              [move [Object] void]
              [undoMove [] void]
              [redoMove [] void]
+             [tick [] void]
              [refresh [] void]
              [parkCaret [org.armedbear.j.Editor] void]
              [statusText [] String]])
@@ -52,11 +53,72 @@
             [org.armedbear.j.game.sudoku.core :as core]
             [org.armedbear.j.game.sudoku.persist :as persist]
             [org.armedbear.j.game.sudoku.render :as render])
-  (:import [org.armedbear.j ConfirmDialog Constants Editor InputHandler$CaretShape ModeList]
+  (:import [javax.swing Timer]
+           [java.awt.event ActionListener]
+           [org.armedbear.j ConfirmDialog Constants Editor InputHandler$CaretShape ModeList]
            [org.armedbear.j.transients Transient Transient$Binding Transient$Command Transient$Group Transient$Switch TransientPopup]))
 
 (defn -init []
-  [[] (atom {:game nil :render nil :notes? false :auto-clear? false})])
+  [[] (atom {:game nil :render nil :notes? false :auto-clear? false
+             :tick-start nil :timer nil :best-msg nil})])
+
+(defn- fmt-time [secs]
+  (str (quot secs 60) ":" (format "%02d" (mod secs 60))))
+
+;; The clock: :elapsed in the game is the total banked at the last stop
+;; (a save, a solve); tick-start is when the ticker last resumed. A tick
+;; only repaints the status line -- it never re-renders or re-saves.
+;; gen-class bodies resolve their calls at compile time, so this whole
+;; block sits ahead of its callers and reaches the status text through
+;; the runtime method (.statusText) rather than the later -statusText.
+(defn- elapsed-secs [{:keys [game tick-start]}]
+  (+ (or (:elapsed game) 0)
+     (if (nil? tick-start) 0
+         (long (/ (- (System/nanoTime) tick-start) 1e9)))))
+
+(defn- editor-showing [this]
+  (some #(when (= (.getBuffer %) this) %) (Editor/getEditorList)))
+
+(defn- start-clock [this]
+  (let [s @(.-state this)]
+    (when (and (:game s) (nil? (:tick-start s)) (not (core/solved? (:game s))))
+      (let [t (Timer. 1000 (reify ActionListener
+                             (actionPerformed [_ _] (.tick this))))]
+        (.start t)
+        (swap! (.-state this) assoc :tick-start (System/nanoTime) :timer t)))))
+
+;; Bank the running time into the game and stop the ticker.
+(defn- stop-clock [this]
+  (let [s @(.-state this)]
+    (when-let [t (:timer s)] (.stop t))
+    (swap! (.-state this)
+           (fn [s]
+             (-> s
+                 (update :game #(when % (assoc % :elapsed (elapsed-secs s))))
+                 (assoc :tick-start nil :timer nil))))))
+
+;; The timer's callback: refresh the status line of every editor showing
+;; the board. Once the buffer is gone from the list, stop: that is also
+;; how the timer lets go of the buffer (a running timer would otherwise
+;; hold a disposed buffer forever).
+(defn -tick [this]
+  (if (some #(identical? % this) (Editor/getBufferList))
+    (doseq [editor (filter #(= (.getBuffer %) this) (Editor/getEditorList))]
+      (.status editor (.statusText this)))
+    (stop-clock this)))
+
+;; The board was just completed: bank the time, weigh it against the
+;; difficulty's best, and say so. Called from refresh only while the
+;; clock was running, and stopping the clock here makes it one-shot.
+(defn -finish [this]
+  (stop-clock this)
+  (let [secs (elapsed-secs @(.-state this))
+        {:keys [best new?]}
+        (persist/record-best! (get-in @(.-state this) [:game :difficulty]) secs)]
+    (swap! (.-state this) assoc :best-msg
+           (if new? " - new best!" (str " - best " (fmt-time best))))
+    (when-let [editor (editor-showing this)]
+      (.status editor (.statusText this)))))
 
 ;; The prompt before discarding an in-progress game, stubbable the way
 ;; StatusActions.confirm is: a test sets a BiPredicate (editor, question)
@@ -90,11 +152,16 @@
   (:render @(.-state this)))
 
 (defn -newGame [this difficulty]
-  (swap! (.-state this) assoc :game (core/new-game difficulty) :notes? false))
+  (stop-clock this)
+  (swap! (.-state this) assoc :game (core/new-game difficulty) :notes? false :best-msg nil)
+  (start-clock this))
 
-;; A game read back from the save file: whole, as it was left.
+;; A game read back from the save file: whole, as it was left, clock
+;; included -- :elapsed carries the time banked before the restart.
 (defn -restoreGame [this game]
-  (swap! (.-state this) assoc :game game :notes? false))
+  (stop-clock this)
+  (swap! (.-state this) assoc :game game :notes? false :best-msg nil)
+  (start-clock this))
 
 (defn -toggleNote [this]
   (swap! (.-state this) update :notes? not))
@@ -155,10 +222,13 @@
       (swap! (.-state this) assoc :render r)
       (.setText this (str/join "\n" (:lines r)))
       ;; The save file tracks the board: rewritten after every command,
-      ;; so a restart resumes exactly where the player left off.
-      (persist/save game)
+      ;; so a restart resumes exactly where the player left off. The
+      ;; clock banks its time into the saved game as it goes.
+      (persist/save (assoc game :elapsed (elapsed-secs @(.-state this))))
       ;; setText does not repaint on its own.
-      (.repaint this))))
+      (.repaint this))
+    (when (and (:tick-start @(.-state this)) (core/solved? game))
+      (-finish this))))
 
 (defn -parkCaret [this editor]
   (let [{:keys [game render]} @(.-state this)]
@@ -178,7 +248,11 @@
          (when (:notes? s) " - notes")
          ;; A one-character cell shows a lone mark or ?, so the cursor
          ;; cell's full set reads out here.
-         (when (seq marks) (str " [" (str/join " " (sort marks)) "]")))))
+         (when (seq marks) (str " [" (str/join " " (sort marks)) "]"))
+         ;; The clock reads live: banked time plus whatever the ticker has
+         ;; run since the last bank; a solved board shows its final time.
+         (when (:game s) (str " - " (fmt-time (elapsed-secs s))))
+         (:best-msg s))))
 
 (defn- game-buffer []
   (some #(when (instance? org.armedbear.j.game.SudokuBuffer %) %)

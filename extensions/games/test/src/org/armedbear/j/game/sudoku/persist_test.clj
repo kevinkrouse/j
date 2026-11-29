@@ -89,3 +89,23 @@
     (persist/save g)
     (persist/save (assoc g :board (:solution g)))
     (is (not (.isFile (persist/game-file))))))
+
+(deftest best-times-record-only-the-fastest-per-difficulty
+  (is (nil? (persist/load-best)))
+  (is (:new? (persist/record-best! :easy 120)))
+  (is (:new? (persist/record-best! :hard 300)))
+  (is (= {:easy 120 :hard 300} (persist/load-best)))
+  ;; Slower or equal: the old time stands.
+  (is (not (:new? (persist/record-best! :easy 130))))
+  (is (not (:new? (persist/record-best! :easy 120))))
+  (is (:new? (persist/record-best! :easy 119)))
+  (is (= {:easy 119 :hard 300} (persist/load-best))))
+
+(deftest a-junk-best-file-reads-as-none
+  (let [f (persist/best-file)]
+    (.mkdirs (.getParentFile f))
+    (spit (.getAbsolutePath f) "not edn {[")
+    (is (nil? (persist/load-best)))
+    ;; record-best! overwrites junk with the new time.
+    (is (:new? (persist/record-best! :easy 60)))
+    (is (= {:easy 60} (persist/load-best)))))
