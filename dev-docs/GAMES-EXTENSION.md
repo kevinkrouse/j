@@ -2,7 +2,9 @@
 
 A new extension, `games`, that adds playable games to j. It is written in
 **Clojure**, compiled ahead-of-time to JVM bytecode, and packaged exactly like
-the other extensions under `extensions/`. The first game is **Sudoku**.
+the other extensions under `extensions/`. The first game is **Sudoku**;
+**Minesweeper** is designed as the second, against the spec contract the
+first proved out.
 
 This is the design: how a Clojure extension plugs into j's extension system,
 how a game is rendered and driven inside a text editor that has no notion of a
@@ -18,6 +20,7 @@ traps section records what bit during that verification.
 - [Sudoku: the game](#sudoku-the-game)
 - [Interaction: keys without an input handler](#interaction-keys-without-an-input-handler)
 - [Rendering: a board made of text](#rendering-a-board-made-of-text)
+- [Minesweeper: the game](#minesweeper-the-game)
 - [Build integration](#build-integration)
 - [Testing](#testing)
 - [Traps](#traps)
@@ -57,8 +60,8 @@ Three verified properties make the whole thing work:
 
 1. **`gen-class` emits a stable-named class** that can `:extends` a Java class
    and `:implements` a Java interface, with the super constructor called
-   correctly. `org.armedbear.j.game.SudokuMode extends AbstractMode` with a
-   `(int, String)` super call works from Clojure (Clojure primitives are
+   correctly. `org.armedbear.j.game.GameMode extends AbstractMode` with a
+   `(int, String, Object)` super call works from Clojure (Clojure primitives are
    `long`/`double`, so the ctor signature is `[long String]` and `-init`
    narrows to the super's `int`).
 2. **`gen-class` exposes `public static` methods** — exactly the shape
@@ -88,7 +91,7 @@ flowchart TD
     subgraph run["User runs :sudoku"]
         CT -->|reflect static| CMD["GamesExtension.sudoku()"]
         CMD -->|new| SB["SudokuBuffer<br/>:extends Buffer (read-only)"]
-        CMD -->|setMode| SM["SudokuMode<br/>:extends AbstractMode"]
+        CMD -->|setMode| SM["GameMode<br/>:extends AbstractMode"]
         SB -->|pure| CORE["sudoku.core<br/>generate / solve / validate"]
         SB -->|pure| RND["sudoku.render<br/>board → text + cell map"]
         RND -->|setText| SB
@@ -96,7 +99,7 @@ flowchart TD
     end
 
     subgraph keys["Key handling (no InputHandler)"]
-        KE["JEvent"] -->|getKeyMapForMode| KM["SudokuMode keymap"]
+        KE["JEvent"] -->|getKeyMapForMode| KM["GameMode keymap<br/>(spec :keys)"]
         KM -->|digit / hjkl / n| CMD2["sudoku commands"]
         CMD2 -->|mutate state| SB
         CMD2 -->|re-render| RND
@@ -126,16 +129,21 @@ extensions/games/
     org/armedbear/j/game/
       extension.clj        # GamesExtension  (gen-class implements Extension)
       modes.clj            # GamesModes      (gen-class implements ModeProvider)
+      registry.clj         # the game specs, registered at ns load
+      glue.clj             # shared mechanics: render/save/clock/caret/status/open
+      mode.clj             # GameMode        (gen-class extends AbstractMode)
       sudoku/
         core.clj           # PURE: board, generate, solve, validate, difficulty
         render.clj         # PURE: board → lines + cell→(line,col) + styles
-        mode.clj           # SudokuMode      (gen-class extends AbstractMode)
-        buffer.clj         # SudokuBuffer    (gen-class extends Buffer)
+        persist.clj        # save/load game + best times under <state>/games
+        formatter.clj      # SudokuFormatter (gen-class extends Formatter)
+        buffer.clj         # SudokuBuffer (gen-class extends Buffer; registers spec)
   test/
     src/
       org/armedbear/j/game/sudoku/
         core_test.clj      # clojure.test: pure logic
         render_test.clj    # clojure.test: board→text invariants
+        persist_test.clj   # clojure.test: save/load + best times
         ModeWiringTest.java   # JUnit: mode registers, keymap binds
         BufferRenderTest.java # JUnit: buffer renders, read-only, caret snap
 ```
@@ -153,7 +161,7 @@ Verified against `build/classes`:
 | Need | Construct | Why |
 |---|---|---|
 | Implement an interface (`Extension`, `ModeProvider`, `Opener`) | `gen-class :implements` | Stable name for `ServiceLoader`; static methods for commands. `deftype` also works but has no static-method story. |
-| Extend a class (`Buffer`, `AbstractMode`) | `gen-class :extends` | Only `gen-class`/`proxy` can extend a class; `gen-class` gives a **stable name**, which `AbstractMode` needs because preferences key on the class's simple name (`SudokuMode.files` style). |
+| Extend a class (`Buffer`, `AbstractMode`) | `gen-class :extends` | Only `gen-class`/`proxy` can extend a class; `gen-class` gives a **stable name**, which `AbstractMode` needs because preferences key on the class's simple name (`GameMode.keymap` style). |
 | Extend a class with an unstable name | `proxy` | Works, but the generated name (`...proxy$org.armedbear.j.AbstractMode$ff19274a`) breaks preference keying and stack traces. Avoid for anything user-facing. |
 | Pure data / value types in the game core | `deftype` or plain maps/vectors | No J superclass; use whatever reads best. |
 
@@ -213,7 +221,8 @@ so an unmapped keystroke falls through to `dispatchKeyTyped`'s insert path,
 hits `insertNormalChar → checkReadOnly()`, and is blocked — a stray letter
 can never corrupt the board. Programmatic writes are unaffected: `setText`
 has no read-only guard, so the game still re-renders freely. Every key the
-game wants is bound explicitly in `SudokuMode.setKeyMapDefaults`.
+game wants is bound by the game spec's `:keys` fn, applied through
+`GameMode.setKeyMapDefaults`.
 
 | Key | Command | Effect |
 |---|---|---|
@@ -272,7 +281,8 @@ Cell `(r, c)`'s digit sits at line `2 + 4*(r/3) + r%3`, column
   through from the game state; the formatter colors the mark character
   with the `note` face.
 
-`SudokuMode.getFormatter` returns a formatter whose `formatLine` consults
+The spec's `:formatter` (wired through `GameMode.getFormatter`) returns
+sudoku's formatter, whose `formatLine` consults
 `cell-style` by `(line, col)` and colors accordingly: givens in one bold
 face, user digits colored **by value** — 1 red, 2 orange, 3 yellow, 4
 green, 5 blue, 6 purple, 7 pink, 8 brown, 9 gray. Each digit value is its
@@ -325,6 +335,175 @@ block caret's glyph redraw, so every measurement agrees.
 Re-render is whole-board: a 9×9 board is 14 lines and trivial to rebuild.
 Each command calls `render` → `setText` → `repaint`. `setText` resets the
 buffer's modified/undo state, which is fine — game undo is internal.
+
+## Minesweeper: the game
+
+The second game, and the proof that Phase 4's claim holds: Minesweeper is
+`minesweeper/core.clj` + `render.clj` + `persist.clj` + one spec entry in
+`minesweeper/buffer.clj`. No new mechanics in `glue.clj` -- with one
+contract change it forces, below.
+
+### Spec contract change: finished? and won?
+
+The glue currently stops the clock and calls `finish` when `:solved?`,
+and `finish` always records a best time. Minesweeper ends two ways --
+cleared (record a best) or blown (stop the clock, record nothing) -- so
+the spec splits into two predicates:
+
+- `:finished?` -- the game is over either way; the clock stops and
+  `finish` fires. (Sudoku: `solved?`.)
+- `:won?` -- the game ended by winning; only then does `finish` call
+  `:record-best`. (Sudoku: `solved?` again.)
+
+The end message itself is not the glue's business: it lives in the
+render's status line, the way sudoku's `solved!` already does. Sudoku's
+spec gains the two keys as aliases of `core/solved?`; no sudoku behavior
+changes.
+
+### Board representation (pure)
+
+A game is a plain map:
+
+- `:rows` `:cols` `:mines` -- the preset's dimensions and mine count.
+- `:board` -- a flat vector of `rows*cols` cell maps, index `= row*cols +
+  col`, each `{:mine? :adj :revealed? :flagged?}`. `:adj` is the count of
+  mining neighbors, computed once at placement.
+- `:mines-placed?` -- false until the first reveal (see Generation).
+- `:cursor` -- the current cell index (the game-map key the glue's
+  caret parking expects).
+- `:difficulty` -- `:beginner :intermediate :expert`.
+- `:lost?` -- a mine has been revealed.
+- `:elapsed` -- banked clock time, as in every game.
+
+Derived, never stored: `finished?` = `lost?` or every non-mine cell is
+revealed; `won?` = finished and not lost; flags-remaining = `:mines`
+minus the count of `:flagged?`.
+
+Presets: `:beginner` 9x9 / 10 mines, `:intermediate` 16x16 / 40,
+`:expert` 16x30 / 99 (rows x cols). `parse-difficulty` accepts exactly
+those three names.
+
+### Generation: deferred until the first click
+
+`new-game` deals an empty board with **no mines**: `:mines-placed?`
+false. The first reveal places the mines randomly among all cells except
+the clicked cell and its eight neighbors -- the standard safe opening, so
+the first click never loses and usually opens a region. Then `:adj` is
+computed for every cell. Later reveals just look at the board.
+
+This keeps generation O(mines) at deal time and needs no rejection loop
+(no "regenerate until the first cell is safe").
+
+`reveal` cascades: revealing a zero-adj cell reveals its unrevealed,
+unflagged neighbors, and their zero-adj neighbors in turn -- an explicit
+stack, not recursion, so a full-open beginner board cannot blow the
+stack. Revealing a mine sets `:lost?` and reveals every mine (the board
+shows what you stepped on). A reveal on a flagged cell does nothing;
+flags are the player's claim, not a hint.
+
+`chord` (the classic both-click, bound to a key): on a revealed cell with
+`:adj == n` flagged neighbors, reveal every unrevealed non-flagged
+neighbor -- that is where a wrong flag can still lose the game.
+
+`toggle-flag` flips `:flagged?` on an unrevealed cell. There is no undo
+(see Interaction), so nothing needs history for flags or reveals.
+
+### Validation
+
+Nothing is illegal: every key does something on any board state (reveal,
+flag, move). The only terminal event is stepping on a mine, and the game
+handles it by ending, not by refusing. This is what lets the whole game
+run through the same read-only-buffer, re-render-everything path as
+sudoku.
+
+### Interaction
+
+| Key | Command | Effect |
+|---|---|---|
+| `↑ ↓ ← →` / `h j k l` | `minesweeperUp/Down/Left/Right` | Move cursor cell (clamps at the edges -- no wrap: the board is rectangular and wrapping hides the frame) |
+| `Space` / `Enter` | `minesweeperReveal` | Reveal the cursor cell (cascade on zero cells) |
+| `f` | `minesweeperFlag` | Toggle a flag on an unrevealed cell |
+| `c` | `minesweeperChord` | Chord the cursor cell: reveal its neighbors if flags match its number |
+| `n` | `minesweeperNew` | New game at the same difficulty; asks first if in progress |
+| `:minesweeper beginner\|intermediate\|expert` | `minesweeper(String)` | New game at a size; asks first if in progress |
+| `?` | `minesweeperHelp` | Transient help popup |
+
+No `u`/`r`: minesweeper has no undo -- a reveal is the bet, and undoing a
+cascade would undo luck. The keymap simply does not bind them. No digits,
+no note mode: the per-game state this buffer keeps beyond the glue's is
+nothing at all, which is the point -- the spec proves the glue is
+game-agnostic.
+
+`in-progress?` = at least one reveal has happened and the game is not
+finished (flags alone are not progress -- clearing a flag-laden fresh
+board should not ask).
+
+### Rendering
+
+One character per cell, one space between cells, a box-drawing frame
+around the board (the same `BoxDrawing` geometry sudoku's frame uses):
+
+```
+┌ · · 1 · 1 · · · ┐
+│ · 1 · 1 · · 2 ▓ │
+│ 1 · · · · 2 ▓ ▓ │
+└ 1 · · · 2 ▓ ▓ ▓ ┘
+```
+
+Cell characters: unrevealed `▓` (a shade that reads as a cover; block
+elements are drawn geometrically, so it is font-independent), flagged
+`F` (bold, error color), a revealed number `1`-`8`, a blank for a
+revealed zero, and mines on a loss as `*` (the one you stepped on on the
+error background).
+
+Number colors are the classic minesweeper faces -- 1 blue, 2 green, 3
+red, 4 navy, 5 maroon, 6 cyan, 7 black, 8 gray -- through the same
+format-table mechanism as sudoku's digits: a `MinesweeperMode` format
+table with faces `digit1..digit8` (theme-overridable as
+`MinesweeperMode.color.digit4` etc.), with light/dark built-in variants
+picked by background brightness -- 7's black needs a light variant on
+dark themes. The built-in variants are a `DefaultTheme` addition, the
+same shape the sudoku digit colors got.
+
+`minesweeper.render` returns the same render map the glue and formatter
+expect: `:lines`, `:cell-pos` (`index -> [line col]`, so the block caret
+parks on the cell character), `:cell-style` (`:hidden :flag :boom :mine
+:zero`, or the digit itself for a number -- the formatter maps a digit
+style to `digit<n>` exactly as sudoku's does), and `:status`
+("Minesweeper beginner - 8 flags" while playing; " - cleared!" or
+" - boom!" at the end). The glue appends the clock and best-time note.
+
+Expert is 30 columns: 61 characters wide with the frame -- wide enough
+to matter on small windows, but j scrolls horizontally and the board
+never reflows.
+
+### Persistence and best times
+
+`minesweeper/persist` mirrors sudoku's exactly, under
+`<state>/games/minesweeper/`: `game.edn` (the whole game map, written on
+every refresh by the glue; deleted when finished -- a dead or won game is
+nothing to resume) and `best.edn` (`{difficulty seconds}`, atomic write,
+junk file reads as none). `record-best!` is called only on a win (the
+glue's `:won?` gate) and keeps the fastest per size.
+
+### Testing
+
+- `minesweeper/core_test.clj` (pure): mine count and `:adj` correctness
+  over many seeds; first-click safety (clicked cell and neighbors never
+  mine); cascade opens exactly the zero-connected region; chord
+  semantics; `finished?`/`won?` on win, loss, and mid-game; flags block
+  reveal but not chord.
+- `minesweeper/render_test.clj` (pure): line count = rows+2, every cell
+  index present in `:cell-pos`, status strings per state.
+- `minesweeper/persist_test.clj`: round-trip, `valid?` rejects junk,
+  best times per size.
+- JUnit glue tests ride the existing harness: buffer renders and is
+  read-only, first reveal never loses, flag/reveal/chord flows, loss
+  reveals all mines and stops the clock, a win records a best, resume
+  after restart, and -- new coverage the single-game registry never had
+  -- both game buffers coexist: `find-buffer` per spec class, each
+  game's commands act only on their own buffer, and the shared
+  confirm-progress stub still answers the right game.
 
 ## Build integration
 
@@ -527,3 +706,16 @@ Verified during the bridge probes; each is a real failure mode:
   auto-clear) and command surface. A new game is a spec entry, a pure
   core + render + persist, and its own command surface -- no new
   mechanics. (The spec contract is documented in `registry.clj`.)
+
+**Phase 5 — Minesweeper** (design in [Minesweeper: the game](#minesweeper-the-game)).
+- Spec contract change first: `:finished?`/`:won?` (sudoku aliases both
+  to `solved?`); the glue's `finish` records a best only when `:won?`.
+  Sudoku's tests must not move.
+- Pure `minesweeper/core` (presets, deferred mine placement with
+  first-click safety, reveal/cascade, flag, chord, predicates) +
+  `render` + `persist`, with their `clojure.test` suites.
+- `MinesweeperBuffer` + spec + keymap + formatter + help popup;
+  `DefaultTheme` digit1..8 faces for `MinesweeperMode`.
+- JUnit glue tests, including the two-games-coexist cases the
+  single-game registry never exercised.
+- `doc/games.html`: a Minesweeper section beside Sudoku's.
