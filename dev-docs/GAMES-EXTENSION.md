@@ -440,21 +440,26 @@ board should not ask).
 
 ### Rendering
 
-One character per cell, one space between cells, a box-drawing frame
-around the board (the same `BoxDrawing` geometry sudoku's frame uses):
+One character per cell, one space between cells, a rounded box-drawing
+frame around the board (the same `BoxDrawing` geometry sudoku's frame
+uses, its rounded corners):
 
 ```
-┌ · · 1 · 1 · · · ┐
-│ · 1 · 1 · · 2 ▓ │
-│ 1 · · · · 2 ▓ ▓ │
-└ 1 · · · 2 ▓ ▓ ▓ ┘
+╭─────────────────╮
+│ ■ F 1 · 1 · · · │
+│ F 2 · 1 · · 2 ■ │
+│ 1 · · · · 2 ■ ■ │
+│ 1 · · · 2 ■ ■ ■ │
+╰─────────────────╯
 ```
 
-Cell characters: unrevealed `▓` (a shade that reads as a cover; block
-elements are drawn geometrically, so it is font-independent), flagged
-`F` (bold, error color), a revealed number `1`-`8`, a blank for a
-revealed zero, and mines on a loss as `*` (the one you stepped on on the
-error background).
+Cell characters:
+- unrevealed `■` (a plain glyph, not box geometry -- every monospace font
+  carries U+25A0, so it needs no `BoxDrawing` case)
+- flagged `F` (bold, error color)
+- a revealed number `1`-`8`
+- a revealed zero `·`
+- and mines on a loss as `*` (the one you stepped on on the error background).
 
 Number colors are the classic minesweeper faces -- 1 blue, 2 green, 3
 red, 4 navy, 5 maroon, 6 cyan, 7 black, 8 gray -- through the same
@@ -474,9 +479,9 @@ style to `digit<n>` exactly as sudoku's does), and `:status`
 ("Minesweeper beginner - 8 flags" while playing; " - cleared!" or
 " - boom!" at the end). The glue appends the clock and best-time note.
 
-Expert is 30 columns: 61 characters wide with the frame -- wide enough
-to matter on small windows, but j scrolls horizontally and the board
-never reflows.
+Expert is 30 columns: 63 characters wide with the frame and the spaces
+between cells -- wide enough to matter on small windows, but j scrolls
+horizontally and the board never reflows.
 
 ### Persistence and best times
 
@@ -715,15 +720,35 @@ Verified during the bridge probes; each is a real failure mode:
   mechanics. (The spec contract is documented in `registry.clj`.)
 
 **Phase 5 — Minesweeper** (design in [Minesweeper: the game](#minesweeper-the-game)).
-- Spec contract change first: `:finished?`/`:won?` (sudoku aliases both
+- ~~Spec contract change first: `:finished?`/`:won?` (sudoku aliases both
   to `solved?`); the glue's `finish` records a best only when `:won?`.
-  Sudoku's tests must not move.
-- Pure `minesweeper/core` (presets, deferred mine placement with
+  Sudoku's tests must not move.~~
+  Done: the spec contract splits; `finish` banks the clock either way
+  and calls `:record-best` only on a win. Sudoku's spec aliases both
+  keys to `core/solved?`; its tests did not move.
+- ~~Pure `minesweeper/core` (presets, deferred mine placement with
   first-click safety, reveal/cascade, flag, chord, predicates) +
-  `render` + `persist`, with their `clojure.test` suites.
-- `MinesweeperBuffer` + spec + keymap + formatter + help popup;
+  `render` + `persist`, with their `clojure.test` suites.~~
+  Done: `minesweeper/core.clj`, `render.clj`, `persist.clj` under the
+  games jar, mirroring sudoku's shape. The cascade is an explicit stack;
+  a loss reveals every mine and remembers `:boom` (the cell you stepped
+  on); flags survive the deferred placement. 32 pure tests.
+- ~~`MinesweeperBuffer` + spec + keymap + formatter + help popup;
   `MinesweeperTheme` provider for the digit1..8 faces (ThemeProvider,
-  `dev-docs/THEME-PROVIDER.md` -- no core edit).
-- JUnit glue tests, including the two-games-coexist cases the
-  single-game registry never exercised.
-- `doc/games.html`: a Minesweeper section beside Sudoku's.
+  `dev-docs/THEME-PROVIDER.md` -- no core edit).~~
+  Done: the buffer keeps no state beyond the glue's at all -- the spec
+  drives everything. `MinesweeperFormatter` colors digits 1..8, flags
+  and mines through the shared escapeError face, and the boom cell on a
+  washed error ground; `MinesweeperTheme` supplies the classic faces
+  with light/dark variants.
+- ~~JUnit glue tests, including the two-games-coexist cases the
+  single-game registry never exercised.~~
+  Done: `MinesweeperBufferTest` (18 tests: open/reveal/cascade/flag
+  flows driven through the keymap, loss records nothing, win records a
+  best, resume, corrupt save, difficulty confirm, formatter, help
+  popup, and both games coexisting with keys routed to the buffer on
+  screen) plus minesweeper cases in `ModeWiringTest` (including that
+  `c` is bound; chord semantics live in the pure suite's hand-built
+  board).
+- ~~`doc/games.html`: a Minesweeper section beside Sudoku's.~~
+  Done.

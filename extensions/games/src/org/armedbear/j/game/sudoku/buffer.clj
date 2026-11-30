@@ -102,7 +102,8 @@
             (.mapKey km code 0 cmd)))
   :new-game core/new-game
   :parse-arg core/parse-difficulty
-  :solved? core/solved?
+  :finished? core/solved?
+  :won? core/solved?
   :in-progress? core/in-progress?
   :render render/render
   :save persist/save

@@ -59,7 +59,7 @@
 (defn start-clock [this]
   (let [s @(.-state this)]
     (when (and (:game s) (nil? (:tick-start s))
-               (not ((:solved? (:spec s)) (:game s))))
+               (not ((:finished? (:spec s)) (:game s))))
       (let [t (Timer. 1000 (reify ActionListener
                              (actionPerformed [_ _] (.tick this))))]
         (.start t)
@@ -68,17 +68,21 @@
 (defn editor-showing [this]
   (some #(when (= (.getBuffer %) this) %) (Editor/getEditorList)))
 
-;; The board was just completed: bank the time, weigh it against the
-;; difficulty's best, and say so. Called from refresh only while the
-;; clock was running, and stopping the clock here makes it one-shot.
+;; The board just ended: bank the time and, if it ended by winning, weigh
+;; it against the difficulty's best and say so. Called from refresh only
+;; while the clock was running, and stopping the clock here makes it
+;; one-shot. A game that can end without winning (minesweeper on a mine)
+;; answers :won? false and records nothing.
 (defn finish [this]
   (stop-clock this)
   (let [s @(.-state this)
         spec (:spec s)
-        secs (elapsed-secs s)
-        {:keys [best new?]} ((:record-best spec) ((:difficulty spec) (:game s)) secs)]
-    (swap! (.-state this) assoc :best-msg
-           (if new? " - new best!" (str " - best " (fmt-time best))))
+        secs (elapsed-secs s)]
+    (if ((:won? spec) (:game s))
+      (let [{:keys [best new?]} ((:record-best spec) ((:difficulty spec) (:game s)) secs)]
+        (swap! (.-state this) assoc :best-msg
+               (if new? " - new best!" (str " - best " (fmt-time best)))))
+      (swap! (.-state this) assoc :best-msg nil))
     (when-let [editor (editor-showing this)]
       (.status editor (.statusText this)))))
 
@@ -134,8 +138,9 @@
         (.setText this (str/join "\n" (:lines r)))
         ((:save spec) (assoc game :elapsed (elapsed-secs s)))
         (.repaint this))
-      (when (and (:tick-start s) ((:solved? spec) game))
+      (when (and (:tick-start s) ((:finished? spec) game))
         (finish this)))))
+
 ;; The clock and the best-time note are the glue's; whatever else the
 ;; game keeps in its state (sudoku's note mode, say) is the buffer's
 ;; business -- its -newGame resets that itself, after this.

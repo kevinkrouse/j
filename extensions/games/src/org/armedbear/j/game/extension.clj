@@ -10,6 +10,7 @@
    :name org.armedbear.j.game.GamesExtension
    :implements [org.armedbear.j.extension.Extension])
   (:require [org.armedbear.j.game.registry :as registry]
+            [org.armedbear.j.game.minesweeper.buffer]
             [org.armedbear.j.game.sudoku.buffer]))
 
 (defn -getName [_]

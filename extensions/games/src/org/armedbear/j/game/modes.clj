@@ -10,6 +10,7 @@
    :name org.armedbear.j.game.GamesModes
    :implements [org.armedbear.j.extension.ModeProvider])
   (:require [org.armedbear.j.game.registry :as registry]
+            [org.armedbear.j.game.minesweeper.buffer]
             [org.armedbear.j.game.sudoku.buffer])
   (:import [java.util.function IntFunction]
            [org.armedbear.j.extension ModeDescriptor]
