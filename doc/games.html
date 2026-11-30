@@ -19,7 +19,7 @@
 
 <p>
   J ships a <a href="extensions.html">games extension</a> that adds
-  playable games. The first is <b>sudoku</b>.
+  playable games: <b>sudoku</b> and <b>minesweeper</b>.
 </p>
 
 <h2>Sudoku</h2>
@@ -111,6 +111,73 @@ the current game has progress.</dd>
   <code>SudokuMode.color.digit1</code> through
   <code>SudokuMode.color.digit9</code> for the entered digits, and
   <code>SudokuMode.color.given</code> for the clues.
+</p>
+
+<h2>Minesweeper</h2>
+
+<p>
+  Type <code>:minesweeper</code> to start a game on the beginner
+  difficulty, or name a size to pick one:
+</p>
+
+<pre>
+:minesweeper beginner      9 x 9, 10 mines
+:minesweeper intermediate  16 x 16, 40 mines
+:minesweeper expert        16 x 30, 99 mines
+</pre>
+
+<p>
+  The board is drawn in its own read-only buffer: one character per
+  cell, unrevealed cells as <code>&#9632;</code>, a flagged cell as a
+  bold red <code>F</code>. Reveal a cell and it shows its number &mdash;
+  how many mines touch it &mdash; or a <code>&middot;</code> if it touches
+  none, in which case its neighbors open too, and their zero neighbors in
+  turn. The first reveal is always safe: the mines are placed only after
+  it, never on the clicked cell or its neighbors. Reveal every safe cell
+  to win; reveal a mine and the game ends, showing every mine as
+  <code>*</code> and the one you stepped on on a red ground. There is no
+  undo: a reveal is the bet, and undoing a cascade would undo luck.
+</p>
+
+<dl>
+<dt><code>&larr; &darr; &uarr; &rarr;</code> or <code>h j k l</code></dt>
+<dd><b>minesweeperLeft</b>, ...: move the cursor cell (clamps at the
+edges).</dd>
+<dt><code>Space</code> or <code>Enter</code></dt>
+<dd><b>minesweeperReveal</b>: reveal the cursor cell, cascading on a
+zero.</dd>
+<dt><code>f</code></dt>
+<dd><b>minesweeperFlag</b>: toggle a flag on an unrevealed cell: your
+claim that it holds a mine. A flagged cell cannot be revealed.</dd>
+<dt><code>c</code></dt>
+<dd><b>minesweeperChord</b>: chord the cursor cell: if a revealed number
+has exactly that many flagged neighbors, reveal all its other neighbors.
+That is where a wrong flag can still lose the game.</dd>
+<dt><code>n</code></dt>
+<dd><b>minesweeperNew</b>: a new game at the same size; asks first if
+the current game has progress.</dd>
+<dt><code>?</code></dt>
+<dd><b>minesweeperHelp</b>: open the help popup.</dd>
+</dl>
+
+<p>
+  The status line counts the flags left &mdash; the mine count minus the
+  flags you have placed &mdash; and ends the game with
+  <b>cleared!</b> or <b>boom!</b>. Like sudoku, the game is saved after
+  every move under j's state directory (normally
+  <code>~/.local/state/j/games/minesweeper/game.edn</code>; see
+  <a href="filelocations.html">Where J Keeps Its Files</a>) and resumed
+  by <code>:minesweeper</code>; a blown or cleared board is not kept.
+  The clock runs while the game is open and stops when it ends; only a
+  cleared board records a best time for its size.
+</p>
+
+<p>
+  The number colors are the classic minesweeper faces &mdash; 1 blue, 2
+  green, 3 red, 4 navy, 5 maroon, 6 cyan, 7 black, 8 gray &mdash; with
+  light and dark variants picked from the theme's background. A theme
+  may set any of them outright: <code>MinesweeperMode.color.digit1</code>
+  through <code>MinesweeperMode.color.digit8</code>.
 </p>
 
 </body>

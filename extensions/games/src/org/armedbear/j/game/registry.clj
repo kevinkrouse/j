@@ -16,7 +16,11 @@
 ;;   :keys          [keymap] -- binds the game's whole keymap
 ;;   :new-game      [arg] -> a fresh game map
 ;;   :parse-arg     [string] -> the setting, or nil
-;;   :solved?       [game] -> truthy when the game is over
+;;   :finished?     [game] -> truthy when the game is over, won or lost;
+;;                  the clock stops and finish runs
+;;   :won?          [game] -> truthy when it ended by winning; only then
+;;                  is :record-best called (a game that cannot lose, like
+;;                  sudoku, answers the same as :finished?)
 ;;   :in-progress?  [game] -> truthy when there is progress to lose
 ;;   :render        [game] -> {:lines :status :cell-pos}
 ;;   :save / :load  persist the game map (load: nil when none)

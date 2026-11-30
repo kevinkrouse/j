@@ -120,4 +120,55 @@ public class ModeWiringTest {
         assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_BACK_SPACE, 0), "Backspace bound");
         assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_DELETE, 0), "Delete bound");
     }
+
+    @Test
+    public void theExtensionRegistersTheMinesweeperCommands() {
+        loadGames();
+        Command ms = CommandTable.getCommand("minesweeper");
+        assertNotNull(ms, "minesweeper registered");
+        assertTrue(ms.takesNoArgument(), "minesweeper takes no argument");
+        assertTrue(ms.takesArgument(), "minesweeper takes a difficulty");
+        for (String name : new String[] {
+            "minesweeperReveal",
+            "minesweeperFlag",
+            "minesweeperChord",
+            "minesweeperNew",
+            "minesweeperLeft",
+            "minesweeperRight",
+            "minesweeperUp",
+            "minesweeperDown",
+            "minesweeperHelp" }) {
+            assertNotNull(CommandTable.getCommand(name), name + " registered");
+        }
+    }
+
+    @Test
+    public void theMinesweeperModeRegistersUnderItsName() {
+        loadGames();
+        Mode mode = ModeList.getInstance().getModeFromModeName("Minesweeper");
+        assertNotNull(mode, "Minesweeper mode registered");
+        assertEquals("Minesweeper", mode.getDisplayName());
+        assertEquals("GameMode", mode.getClass().getSimpleName());
+    }
+
+    @Test
+    public void theMinesweeperKeyMapBindsItsKeys() {
+        loadGames();
+        Mode mode = ModeList.getInstance().getModeFromModeName("Minesweeper");
+        assertNotNull(mode);
+        KeyMap km = mode.getKeyMap();
+        assertNotNull(km);
+        for (char c : "hjklfcn?".toCharArray()) {
+            assertNotNull(km.lookup(c, 0, 0), "key " + c + " bound");
+        }
+        // There is no undo in minesweeper: a reveal is the bet.
+        assertEquals(null, km.lookup('u', 0, 0), "u is not bound");
+        assertEquals(null, km.lookup('r', 0, 0), "r is not bound");
+        assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_UP, 0), "Up bound");
+        assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_DOWN, 0), "Down bound");
+        assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_LEFT, 0), "Left bound");
+        assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_RIGHT, 0), "Right bound");
+        assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_SPACE, 0), "Space bound");
+        assertNotNull(km.lookup((char) 0, java.awt.event.KeyEvent.VK_ENTER, 0), "Enter bound");
+    }
 }
