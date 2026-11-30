@@ -20,9 +20,6 @@
 package org.armedbear.j.mode.clojure;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import org.armedbear.j.AbstractMode;
 import org.armedbear.j.Buffer;
@@ -41,6 +38,8 @@ import org.armedbear.j.Property;
 import org.armedbear.j.ReadlineCommands;
 import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SyntaxIterator;
+import org.armedbear.j.extension.clojure.ClojureCompletionContext;
+import org.armedbear.j.extension.clojure.ClojureCompletions;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 import org.armedbear.j.extension.clojure.ClojureReplCommands;
 
@@ -62,6 +61,7 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     private ClojureReplMode(int id) {
         super(id, NAME);
         ReadlineCommands.bind(insertKeyMap);
+        insertKeyMap.mapKey(java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.CTRL_MASK, "completeAtPoint");
         ReadlineCommands.bind(rawInsertKeyMap);
         rawInsertKeyMap.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "replEof");
         setProperty(Property.INDENT_SIZE, 2);
@@ -91,12 +91,17 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
 
     @Override
     public CompletionRequest getCompletionRequest(Editor editor) {
-        if (!(editor.getBuffer() instanceof ClojureReplBuffer repl) || !repl.hasLiveInput())
+        if (!(editor.getBuffer() instanceof ClojureReplBuffer repl) || !repl.hasLiveInput()
+                || repl.inputMode() != ClojureReplBuffer.InputMode.CODE)
             return null;
         ClojureReplSourceView view = repl.sourceView();
         if (view == null)
             return null;
         Position dot = editor.getDot();
+        if (dot == null || editor.getMark() != null || repl.isBusy() || repl.isReadOnly()
+                || dot.getOffset() > dot.getLine().length()
+                || editor.getDisplay().getAbsoluteCaretCol() != repl.getCol(dot.getLine(), dot.getOffset()))
+            return null;
         int sourceLine = repl.sourceLineIndexOf(dot.getLine());
         if (sourceLine < 0)
             return null;
@@ -108,18 +113,19 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         if (prefix.isEmpty())
             return null;
         return new CompletionRequest(view.index().source().text(0, view.index().length()),
-                view.revision(), sourceOffset, prefix, Map.of("project", repl.projectKey()));
+                view.revision(), sourceOffset, prefix, ClojureCompletionContext.replContext(repl));
     }
 
     @Override
     public CompletionStage<List<CompletionCandidate>> getCompletions(
             CompletionRequest request, CancellationToken cancellation) {
-        return CompletableFuture.completedFuture(List.of());
+        return ClojureCompletions.complete(request, cancellation);
     }
 
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
         ReadlineCommands.bind(km);
+        km.mapKey(java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.CTRL_MASK, "completeAtPoint");
         km.mapKey(java.awt.event.KeyEvent.VK_ENTER, 0, "replEnter");
         km.mapKey(java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.CTRL_MASK, "replNewline");
         km.mapKey(java.awt.event.KeyEvent.VK_J, java.awt.event.KeyEvent.CTRL_MASK, "replNewline");
@@ -244,6 +250,29 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     @Override
     public String getCommentStart() {
         return "; ";
+    }
+
+    /**
+     * Reader semantics, as in {@link ClojureMode}: everything but whitespace,
+     * commas, delimiters and reader macros continues a symbol. The completion
+     * controller refreshes the popup only on identifier characters, and word
+     * motions in the input should agree with the reader.
+     */
+    @Override
+    public boolean isIdentifierStart(char c) {
+        return !ClojureLexicon.isTerminating(c);
+    }
+
+    @Override
+    public boolean isIdentifierPart(char c) {
+        return isIdentifierStart(c);
+    }
+
+    @Override
+    public boolean isIdentifierPart(int codePoint) {
+        return Character.isValidCodePoint(codePoint) && (codePoint < 0xd800 || codePoint > 0xdfff)
+                && (Character.isBmpCodePoint(codePoint) ? isIdentifierPart((char) codePoint)
+                        : !Character.isWhitespace(codePoint));
     }
 
     @Override

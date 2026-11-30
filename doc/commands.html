@@ -1112,8 +1112,12 @@ positions do not offer language completion.
 Java mode initially offers keywords and identifiers from the current buffer,
 excluding comments and literals. Completion is unavailable in Java comments
 and literals. The provider does not resolve types, library members or imports.
+<p>
+<a href="mode-clojure.html#completion">Clojure completion</a> offers identifiers
+from source or live REPL code and queries an already existing namespace
+when the connected tooling session supports completion.
 <br><br>
-<b>Default key mapping:</b> Ctrl Space in Java mode
+<b>Default key mapping:</b> Ctrl Space in Java mode, Clojure source and Clojure REPL code
 </dd></dl>
 
 <a name="copyRegion">copyRegion</a><dl><dd>

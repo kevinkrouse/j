@@ -115,9 +115,14 @@ final class ClojureIndexProvider implements Buffer.Follower, AutoCloseable {
         }
     }
 
+    Snapshot currentSnapshot() {
+        Snapshot snapshot = published;
+        return snapshot != null && snapshot.isCurrent() ? snapshot : null;
+    }
+
     Snapshot index() {
-        Snapshot current = published;
-        if (current != null && current.isCurrent())
+        Snapshot current = currentSnapshot();
+        if (current != null)
             return current;
         try {
             Capture capture = capture();

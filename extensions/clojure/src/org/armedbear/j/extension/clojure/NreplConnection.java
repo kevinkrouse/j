@@ -61,6 +61,7 @@ public final class NreplConnection implements AutoCloseable {
         final boolean cleanup;
         boolean sent;
         boolean terminal;
+        volatile boolean abandoned;
         String allocatedSession;
 
         Pending(Request request, Map<String, Object> message, Consumer<Message> response, boolean cleanup) {
@@ -183,6 +184,28 @@ public final class NreplConnection implements AutoCloseable {
         if (failure != null)
             request.future.completeExceptionally(failure);
         return request;
+    }
+
+    /** Forget a cancelled read-only request. An interrupt is best effort and needs no tracked reply. */
+    void abandon(String id, boolean mayInterrupt) {
+        Pending item;
+        synchronized (lock) {
+            if (state != State.CONNECTED || stopping)
+                return;
+            item = pending.get(id);
+            if (item == null || item.terminal)
+                return;
+            pending.remove(id);
+            item.abandoned = true;
+            if (!item.sent)
+                writes.remove(item);
+            else if (mayInterrupt && writes.remainingCapacity() > CONTROL_RESERVE) {
+                Request control = newRequest();
+                writes.offer(new Pending(control, Map.of("op", "interrupt", "id", control.id(),
+                        "session", item.message.get("session"), "interrupt-id", id), null, false));
+            }
+        }
+        item.request.future.cancel(false);
     }
 
     Request rejected(IOException reason) {
@@ -323,7 +346,7 @@ public final class NreplConnection implements AutoCloseable {
                 synchronized (lock) {
                     if (stopping)
                         return;
-                    if (state == State.CLOSED && !item.cleanup)
+                    if (item.abandoned || state == State.CLOSED && !item.cleanup)
                         continue;
                     item.sent = true;
                 }
@@ -455,7 +478,7 @@ public final class NreplConnection implements AutoCloseable {
             if (mismatch)
                 journal.diagnostic(connectionId, "Ignored response whose ID and session disagree");
             call(messages, message);
-            if (state != State.CLOSED && item != null && (!item.terminal || terminal) && item.response != null)
+            if (state != State.CLOSED && item != null && !item.abandoned && (!item.terminal || terminal) && item.response != null)
                 call(item.response, message);
         }
     }

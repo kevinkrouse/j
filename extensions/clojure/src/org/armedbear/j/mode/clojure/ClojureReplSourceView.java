@@ -290,20 +290,8 @@ public final class ClojureReplSourceView {
         return org.armedbear.j.LexicalContext.NEUTRAL;
     }
 
-    /**
-     * The identifier text ending at the given source offset, for completion.
-     * Uses the reader index: the token ending exactly at the offset, if it is a
-     * symbol/keyword/identifier token. Returns the empty string when the caret
-     * does not sit at the end of an identifier.
-     */
+    /** The eligible reader token's prefix, including when the caret is inside the token. */
     public String identifierPrefix(int sourceOffset) {
-        ClojureToken token = index.tokenEndingAt(sourceOffset);
-        if (token == null)
-            return "";
-        ClojureTokenRole role = token.role();
-        if (role != ClojureTokenRole.SYMBOL && role != ClojureTokenRole.QUALIFIED_SYMBOL
-                && role != ClojureTokenRole.KEYWORD)
-            return "";
-        return index.source().text(token.start(), token.end());
+        return ClojureCompletionCapture.prefix(index, sourceOffset);
     }
 }

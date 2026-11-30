@@ -24,8 +24,12 @@ import static org.armedbear.j.Constants.*;
 
 import java.awt.event.KeyEvent;
 import java.util.List;
+import java.util.concurrent.CompletionStage;
 import org.armedbear.j.AbstractMode;
 import org.armedbear.j.Buffer;
+import org.armedbear.j.CancellationToken;
+import org.armedbear.j.CompletionCandidate;
+import org.armedbear.j.CompletionRequest;
 import org.armedbear.j.Editor;
 import org.armedbear.j.Expression;
 import org.armedbear.j.Formatter;
@@ -235,7 +239,29 @@ public final class ClojureMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean supportsCompletions() {
+        return true;
+    }
+
+    /**
+     * Captures the reader prefix, governing namespace and the source path on
+     * the EDT; the completion worker resolves the project from the path.
+     * Null when the caret is not at a completable reader token.
+     */
+    @Override
+    public CompletionRequest getCompletionRequest(Editor editor) {
+        return ClojureCompletionCapture.source(editor);
+    }
+
+    @Override
+    public CompletionStage<List<CompletionCandidate>> getCompletions(
+            CompletionRequest request, CancellationToken cancellation) {
+        return org.armedbear.j.extension.clojure.ClojureCompletions.complete(request, cancellation);
+    }
+
+    @Override
     protected void setKeyMapDefaults(KeyMap km) {
+        km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK, "completeAtPoint");
         km.mapKey(KeyEvent.VK_F, CTRL_MASK | ALT_MASK, "forwardSexp");
         km.mapKey(KeyEvent.VK_B, CTRL_MASK | ALT_MASK, "backwardSexp");
         km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK | ALT_MASK, "markSexp");

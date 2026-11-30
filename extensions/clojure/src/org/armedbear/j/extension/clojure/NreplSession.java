@@ -15,9 +15,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import org.armedbear.j.CancellationToken;
+import org.armedbear.j.CompletionCandidate;
+import org.armedbear.j.CompletionCommands;
 
 /** Clojure user/tooling sessions and namespace policy over the nREPL connection API. */
 public final class NreplSession implements AutoCloseable {
@@ -46,6 +51,15 @@ public final class NreplSession implements AutoCloseable {
         }
     }
 
+    /** The completion target namespace does not exist on the runtime; completion stays local. */
+    public static final class MissingCompletionNamespace extends IOException {
+        public MissingCompletionNamespace(String namespace) {
+            super(namespace + ": namespace not found");
+        }
+    }
+
+    private static final class StaleCompletionRoute extends IOException {}
+
     public static final class Request {
         private final String id;
         private final String sessionId;
@@ -70,7 +84,7 @@ public final class NreplSession implements AutoCloseable {
         public CompletionStage<Reply> result() { return result; }
     }
 
-    private enum Operation { CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT }
+    private enum Operation { CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION }
 
     private static final class Peer {
         final Role role;
@@ -102,12 +116,14 @@ public final class NreplSession implements AutoCloseable {
         String exception;
         boolean error;
         boolean interrupted;
+        boolean missingNamespace;
         Set<String> status = Set.of();
         // Dispatch order for a request whose reply may set the persistent
         // namespace; an older reply never overwrites a newer observation.
         long seq = -1;
         final StringBuilder stderr; // namespace setup only: the tail of this request's err stream
         boolean stderrTruncated;
+        List<Object> completionItems; // completion only: candidates streamed by reply messages
 
         Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup) {
             this.role = role;
@@ -142,19 +158,43 @@ public final class NreplSession implements AutoCloseable {
         }
 
         Reply reply() {
-            Map<String, Object> data = control == null ? Map.of() : control;
-            if (stderr != null && !stderr.isEmpty()) {
-                data = new HashMap<>(data);
-                data.put("err", (stderrTruncated ? "\u2026" : "") + stderr);
+            Map<String, Object> data = control == null ? new HashMap<>() : new HashMap<>(control);
+            if (missingNamespace && !status.contains("namespace-not-found")) {
+                var combined = new HashSet<>(status);
+                combined.add("namespace-not-found");
+                status = Set.copyOf(combined);
             }
+            if (completionItems != null)
+                data.put("completions", List.copyOf(completionItems));
+            if (stderr != null && !stderr.isEmpty())
+                data.put("err", (stderrTruncated ? "\u2026" : "") + stderr);
             return new Reply(status, data, value, exception, error, interrupted);
         }
 
-        boolean internal() { return operation == Operation.CLONE || operation == Operation.DESCRIBE || operation == Operation.MIDDLEWARE; }
+        boolean internal() {
+            return operation == Operation.CLONE || operation == Operation.DESCRIBE || operation == Operation.MIDDLEWARE
+                    || operation == Operation.PROBE || operation == Operation.COMPLETION;
+        }
+
+        /** Completion replies stream their candidates in one or more messages; keep them bounded. */
+        void completions(Object value) {
+            if (!(value instanceof List<?> values))
+                return;
+            if (completionItems == null)
+                completionItems = new ArrayList<>();
+            for (Object item : values) {
+                if (completionItems.size() >= COMPLETION_ITEMS_LIMIT)
+                    return;
+                completionItems.add(item);
+            }
+        }
     }
 
     /** The stderr a namespace setup reply keeps to explain a failure; the stream itself is unbounded. */
     static final int SETUP_STDERR_LIMIT = 4096;
+
+    /** The most completion candidates kept, however many messages a server streams them in. */
+    static final int COMPLETION_ITEMS_LIMIT = 2048;
 
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private final Object lock = new Object();
@@ -322,6 +362,18 @@ public final class NreplSession implements AutoCloseable {
 
     public Optional<String> namespace(Role role) {
         synchronized (lock) { return Optional.ofNullable(peers.get(Objects.requireNonNull(role)).namespace); }
+    }
+
+    record CompletionRoute(String toolingId, String userNamespace) {}
+
+    /** Capture both dialects, namespace and tooling generation under the peer lock. */
+    CompletionRoute completionRoute() {
+        synchronized (lock) {
+            Peer user = peers.get(Role.USER), tooling = peers.get(Role.TOOLING);
+            return state == State.READY && !toolingPending && toolingUnavailable == null
+                    && user.dialect == Dialect.CLJ && tooling.dialect == Dialect.CLJ && tooling.id != null
+                    ? new CompletionRoute(tooling.id, user.namespace) : null;
+        }
     }
 
     public boolean inputWaiting(Role role) {
@@ -539,6 +591,186 @@ public final class NreplSession implements AutoCloseable {
         return send(role, Operation.STDIN, message, false);
     }
 
+    /**
+     * Remote prefix completion on the tooling session {@code expectedToolingId}
+     * names, in {@code namespace}. The advertised-op preference is CIDER's
+     * modern {@code cider/complete}, then legacy {@code complete}, then bare
+     * nREPL {@code completions}; none advertised fails the stage with
+     * {@link CompletionCommands.Unavailable} so the caller can report the
+     * missing feature. Before any completion is sent, the namespace's existence
+     * is checked by evaluating the literal {@code true} with an explicit
+     * {@code ns} on that same tooling session: read-only, it never requires,
+     * initializes, or executes source, never creates the namespace, never moves
+     * the session's persistent namespace, and never reclassifies a dialect.
+     * A missing namespace fails the stage with {@link MissingCompletionNamespace}
+     * — a bare {@code completions} server answers from {@code user} instead,
+     * which would silently complete the wrong namespace. A stale or replaced
+     * tooling ID, a tooling session still starting or unavailable, or a USER or
+     * TOOLING dialect that is not CLJ completes with no candidates: local
+     * results stand and nothing is sent. The completion always targets the
+     * probed session object itself, never a replacement. Cancellation settles
+     * the stage with {@link CancellationException}, interrupts the in-flight
+     * request best-effort, and ignores its late replies.
+     */
+    public CompletionStage<List<CompletionCandidate>> complete(String expectedToolingId, String namespace,
+            String prefix, CancellationToken token) {
+        Objects.requireNonNull(expectedToolingId);
+        Objects.requireNonNull(namespace);
+        Objects.requireNonNull(prefix);
+        Objects.requireNonNull(token);
+        CompletableFuture<List<CompletionCandidate>> stage = new CompletableFuture<>();
+        if (token.isCancelled()) {
+            stage.cancel(false);
+            return stage.minimalCompletionStage();
+        }
+        Peer peer;
+        String operation;
+        boolean canInterrupt;
+        synchronized (lock) {
+            Peer tooling = peers.get(Role.TOOLING);
+            if (completionRoute() == null || !expectedToolingId.equals(tooling.id))
+                return CompletableFuture.completedStage(List.of());
+            operation = completionOperation(tooling.capabilities);
+            if (operation == null)
+                return CompletableFuture.failedStage(new CompletionCommands.Unavailable(
+                        "Server does not advertise a completion operation"));
+            peer = tooling;
+            canInterrupt = peer.capabilities.contains("interrupt");
+        }
+        AtomicReference<Request> inFlight = new AtomicReference<>();
+        Runnable cancel = () -> {
+            if (!stage.cancel(false))
+                return;
+            Request request;
+            synchronized (inFlight) {
+                request = inFlight.get();
+            }
+            if (request != null)
+                connection.abandon(request.id(), canInterrupt);
+        };
+        AutoCloseable unsubscribe = token.onCancel(cancel);
+        Request probe;
+        synchronized (inFlight) {
+            if (stage.isCancelled()) {
+                closeQuietly(unsubscribe);
+                return stage.minimalCompletionStage();
+            }
+            Map<String, Object> message = message("eval");
+            message.put("code", "true");
+            message.put("ns", namespace);
+            probe = send(Role.TOOLING, Operation.PROBE, message, false, false, false, false, peer, -1);
+            inFlight.set(probe);
+        }
+        probe.result().whenComplete((reply, failure) -> {
+            if (failure != null) {
+                failCompletion(stage, unsubscribe, unwrap(failure));
+                return;
+            }
+            if (stage.isCancelled()) {
+                closeQuietly(unsubscribe);
+                return;
+            }
+            if (reply.status().contains("namespace-not-found")) {
+                failCompletion(stage, unsubscribe, new MissingCompletionNamespace(namespace));
+                return;
+            }
+            if (reply.interrupted() || reply.error() || !"true".equals(reply.value())) {
+                failCompletion(stage, unsubscribe, new IOException(namespace + ": the namespace existence check failed"));
+                return;
+            }
+            Request completion;
+            synchronized (inFlight) {
+                if (stage.isCancelled()) {
+                    closeQuietly(unsubscribe);
+                    return;
+                }
+                completion = send(Role.TOOLING, Operation.COMPLETION,
+                        completionMessage(operation, namespace, prefix), false, false, false, false, peer, -1);
+                inFlight.set(completion);
+            }
+            completion.result().whenComplete((answer, completionFailure) -> {
+                if (completionFailure != null)
+                    failCompletion(stage, unsubscribe, unwrap(completionFailure));
+                else if (answer.status().contains("namespace-not-found"))
+                    failCompletion(stage, unsubscribe, new MissingCompletionNamespace(namespace));
+                else if (answer.interrupted() || answer.error())
+                    failCompletion(stage, unsubscribe, new IOException(namespace + ": completion failed"));
+                else {
+                    stage.complete(candidates(answer.data().get("completions")));
+                    closeQuietly(unsubscribe);
+                }
+            });
+        });
+        return stage.minimalCompletionStage();
+    }
+
+    /** The advertised completion op to use, or null when the server offers none. */
+    private static String completionOperation(Set<String> capabilities) {
+        if (capabilities.contains("cider/complete"))
+            return "cider/complete";
+        if (capabilities.contains("complete"))
+            return "complete";
+        if (capabilities.contains("completions"))
+            return "completions";
+        return null;
+    }
+
+    /**
+     * The minimal supported request fields for each op: the modern and bare ops
+     * name the prefix {@code prefix}; the legacy CIDER op names it
+     * {@code symbol}, the key even the oldest servers read. {@code ns} is never
+     * omitted — without it a bare server completes from the session's current
+     * namespace, usually {@code user}.
+     */
+    private static Map<String, Object> completionMessage(String operation, String namespace, String prefix) {
+        Map<String, Object> message = message(operation);
+        message.put(operation.equals("complete") ? "symbol" : "prefix", prefix);
+        message.put("ns", namespace);
+        return message;
+    }
+
+    /** Candidates in first-seen order, deduplicated, bounded, malformed entries dropped. */
+    private static List<CompletionCandidate> candidates(Object completions) {
+        if (!(completions instanceof List<?> items))
+            return List.of();
+        LinkedHashMap<String, CompletionCandidate> unique = new LinkedHashMap<>();
+        for (Object item : items) {
+            String text = null, type = null, from = null;
+            if (item instanceof Map<?, ?> candidate) {
+                if (candidate.get("candidate") instanceof String name)
+                    text = name;
+                if (candidate.get("type") instanceof String kind)
+                    type = kind;
+                if (candidate.get("ns") instanceof String namespace)
+                    from = namespace;
+            } else if (item instanceof String name)
+                text = name;
+            if (text == null || text.isEmpty() || text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0)
+                continue;
+            if (unique.size() >= COMPLETION_ITEMS_LIMIT)
+                break;
+            String detail = type != null && !type.isEmpty() ? type : from == null ? "" : from;
+            unique.putIfAbsent(text, new CompletionCandidate(text, detail));
+        }
+        return List.copyOf(unique.values());
+    }
+
+    private static void failCompletion(CompletableFuture<List<CompletionCandidate>> stage, AutoCloseable unsubscribe,
+            Throwable failure) {
+        if (failure instanceof StaleCompletionRoute)
+            stage.complete(List.of());
+        else
+            stage.completeExceptionally(failure);
+        closeQuietly(unsubscribe);
+    }
+
+    private static void closeQuietly(AutoCloseable closeable) {
+        try {
+            closeable.close();
+        }
+        catch (Exception ignored) { }
+    }
+
     private static Map<String, Object> message(String operation) {
         Map<String, Object> message = new LinkedHashMap<>();
         message.put("op", operation);
@@ -593,6 +825,9 @@ public final class NreplSession implements AutoCloseable {
                 failure = new IOException("nREPL session is closed");
             else if (!internal && state != State.READY)
                 failure = new IOException("nREPL handshake is not complete");
+            else if ((operation == Operation.PROBE || operation == Operation.COMPLETION)
+                    && (target != current || completionRoute() == null))
+                failure = new StaleCompletionRoute();
             else if (target != null && target != current)
                 failure = new IOException("nREPL session was retired");
             else if (!internal && role == Role.TOOLING && (operation == Operation.EVAL || operation == Operation.LOAD)
@@ -615,6 +850,8 @@ public final class NreplSession implements AutoCloseable {
                 if (raw.accepted()) {
                     sessionId = (String) message.get("session");
                     outstanding.put(raw.id(), item);
+                    // A completion probe or query is read-only: it cannot switch the
+                    // evaluator, so it never invalidates the session's verification.
                     if ((operation == Operation.EVAL || operation == Operation.LOAD)
                             && switchCapable() && peer.dialect != Dialect.UNKNOWN) {
                         // A declaration lasts only until the next request that
@@ -859,6 +1096,8 @@ public final class NreplSession implements AutoCloseable {
                     return;
                 Peer peer = item.peer;
                 item.status = message.status();
+                if (item.operation == Operation.PROBE || item.operation == Operation.COMPLETION)
+                    item.missingNamespace |= message.status().contains("namespace-not-found");
                 if (item.stderr != null && fields.get("err") instanceof String err)
                     item.stderr(err);
                 if (item.operation == Operation.CLONE) {
@@ -893,6 +1132,8 @@ public final class NreplSession implements AutoCloseable {
                     }
                 } else if (item.operation == Operation.MIDDLEWARE) {
                     item.control("middleware", fields.get("middleware"));
+                } else if (item.operation == Operation.COMPLETION) {
+                    item.completions(fields.get("completions"));
                 } else if (namespace != null && item.operation == Operation.EVAL) {
                     observed = namespace;
                     persistent = !item.explicitNamespace && observe(peer, item, namespace);

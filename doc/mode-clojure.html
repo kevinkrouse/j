@@ -34,6 +34,22 @@ tag picker, and Ctrl Shift L lists local tags. Generate project tags with
 Files ending in <code>.edn</code> use a separate
 <a href="mode-edn.html">EDN mode</a> with data-only highlighting and indentation.
 
+<h3><a name="completion">Completion</a></h3>
+<p>
+Use Ctrl Space or <code>completeAtPoint</code> on a symbol in a source buffer
+or the live REPL code input. Tab or Enter accepts a candidate; Escape
+returns to editing. Raw stdin and the REPL transcript are not code input.
+<p>
+Completion offers matching identifiers from the current source even when
+disconnected. For a connected Clojure project it also queries the tooling
+session in the namespace at the caret, using the advertised
+<code>cider/complete</code>, <code>complete</code> or <code>completions</code>
+operation. A file without an <code>ns</code> declaration uses the project's
+known REPL namespace. ClojureScript files and unverified sessions use only
+local candidates. Completion never evaluates the buffer or loads its dependencies.
+If the namespace is missing, use <code>cljInitializeNamespace</code> explicitly
+before requesting runtime candidates.
+
 <h3><a name="expressions">Expression Motions</a></h3>
 <p>
 Expression commands use the formatter's incremental reader index. Lists,

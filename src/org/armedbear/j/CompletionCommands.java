@@ -9,6 +9,7 @@ import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,38 @@ import javax.swing.undo.CompoundEdit;
 /** Explicit, asynchronous prefix completion shared by language modes. */
 public final class CompletionCommands {
     private CompletionCommands() {}
+
+    /** An expected provider refusal with actionable, user-facing text (not a server diagnostic). */
+    public static final class Unavailable extends RuntimeException {
+        public Unavailable(String message) {
+            super(message);
+        }
+
+        private void report(Editor editor, CompletionRequest request) {
+            Display display = editor.getDisplay();
+            if (display.getClientProperty(Notice.class) instanceof Notice last
+                    && last.matches(editor, request) && getMessage().equals(last.message()))
+                return;
+            display.putClientProperty(Notice.class, new Notice(new WeakReference<>(editor.getBuffer()),
+                    request.revision(), request.caretOffset(), request.context(), getMessage()));
+            editor.status(getMessage());
+        }
+    }
+
+    // Per display; do not retain a closed buffer or its captured source text.
+    private record Notice(WeakReference<Buffer> buffer, long revision, int caret,
+            Map<String, String> context, String message) {
+        boolean matches(Editor editor, CompletionRequest request) {
+            return buffer.get() == editor.getBuffer() && revision == request.revision()
+                    && caret == request.caretOffset() && context.equals(request.context());
+        }
+    }
+
+    private static Throwable providerFailure(Throwable error) {
+        while (error instanceof java.util.concurrent.CompletionException && error.getCause() != null)
+            error = error.getCause();
+        return error;
+    }
 
     /** An accepted completion, replayed literally without consulting a provider. */
     public record PrefixReplacement(int prefixLength, int suffixLength, String text) {
@@ -159,6 +192,10 @@ public final class CompletionCommands {
         }
         editor.closeCaretPopup();
         CompletionRequest request = editor.getMode().getCompletionRequest(editor);
+        Display display = editor.getDisplay();
+        if (display.getClientProperty(Notice.class) instanceof Notice notice
+                && (request == null || !notice.matches(editor, request)))
+            display.putClientProperty(Notice.class, null);
         if (request == null) {
             editor.status("No completion here");
             return;
@@ -348,8 +385,13 @@ public final class CompletionCommands {
                                 }
                                 if (error != null) {
                                     editor.closeCaretPopup();
-                                    editor.status("Completion failed");
+                                    Throwable failure = providerFailure(error);
+                                    if (failure instanceof Unavailable unavailable)
+                                        unavailable.report(editor, request);
+                                    else if (!(failure instanceof java.util.concurrent.CancellationException))
+                                        editor.status("Completion failed");
                                 } else {
+                                    editor.getDisplay().putClientProperty(Notice.class, null);
                                     candidates = copied;
                                     filter();
                                     if (model.isEmpty()) {

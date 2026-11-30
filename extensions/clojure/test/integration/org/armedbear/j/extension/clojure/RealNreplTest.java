@@ -4,6 +4,8 @@ package org.armedbear.j.extension.clojure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -12,10 +14,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import org.armedbear.j.CancellationToken;
 import org.armedbear.j.extension.clojure.NreplSession.Evaluation;
 import org.armedbear.j.extension.clojure.NreplSession.Event;
 import org.armedbear.j.extension.clojure.NreplSession.Kind;
@@ -83,6 +87,27 @@ public class RealNreplTest {
         assertFalse(value(eval(Role.USER, "(in-ns 'app.core)", null)).error());
         assertEquals("app.core", session.namespace(Role.USER).orElseThrow());
         assertEquals("app.core", value(eval(Role.USER, "(ns-name *ns*)", null)).value());
+    }
+
+    @Test
+    void bareCompletionUsesTheRequestedNamespaceAndNeverCreatesAMissingOne() throws Exception {
+        String tooling = session.sessionId(Role.TOOLING).orElseThrow();
+        CancellationToken active = new CancellationToken() {
+            public boolean isCancelled() { return false; }
+            public AutoCloseable onCancel(Runnable callback) { return () -> {}; }
+        };
+        assertFalse(value(eval(Role.USER, "(def j-only-in-user 1)", null)).error());
+        var missing = assertThrows(ExecutionException.class,
+                () -> value(session.complete(tooling, "absent.core", "j-only-in-", active)));
+        assertInstanceOf(NreplSession.MissingCompletionNamespace.class, missing.getCause());
+        assertEquals("nil", value(eval(Role.USER, "(find-ns 'absent.core)", null)).value());
+
+        // A namespace can exist without its file ever having been loaded.
+        assertFalse(value(eval(Role.USER, "(intern (create-ns 'partial.core) 'j-only-in-partial 2)", null)).error());
+        var candidates = value(session.complete(tooling, "partial.core", "j-only-in-", active));
+        assertTrue(candidates.stream().anyMatch(c -> c.text().equals("j-only-in-partial")));
+        assertFalse(candidates.stream().anyMatch(c -> c.text().equals("j-only-in-user")));
+        assertEquals("user", value(eval(Role.USER, "(ns-name *ns*)", null)).value());
     }
 
     @Test

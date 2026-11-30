@@ -44,6 +44,14 @@ final class FakeNreplServer implements AutoCloseable {
     volatile boolean namespaceMetadata = true;
     volatile boolean acknowledgeClose = true;
     volatile boolean answerDescribe = true; // false leaves describe replies to the test
+    /** Namespaces the fake runtime knows; a scoped eval of one not listed answers namespace-not-found. */
+    volatile Set<String> namespaces = Set.of("user");
+    /** When true, eval answers itself (strict {@code :ns} like nREPL ≥1.0); false leaves replies to the test. */
+    volatile boolean answerEvals;
+    /** When true, completion ops answer immediately; false leaves every reply to the test. */
+    volatile boolean answerCompletions = true;
+    /** Candidates the automatic completion replies return, whatever the prefix or namespace. */
+    volatile List<Object> completionCandidates = List.of();
     private volatile Socket socket;
     private volatile OutputStream output;
     private volatile boolean closing;
@@ -100,6 +108,20 @@ final class FakeNreplServer implements AutoCloseable {
                     closedSessions.add((String) request.get("session"));
                     if (acknowledgeClose)
                         send(reply(request, Map.of("status", List.of("session-closed", "done"))));
+                } else if (op.equals("eval") && answerEvals) {
+                    String scoped = (String) request.get("ns");
+                    if (scoped != null && !namespaces.contains(scoped)) {
+                        send(reply(request, Map.of("status", List.of("error", "namespace-not-found", "done"), "ns", scoped)));
+                        continue;
+                    }
+                    Map<String, Object> answer = new HashMap<>();
+                    answer.put("value", "true");
+                    answer.put("status", List.of("done"));
+                    if (scoped != null)
+                        answer.put("ns", scoped);
+                    send(reply(request, answer));
+                } else if (answerCompletions && (op.equals("cider/complete") || op.equals("complete") || op.equals("completions"))) {
+                    send(reply(request, Map.of("completions", new ArrayList<>(completionCandidates), "status", List.of("done"))));
                 }
             }
         }
@@ -127,6 +149,24 @@ final class FakeNreplServer implements AutoCloseable {
         if (request == null)
             throw new AssertionError("Missing request; server failure=" + failure.get());
         return request;
+    }
+
+    /** The next request of any operation within the window, or null; nothing may have arrived. */
+    Map<String, Object> poll(long millis) throws InterruptedException {
+        return requests.poll(millis, TimeUnit.MILLISECONDS);
+    }
+
+    /** Fails when any non-handshake request arrives within the window; proves nothing more was sent. */
+    void assertQuiet(long millis) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+        while (true) {
+            Map<String, Object> request = requests.poll(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            if (request == null)
+                return;
+            String op = (String) request.get("op");
+            if (!op.equals("clone") && !op.equals("describe"))
+                throw new AssertionError("Unexpected " + op + " request: " + request);
+        }
     }
 
     Map<String, Object> next(String operation) throws Exception {

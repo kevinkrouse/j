@@ -27,7 +27,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
-| 5 | 5b — Clojure completion, eldoc, docs and navigation | Not started | Requires 5a, 1, 3 and 4a; macroexpansion/inspection follow lookup. |
+| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — slice 1 delivered | Source and REPL CODE completion work offline and with nREPL. Next: eldoc and documentation. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
 | 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
@@ -985,6 +985,20 @@ merely narrate the code, restate names or duplicate nearby documentation.
   after phase repairs, all 1,799 Clojure extension tests and all three
   real-server tests passed. Next: Phase 5b.
 
+- **5b slice 1 — completion:** Ctrl Space merges reader identifiers with an
+  advertised CIDER, legacy or bare nREPL completion op on the tooling session.
+  A scoped literal probe prevents bare nREPL from silently resolving a missing
+  namespace against `user`; the popup offers explicit initialization instead.
+  Source and REPL drives exercised remote-only candidates, prefix refresh and
+  missing-namespace guidance. Paired reviews drove fixes for cold reader work
+  on the EDT, stale project/tooling routes, repeated hints, split responses and
+  cancelled requests exhausting the shared transport. Disconnect during an
+  in-flight request remains a transport failure (Phase 3); the provider drops
+  retired results. A live connection losing only its eligible tooling route
+  returns no runtime candidates. The generic popup's
+  pre-existing recording of a rejected protected edit remains a P3; this slice
+  does not change replay or allow edits in the REPL transcript.
+
 
 ### Phase 1 work slices
 
@@ -1077,6 +1091,18 @@ phase-level two-review gate.
    run through `bb test`, covering temporary `:ns` bindings, persistent
    `in-ns`, namespace bootstrap, `read-line`/EOF and late future output;
    then the phase-level review.
+
+### Phase 5b work slices
+
+1. **Completion:** connect `completeAtPoint` to source and mapped REPL code,
+   with local identifiers, capability-negotiated tooling requests, captured
+   namespace/dialect and generation, cancellation and real-server acceptance.
+2. **Eldoc and documentation:** share read-only info/lookup resolution, add
+   debounced signature display and the explicit `cljDoc` help command.
+3. **Definition lookup:** local/cached hover links, asynchronous explicit
+   navigation and invalidation when the buffer or runtime changes.
+4. **Macroexpansion and inspection:** explicit commands, correct session
+   ownership and inspection history, then the phase-level review.
 
 ## What others do
 

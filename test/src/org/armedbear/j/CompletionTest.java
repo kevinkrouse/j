@@ -118,6 +118,26 @@ public class CompletionTest {
     }
 
     @Test
+    public void repeatedProviderHintDoesNotOverwriteStatusUntilTheContextChanges() throws Exception {
+        on(false);
+        String hint = "Initialize the namespace";
+        call().result().completeExceptionally(new CompletionCommands.Unavailable(hint));
+        edt(() -> {
+            assertEquals(hint, h.status());
+            h.editor().status("unrelated status");
+            h.keys("<F5>");
+        });
+        call().result().completeExceptionally(new CompletionCommands.Unavailable(hint));
+        edt(() -> {
+            assertEquals("unrelated status", h.status());
+            mode.namespace = "other";
+            h.keys("<F5>");
+        });
+        call().result().completeExceptionally(new CompletionCommands.Unavailable(hint));
+        edt(() -> assertEquals(hint, h.status()));
+    }
+
+    @Test
     public void acceptedCompletionRepeatsLiterallyWithoutCallingTheProvider() throws Exception {
         edt(() -> {
             h = EditorHarness.create("").mode(mode).vim();
