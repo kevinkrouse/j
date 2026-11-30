@@ -478,6 +478,9 @@ parks on the cell character), `:cell-style` (`:hidden :flag :boom :mine
 style to `digit<n>` exactly as sudoku's does), and `:status`
 ("Minesweeper beginner - 8 flags" while playing; " - cleared!" or
 " - boom!" at the end). The glue appends the clock and best-time note.
+The clock starts with the first reveal, not with the buffer: the spec's
+`:clock-starts?` is `in-progress?`, so a board that has only been
+flagged (or merely looked at) reads 0:00.
 
 Expert is 30 columns: 63 characters wide with the frame and the spaces
 between cells -- wide enough to matter on small windows, but j scrolls
@@ -725,7 +728,13 @@ Verified during the bridge probes; each is a real failure mode:
   Sudoku's tests must not move.~~
   Done: the spec contract splits; `finish` banks the clock either way
   and calls `:record-best` only on a win. Sudoku's spec aliases both
-  keys to `core/solved?`; its tests did not move.
+  keys to `core/solved?`; its tests did not move. A follow-up adds a
+  third clock key: `:clock-starts?` gates `start-clock` (minesweeper:
+  `in-progress?`, so the clock starts on the first reveal, not when
+  the buffer opens; sudoku: `(constantly true)`), and `refresh` offers
+  it after every command and fires `finish` on a `:finished?` board
+  once, tracked by an `:ended` flag -- so a board cleared by the very
+  first reveal records 0:00 even though the clock never ran.
 - ~~Pure `minesweeper/core` (presets, deferred mine placement with
   first-click safety, reveal/cascade, flag, chord, predicates) +
   `render` + `persist`, with their `clojure.test` suites.~~

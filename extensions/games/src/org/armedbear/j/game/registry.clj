@@ -17,7 +17,12 @@
 ;;   :new-game      [arg] -> a fresh game map
 ;;   :parse-arg     [string] -> the setting, or nil
 ;;   :finished?     [game] -> truthy when the game is over, won or lost;
-;;                  the clock stops and finish runs
+;;                  finish fires once (records a best if :won?)
+;;   :clock-starts? [game] -> truthy when the clock should be running;
+;;                  refresh offers the clock after every command, so a
+;;                  game whose time begins with the first move (via
+;;                  in-progress?) sits at 0:00 until then (sudoku:
+;;                  (constantly true))
 ;;   :won?          [game] -> truthy when it ended by winning; only then
 ;;                  is :record-best called (a game that cannot lose, like
 ;;                  sudoku, answers the same as :finished?)
