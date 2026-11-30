@@ -423,9 +423,20 @@ public class MinesweeperBufferTest {
     }
 
     @Test
-    public void theClockRunsWhileTheGameIsOpen() {
+    public void theClockStartsOnTheFirstReveal() throws Exception {
         openGame(null);
-        assertTrue(h.status().matches(".* - \\d+:\\d{2}$"), "the status carries a clock: " + h.status());
+        // A board nobody has opened is not timed: the clock never
+        // starts, so two seconds after opening it still reads zero.
+        Thread.sleep(2100);
+        assertTrue(h.status().endsWith(" - 0:00"), "no clock before the first move: " + h.status());
+        h.keys("<Space>");
+        // The reveal starts the clock; the ticker repaints once a second.
+        String status = h.status();
+        for (int i = 0; i < 40 && status.endsWith(" - 0:00"); i++) {
+            Thread.sleep(100);
+            status = h.status();
+        }
+        assertFalse(status.endsWith(" - 0:00"), "the clock runs after the first reveal: " + status);
     }
 
     @Test

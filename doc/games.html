@@ -168,8 +168,9 @@ the current game has progress.</dd>
   <code>~/.local/state/j/games/minesweeper/game.edn</code>; see
   <a href="filelocations.html">Where J Keeps Its Files</a>) and resumed
   by <code>:minesweeper</code>; a blown or cleared board is not kept.
-  The clock runs while the game is open and stops when it ends; only a
-  cleared board records a best time for its size.
+  The clock starts with your first reveal, not when the board opens, so
+  a board you have only looked at is not timed; it stops when the game
+  ends. Only a cleared board records a best time for its size.
 </p>
 
 <p>

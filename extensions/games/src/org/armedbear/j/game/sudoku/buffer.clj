@@ -103,6 +103,7 @@
   :new-game core/new-game
   :parse-arg core/parse-difficulty
   :finished? core/solved?
+  :clock-starts? (constantly true)
   :won? core/solved?
   :in-progress? core/in-progress?
   :render render/render

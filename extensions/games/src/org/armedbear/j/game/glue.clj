@@ -26,7 +26,11 @@
 ;; ---- the clock ----
 ;; :elapsed in the game is the total banked at the last stop (a save, a
 ;; solve); :tick-start is when the ticker last resumed. A tick only
-;; repaints the status line -- it never re-renders or re-saves.
+;; repaints the status line -- it never re-renders or re-saves. The
+;; clock runs only while the spec's :clock-starts? answers true: a game
+;; whose time begins with the first move (minesweeper) sits at 0:00
+;; until then, and refresh calls start-clock after every command, so
+;; the clock starts on the move that makes the game live.
 
 (defn elapsed-secs [{:keys [game tick-start]}]
   (+ (or (:elapsed game) 0)
@@ -55,10 +59,13 @@
 
 ;; The timer reaches the buffer through its declared .tick method at
 ;; runtime (the buffer delegates back to tick here), so the listener
-;; names no glue symbol at compile time.
+;; names no glue symbol at compile time. Idempotent: a running clock is
+;; left alone, and a game whose clock-starts? is false (not started
+;; yet, or already over) never gets one.
 (defn start-clock [this]
   (let [s @(.-state this)]
     (when (and (:game s) (nil? (:tick-start s))
+               ((:clock-starts? (:spec s)) (:game s))
                (not ((:finished? (:spec s)) (:game s))))
       (let [t (Timer. 1000 (reify ActionListener
                              (actionPerformed [_ _] (.tick this))))]
@@ -68,11 +75,12 @@
 (defn editor-showing [this]
   (some #(when (= (.getBuffer %) this) %) (Editor/getEditorList)))
 
-;; The board just ended: bank the time and, if it ended by winning, weigh
-;; it against the difficulty's best and say so. Called from refresh only
-;; while the clock was running, and stopping the clock here makes it
-;; one-shot. A game that can end without winning (minesweeper on a mine)
-;; answers :won? false and records nothing.
+;; The board just ended: bank the time and, if it ended by winning,
+;; weigh it against the difficulty's best and say so. refresh fires it
+;; once per game (the :ended flag), whether or not the clock ever ran --
+;; a minesweeper board cleared by the very first reveal records 0:00. A
+;; game that can end without winning (minesweeper on a mine) answers
+;; :won? false and records nothing.
 (defn finish [this]
   (stop-clock this)
   (let [s @(.-state this)
@@ -80,9 +88,9 @@
         secs (elapsed-secs s)]
     (if ((:won? spec) (:game s))
       (let [{:keys [best new?]} ((:record-best spec) ((:difficulty spec) (:game s)) secs)]
-        (swap! (.-state this) assoc :best-msg
+        (swap! (.-state this) assoc :ended true :best-msg
                (if new? " - new best!" (str " - best " (fmt-time best)))))
-      (swap! (.-state this) assoc :best-msg nil))
+      (swap! (.-state this) assoc :ended true :best-msg nil))
     (when-let [editor (editor-showing this)]
       (.status editor (.statusText this)))))
 
@@ -127,7 +135,10 @@
     (.activate editor buf)))
 
 ;; Render the game into the buffer and bank the clock into the save
-;; file; a board completed while the clock ran ends the game.
+;; file. The clock gets its chance to start after every command -- a
+;; game whose time begins with the first move starts on the move that
+;; makes it live -- and a board that just ended finishes, once, tracked
+;; by :ended, whether or not the clock ever ran.
 (defn refresh [this]
   (let [s @(.-state this)
         spec (:spec s)
@@ -138,23 +149,29 @@
         (.setText this (str/join "\n" (:lines r)))
         ((:save spec) (assoc game :elapsed (elapsed-secs s)))
         (.repaint this))
-      (when (and (:tick-start s) ((:finished? spec) game))
+      (start-clock this)
+      (when (and ((:finished? spec) game) (not (:ended s)))
         (finish this)))))
 
 ;; The clock and the best-time note are the glue's; whatever else the
 ;; game keeps in its state (sudoku's note mode, say) is the buffer's
-;; business -- its -newGame resets that itself, after this.
+;; business -- its -newGame resets that itself, after this. :ended
+;; resets here so a fresh or resumed game can fire finish once.
 (defn new-game! [this arg]
   (let [spec (:spec @(.-state this))]
     (stop-clock this)
-    (swap! (.-state this) assoc :game ((:new-game spec) arg) :best-msg nil)
+    (swap! (.-state this) assoc :game ((:new-game spec) arg) :best-msg nil :ended false)
     (start-clock this)))
 
 ;; A game read back from the save file: whole, as it was left, clock
-;; included -- :elapsed carries the time banked before the restart.
+;; included -- :elapsed carries the time banked before the restart. A
+;; game that arrives already over (only a corrupt save can hold one) is
+;; marked ended: finish fires when the game ends while the buffer shows
+;; it, not for a board that was already dead when it loaded.
 (defn restore! [this game]
   (stop-clock this)
-  (swap! (.-state this) assoc :game game :best-msg nil)
+  (swap! (.-state this) assoc :game game :best-msg nil
+         :ended ((:finished? (:spec @(.-state this))) game))
   (start-clock this))
 
 (defn park-caret [this editor]

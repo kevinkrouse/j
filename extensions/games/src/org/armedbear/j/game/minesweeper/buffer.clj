@@ -89,6 +89,10 @@
   :new-game core/new-game
   :parse-arg core/parse-difficulty
   :finished? core/finished?
+   ;; The clock starts with the first reveal, not with the buffer: a
+   ;; board nobody has opened yet shows 0:00. Flags alone are not a
+   ;; move -- in-progress? already says no.
+  :clock-starts? core/in-progress?
   :won? core/won?
   :in-progress? core/in-progress?
   :render render/render
