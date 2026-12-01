@@ -49,6 +49,23 @@ known REPL namespace. ClojureScript files and unverified sessions use only
 local candidates. Completion never evaluates the buffer or loads its dependencies.
 If the namespace is missing, use <code>cljInitializeNamespace</code> explicitly
 before requesting runtime candidates.
+<p>
+In a connected JVM session, candidates can include namespaces such as
+<code>clojure.string</code>, Java classes such as <code>java.util.ArrayList</code>,
+and members such as <code>Math/abs</code>. A prefix in <code>:require</code>
+is not filtered to namespaces, and member completion does not infer the
+receiver's type. The popup refreshes as you type after Ctrl Space; ordinary
+typing alone does not open it.
+
+<h3><a name="documentation">Documentation at point</a></h3>
+<p>
+With the caret on a symbol, press <b>K</b> in Vim normal mode, or run
+<a href="commands.html#showDocumentationAtPoint">showDocumentationAtPoint</a>
+(also available as <code>cljDoc</code>). In connected Clojure source and live
+REPL code, the command looks up the symbol in its namespace and shows the
+result in a read-only buffer. It does not load the source file or initialize
+a missing namespace. This is an explicit lookup, not a preview of the item
+highlighted in the completion popup.
 
 <h3><a name="expressions">Expression Motions</a></h3>
 <p>

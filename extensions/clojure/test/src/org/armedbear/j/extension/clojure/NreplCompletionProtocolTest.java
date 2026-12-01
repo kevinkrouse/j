@@ -89,6 +89,29 @@ public class NreplCompletionProtocolTest {
     }
 
     @Test
+    void documentationNegotiatesCiderAndLegacyAndReadsSplitMetadata() throws Exception {
+        for (String op : List.of("cider/info", "info")) {
+            try (FakeNreplServer server = new FakeNreplServer()) {
+                var ops = new java.util.HashSet<>(server.operations);
+                ops.addAll(List.of("lookup", "info", op));
+                server.operations = Set.copyOf(ops);
+                server.answerEvals = true;
+                try (var session = connected(server, null)) {
+                    var doc = session.documentation(TOOLING, "user", "m/map", ACTIVE);
+                    var request = server.next(op);
+                    assertEquals("user", request.get("ns"));
+                    assertEquals(TOOLING, request.get("session"));
+                    assertEquals("m/map", request.get(op.equals("info") ? "symbol" : "sym"));
+                    server.send(FakeNreplServer.reply(request, Map.of("name", "map", "ns", "clojure.core")));
+                    server.send(FakeNreplServer.reply(request, Map.of("arglists-str", "[f coll]", "doc", "Doc text.")));
+                    server.send(FakeNreplServer.reply(request, Map.of("status", List.of("done"))));
+                    assertEquals("clojure.core/map\n[f coll]\n\nDoc text.", doc.toCompletableFuture().get(5, TimeUnit.SECONDS));
+                }
+            }
+        }
+    }
+
+    @Test
     void modernCiderOpProbesThenCompletesWithExactParams() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer()) {
             server.operations = Set.of("clone", "describe", "eval", "interrupt", "close",

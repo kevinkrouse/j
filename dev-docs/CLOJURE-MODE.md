@@ -27,7 +27,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
-| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — slice 1 delivered | Source and REPL CODE completion work offline and with nREPL. Next: eldoc and documentation. |
+| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — slice 1 and explicit documentation delivered | Source and REPL CODE completion work offline and with nREPL. Vim `K` requests runtime documentation at point. Next: eldoc. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
 | 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
@@ -1097,8 +1097,8 @@ phase-level two-review gate.
 1. **Completion:** connect `completeAtPoint` to source and mapped REPL code,
    with local identifiers, capability-negotiated tooling requests, captured
    namespace/dialect and generation, cancellation and real-server acceptance.
-2. **Eldoc and documentation:** share read-only info/lookup resolution, add
-   debounced signature display and the explicit `cljDoc` help command.
+2. **Eldoc and documentation:** `showDocumentationAtPoint` (`cljDoc`, Vim
+   Normal `K`) uses read-only info/lookup. Debounced signature display is planned.
 3. **Definition lookup:** local/cached hover links, asynchronous explicit
    navigation and invalidation when the buffer or runtime changes.
 4. **Macroexpansion and inspection:** explicit commands, correct session

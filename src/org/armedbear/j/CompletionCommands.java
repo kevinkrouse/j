@@ -10,7 +10,6 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -31,6 +30,7 @@ import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.undo.CompoundEdit;
+import org.armedbear.j.CancellationToken.Source;
 
 /** Explicit, asynchronous prefix completion shared by language modes. */
 public final class CompletionCommands {
@@ -207,52 +207,6 @@ public final class CompletionCommands {
         popup.request();
     }
 
-    /** Cancellation callbacks run outside the token lock, including late subscriptions. */
-    private static final class Cancellation implements CancellationToken {
-        private boolean cancelled;
-        private final List<Runnable> callbacks = new ArrayList<>();
-
-        @Override
-        public synchronized boolean isCancelled() {
-            return cancelled;
-        }
-
-        @Override
-        public AutoCloseable onCancel(Runnable callback) {
-            synchronized (this) {
-                if (!cancelled) {
-                    callbacks.add(callback);
-                    return () -> {
-                        synchronized (this) {
-                            callbacks.remove(callback);
-                        }
-                    };
-                }
-            }
-            callback.run();
-            return () -> {};
-        }
-
-        void cancel() {
-            final List<Runnable> pending;
-            synchronized (this) {
-                if (cancelled)
-                    return;
-                cancelled = true;
-                pending = List.copyOf(callbacks);
-                callbacks.clear();
-            }
-            for (Runnable callback : pending) {
-                try {
-                    callback.run();
-                }
-                catch (RuntimeException e) {
-                    Log.error(e);
-                }
-            }
-        }
-    }
-
     static final class Popup extends JPanel implements CaretPopup {
         private final Editor editor;
         private final Buffer buffer;
@@ -265,7 +219,7 @@ public final class CompletionCommands {
         private final JList<CompletionCandidate> list = new JList<>(model);
         private final Timer refresh;
         private volatile CompletionRequest context;
-        private volatile Cancellation cancellation;
+        private volatile Source cancellation;
         private Future<?> submitted;
         private volatile boolean closed;
         private boolean prefixEdit;
@@ -307,7 +261,7 @@ public final class CompletionCommands {
             follower = new Buffer.Follower() {
                 @Override
                 public void textChanged() {
-                    Cancellation token = cancellation;
+                    Source token = cancellation;
                     if (token != null)
                         token.cancel();
                     SwingUtilities.invokeLater(() -> {
@@ -340,7 +294,7 @@ public final class CompletionCommands {
         }
 
         private void cancelRequest() {
-            Cancellation token = cancellation;
+            Source token = cancellation;
             if (token != null)
                 token.cancel();
             if (submitted != null) {
@@ -359,7 +313,7 @@ public final class CompletionCommands {
                 editor.closeCaretPopup();
                 return;
             }
-            final Cancellation token = new Cancellation();
+            final Source token = new Source();
             cancellation = token;
             try {
                 submitted = WORKERS.submit(() -> {
@@ -412,7 +366,7 @@ public final class CompletionCommands {
             }
         }
 
-        private void failed(CompletionRequest request, Cancellation token) {
+        private void failed(CompletionRequest request, Source token) {
             SwingUtilities.invokeLater(() -> {
                 if (!token.isCancelled() && cancellation == token && editor.getCaretPopup() == this) {
                     boolean valid = current(request);

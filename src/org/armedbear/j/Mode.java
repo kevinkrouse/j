@@ -44,6 +44,11 @@ import org.armedbear.j.transients.Transient;
  * @see AbstractMode
  */
 public interface Mode extends Folds {
+    /** Show language documentation for the symbol under the caret, if this mode provides it. */
+    default void showDocumentationAtPoint(Editor editor) {
+        editor.status("No symbol documentation provider for " + getDisplayName());
+    }
+
     /** Whether this mode advertises in-buffer completion in its menu. */
     default boolean supportsCompletions() {
         return false;

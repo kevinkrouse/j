@@ -1252,12 +1252,26 @@ public class LispMode extends AbstractMode implements Mode {
 
     private static HashMap<String, String> map;
 
+    @Override
+    public void showDocumentationAtPoint(Editor editor) {
+        if (editor.getDot() == null)
+            return;
+        String symbol = getIdentifier(editor.getDot());
+        if (symbol == null || symbol.isEmpty())
+            editor.status("No Lisp symbol at point");
+        else
+            hyperspec(editor, symbol);
+    }
+
     public static void hyperspec() {
         hyperspec(null);
     }
 
     public static void hyperspec(String s) {
-        final Editor editor = Editor.currentEditor();
+        hyperspec(Editor.currentEditor(), s);
+    }
+
+    private static void hyperspec(Editor editor, String s) {
         if (s == null) {
             if (editor.getDot() == null)
                 return;
@@ -1282,8 +1296,10 @@ public class LispMode extends AbstractMode implements Mode {
         final Buffer buffer = editor.getBuffer();
         String clhsRoot = buffer.getStringProperty(Property.CLHS_ROOT);
         File rootDir = File.getInstance(clhsRoot);
-        if (rootDir == null || rootDir.isRemote() || !rootDir.isDirectory())
+        if (rootDir == null || rootDir.isRemote() || !rootDir.isDirectory()) {
+            editor.status("Set clhsRoot to the local Common Lisp HyperSpec directory");
             return;
+        }
         if (map == null) {
             File file = File.getInstance(rootDir, "Data/Map_Sym.txt");
             if (!file.isFile())

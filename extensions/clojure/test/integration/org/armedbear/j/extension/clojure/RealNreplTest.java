@@ -89,13 +89,29 @@ public class RealNreplTest {
         assertEquals("app.core", value(eval(Role.USER, "(ns-name *ns*)", null)).value());
     }
 
+    private static final CancellationToken active = new CancellationToken() {
+        public boolean isCancelled() { return false; }
+        public AutoCloseable onCancel(Runnable callback) { return () -> {}; }
+    };
+
+    @Test
+    void bareDocumentationResolvesAliasesWithoutCreatingNamespaces() throws Exception {
+        String tooling = session.sessionId(Role.TOOLING).orElseThrow();
+        var init = eval(Role.USER, "(do (require '[clojure.string :as s]) :ready)", null);
+        assertFalse(value(init).error());
+        String doc = value(session.documentation(tooling, "user", "s/join", active));
+        assertTrue(doc.startsWith("clojure.string/join\n"), doc);
+        assertTrue(doc.contains("[coll]"), doc);
+        assertTrue(doc.contains("separator"), doc);
+        assertThrows(ExecutionException.class, () -> value(session.documentation(tooling, "user", "absent-var", active)));
+        assertInstanceOf(NreplSession.MissingCompletionNamespace.class, assertThrows(ExecutionException.class,
+                () -> value(session.documentation(tooling, "absent.doc", "map", active))).getCause());
+        assertEquals("nil", value(eval(Role.USER, "(find-ns 'absent.doc)", null)).value());
+    }
+
     @Test
     void bareCompletionUsesTheRequestedNamespaceAndNeverCreatesAMissingOne() throws Exception {
         String tooling = session.sessionId(Role.TOOLING).orElseThrow();
-        CancellationToken active = new CancellationToken() {
-            public boolean isCancelled() { return false; }
-            public AutoCloseable onCancel(Runnable callback) { return () -> {}; }
-        };
         assertFalse(value(eval(Role.USER, "(def j-only-in-user 1)", null)).error());
         var missing = assertThrows(ExecutionException.class,
                 () -> value(session.complete(tooling, "absent.core", "j-only-in-", active)));

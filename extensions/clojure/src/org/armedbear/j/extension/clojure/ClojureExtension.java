@@ -46,6 +46,7 @@ public final class ClojureExtension implements Extension {
         context.registerCommand("cljShowOutput", ClojureCommands.class, "showOutput");
         context.registerCommand("cljShowMessages", ClojureCommands.class, "showMessages");
         context.registerCommand("cljShowRepl", ClojureReplCommands.class, "showRepl");
+        context.registerCommand("cljDoc", ClojureDocumentation.class, "show");
         context.registerCommand("cljInterrupt", ClojureReplCommands.class, "interrupt");
         context.registerCommand("cljEvalRegion", ClojureSourceCommands.class, "evalRegion");
         context.registerCommand("cljEvalDefn", ClojureSourceCommands.class, "evalDefn");

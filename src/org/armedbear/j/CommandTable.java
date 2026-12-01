@@ -727,6 +727,7 @@ public class CommandTable {
             abbreviation("shellPreviousInput", e -> CommandInterpreterBuffer.replPreviousInput());
             add("shellPreviousPrompt", e -> CommandInterpreterBuffer.shellPreviousPrompt());
             abbreviation("shellTab", e -> CommandInterpreterBuffer.replTab());
+            add("showDocumentationAtPoint", e -> e.getMode().showDocumentationAtPoint(e));
             add("showMessage", e -> CompilationCommands.showMessage());
             //addCommand("slime", "mode.lisp.LispShellBuffer");
             add("sortLines", e -> Sort.sortLines(), (e, s) -> Sort.sortLines(s));

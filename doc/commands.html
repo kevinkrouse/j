@@ -49,6 +49,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljCancelNamespaceSetup">cljCancelNamespaceSetup</a></li>
     <li><a href="commands.html#cljConnect">cljConnect</a></li>
     <li><a href="commands.html#cljDisconnect">cljDisconnect</a></li>
+    <li><a href="commands.html#cljDoc">cljDoc</a></li>
     <li><a href="commands.html#cljEvalDefn">cljEvalDefn</a></li>
     <li><a href="commands.html#cljEvalLastExpression">cljEvalLastExpression</a></li>
     <li><a href="commands.html#cljEvalRegion">cljEvalRegion</a></li>
@@ -408,6 +409,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#shellPreviousPrompt">shellPreviousPrompt</a></li>
     <li><a href="commands.html#shellTab">shellTab</a></li>
     <li><a href="commands.html#shrinkWindowIfLargerThanBuffer">shrinkWindowIfLargerThanBuffer</a></li>
+    <li><a href="commands.html#showDocumentationAtPoint">showDocumentationAtPoint</a></li>
     <li><a href="commands.html#showMessage">showMessage</a></li>
     <li><a href="commands.html#sidebarListBuffers">sidebarListBuffers</a></li>
     <li><a href="commands.html#sidebarListChanges">sidebarListChanges</a></li>
@@ -909,6 +911,11 @@ offering the project's <code>.nrepl-port</code> or
 <a name="cljDisconnect">cljDisconnect</a><dl><dd>
 Disconnects the current project's nREPL session.
 <br><br></dl><!--<hr>-->
+
+<a name="cljDoc">cljDoc</a><dl><dd>
+Shows documentation for the Clojure symbol under the caret.
+See <a href="#showDocumentationAtPoint">showDocumentationAtPoint</a>.
+</dd></dl>
 
 <a name="cljEvalDefn">cljEvalDefn</a><dl><dd>
 Evaluates the outermost form at the caret, or the containing child of a core
@@ -5531,6 +5538,19 @@ Shrinks a split window to its buffer's height, if the buffer is shorter.
 <b>Default key mapping:</b> None
 <p>
 <b>See also:</b> <a href="#enlargeWindow">enlargeWindow</a>
+<br><br>
+</dl><!--<hr>-->
+
+<a name="showDocumentationAtPoint">showDocumentationAtPoint</a><dl><dd>
+Shows the current language mode's documentation for the symbol under the caret.
+<p>
+In Clojure source and live REPL code, this looks up the symbol in the
+connected project's namespace. In Common Lisp it opens the local HyperSpec
+entry. Modes without a documentation provider report that in the status bar.
+This command is separate from <a href="#help">help</a>, which searches J's
+manual, commands and preferences.
+<p>
+<b>Default key mapping:</b> K in Vim normal mode
 <br><br>
 </dl><!--<hr>-->
 

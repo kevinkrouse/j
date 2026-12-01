@@ -85,6 +85,13 @@ public class VimModeTest {
         assertSame(VimMode.NORMAL, h.vimState().getMode());
     }
 
+    @Test
+    public void capitalKInInsertModeTypesTextInsteadOfLookingUpDocumentation() {
+        vim("word\n").cursor(0, 0).keys("iK<Esc>");
+        h.assertText("Kword\n");
+        assertSame(VimMode.NORMAL, h.vimState().getMode());
+    }
+
     // ---------------------------------------------------- entering insert
 
     @Test

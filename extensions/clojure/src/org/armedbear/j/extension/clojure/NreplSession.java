@@ -84,7 +84,13 @@ public final class NreplSession implements AutoCloseable {
         public CompletionStage<Reply> result() { return result; }
     }
 
-    private enum Operation { CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION }
+    private enum Operation {
+        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION;
+
+        boolean scopedTooling() {
+            return this == PROBE || this == COMPLETION || this == DOCUMENTATION;
+        }
+    }
 
     private static final class Peer {
         final Role role;
@@ -100,6 +106,8 @@ public final class NreplSession implements AutoCloseable {
 
         Peer(Role role) { this.role = role; }
     }
+
+    private static final List<String> DOCUMENTATION_FIELDS = List.of("ns", "name", "arglists-str", "forms-str", "doc");
 
     private static final class Pending {
         final Role role;
@@ -173,7 +181,7 @@ public final class NreplSession implements AutoCloseable {
 
         boolean internal() {
             return operation == Operation.CLONE || operation == Operation.DESCRIBE || operation == Operation.MIDDLEWARE
-                    || operation == Operation.PROBE || operation == Operation.COMPLETION;
+                    || operation.scopedTooling();
         }
 
         /** Completion replies stream their candidates in one or more messages; keep them bounded. */
@@ -614,11 +622,36 @@ public final class NreplSession implements AutoCloseable {
      */
     public CompletionStage<List<CompletionCandidate>> complete(String expectedToolingId, String namespace,
             String prefix, CancellationToken token) {
+        return scopedQuery(Operation.COMPLETION, expectedToolingId, namespace, prefix, token)
+                .thenApply(reply -> reply == null ? List.of() : candidates(reply.data().get("completions")));
+    }
+
+    /** Plain text from existing namespace metadata. No source, require or documentation forms run. */
+    public CompletionStage<String> documentation(String expectedToolingId, String namespace, String symbol,
+            CancellationToken token) {
+        return scopedQuery(Operation.DOCUMENTATION, expectedToolingId, namespace, symbol, token).thenApply(reply -> {
+            if (reply == null)
+                throw new CancellationException();
+            Map<String, Object> data = reply.data();
+            String doc = (String) data.get("doc");
+            String args = (String) data.getOrDefault("arglists-str", data.get("forms-str"));
+            if ((doc == null || doc.isBlank()) && (args == null || args.isBlank()))
+                throw new CompletionCommands.Unavailable("No documentation found for " + symbol);
+            String name = (String) data.getOrDefault("name", symbol);
+            if (data.get("ns") instanceof String ns && !ns.isBlank() && !name.contains("/"))
+                name = ns + "/" + name;
+            return name + (args == null ? "" : "\n" + args) + (doc == null ? "" : "\n\n" + doc);
+        });
+    }
+
+    /** Both requests are pinned to the same tooling peer. Null means the original route was retired. */
+    private CompletionStage<Reply> scopedQuery(Operation query, String expectedToolingId, String namespace,
+            String symbol, CancellationToken token) {
         Objects.requireNonNull(expectedToolingId);
         Objects.requireNonNull(namespace);
-        Objects.requireNonNull(prefix);
+        Objects.requireNonNull(symbol);
         Objects.requireNonNull(token);
-        CompletableFuture<List<CompletionCandidate>> stage = new CompletableFuture<>();
+        CompletableFuture<Reply> stage = new CompletableFuture<>();
         if (token.isCancelled()) {
             stage.cancel(false);
             return stage.minimalCompletionStage();
@@ -629,11 +662,13 @@ public final class NreplSession implements AutoCloseable {
         synchronized (lock) {
             Peer tooling = peers.get(Role.TOOLING);
             if (completionRoute() == null || !expectedToolingId.equals(tooling.id))
-                return CompletableFuture.completedStage(List.of());
-            operation = completionOperation(tooling.capabilities);
+                return CompletableFuture.completedStage(null);
+            operation = query == Operation.COMPLETION ? completionOperation(tooling.capabilities)
+                    : infoOperation(tooling.capabilities);
             if (operation == null)
                 return CompletableFuture.failedStage(new CompletionCommands.Unavailable(
-                        "Server does not advertise a completion operation"));
+                        query == Operation.COMPLETION ? "Server does not advertise a completion operation"
+                                : "Server does not advertise cider/info, info or lookup"));
             peer = tooling;
             canInterrupt = peer.capabilities.contains("interrupt");
         }
@@ -663,7 +698,7 @@ public final class NreplSession implements AutoCloseable {
         }
         probe.result().whenComplete((reply, failure) -> {
             if (failure != null) {
-                failCompletion(stage, unsubscribe, unwrap(failure));
+                failQuery(stage, unsubscribe, unwrap(failure));
                 return;
             }
             if (stage.isCancelled()) {
@@ -671,11 +706,11 @@ public final class NreplSession implements AutoCloseable {
                 return;
             }
             if (reply.status().contains("namespace-not-found")) {
-                failCompletion(stage, unsubscribe, new MissingCompletionNamespace(namespace));
+                failQuery(stage, unsubscribe, new MissingCompletionNamespace(namespace));
                 return;
             }
             if (reply.interrupted() || reply.error() || !"true".equals(reply.value())) {
-                failCompletion(stage, unsubscribe, new IOException(namespace + ": the namespace existence check failed"));
+                failQuery(stage, unsubscribe, new IOException(namespace + ": the namespace existence check failed"));
                 return;
             }
             Request completion;
@@ -684,19 +719,19 @@ public final class NreplSession implements AutoCloseable {
                     closeQuietly(unsubscribe);
                     return;
                 }
-                completion = send(Role.TOOLING, Operation.COMPLETION,
-                        completionMessage(operation, namespace, prefix), false, false, false, false, peer, -1);
+                completion = send(Role.TOOLING, query, toolingMessage(operation, namespace, symbol),
+                        false, false, false, false, peer, -1);
                 inFlight.set(completion);
             }
             completion.result().whenComplete((answer, completionFailure) -> {
                 if (completionFailure != null)
-                    failCompletion(stage, unsubscribe, unwrap(completionFailure));
+                    failQuery(stage, unsubscribe, unwrap(completionFailure));
                 else if (answer.status().contains("namespace-not-found"))
-                    failCompletion(stage, unsubscribe, new MissingCompletionNamespace(namespace));
+                    failQuery(stage, unsubscribe, new MissingCompletionNamespace(namespace));
                 else if (answer.interrupted() || answer.error())
-                    failCompletion(stage, unsubscribe, new IOException(namespace + ": completion failed"));
+                    failQuery(stage, unsubscribe, new IOException(namespace + ": " + operation + " failed"));
                 else {
-                    stage.complete(candidates(answer.data().get("completions")));
+                    stage.complete(answer);
                     closeQuietly(unsubscribe);
                 }
             });
@@ -715,6 +750,14 @@ public final class NreplSession implements AutoCloseable {
         return null;
     }
 
+    private static String infoOperation(Set<String> ops) {
+        if (ops.contains("cider/info"))
+            return "cider/info";
+        if (ops.contains("info"))
+            return "info";
+        return ops.contains("lookup") ? "lookup" : null;
+    }
+
     /**
      * The minimal supported request fields for each op: the modern and bare ops
      * name the prefix {@code prefix}; the legacy CIDER op names it
@@ -722,9 +765,14 @@ public final class NreplSession implements AutoCloseable {
      * omitted — without it a bare server completes from the session's current
      * namespace, usually {@code user}.
      */
-    private static Map<String, Object> completionMessage(String operation, String namespace, String prefix) {
+    private static Map<String, Object> toolingMessage(String operation, String namespace, String symbol) {
         Map<String, Object> message = message(operation);
-        message.put(operation.equals("complete") ? "symbol" : "prefix", prefix);
+        message.put(switch (operation) {
+            case "complete", "info" -> "symbol";
+            case "cider/info", "lookup" -> "sym";
+            case "completions", "cider/complete" -> "prefix";
+            default -> throw new IllegalArgumentException(operation);
+        }, symbol);
         message.put("ns", namespace);
         return message;
     }
@@ -755,10 +803,9 @@ public final class NreplSession implements AutoCloseable {
         return List.copyOf(unique.values());
     }
 
-    private static void failCompletion(CompletableFuture<List<CompletionCandidate>> stage, AutoCloseable unsubscribe,
-            Throwable failure) {
+    private static void failQuery(CompletableFuture<Reply> stage, AutoCloseable unsubscribe, Throwable failure) {
         if (failure instanceof StaleCompletionRoute)
-            stage.complete(List.of());
+            stage.complete(null);
         else
             stage.completeExceptionally(failure);
         closeQuietly(unsubscribe);
@@ -825,7 +872,7 @@ public final class NreplSession implements AutoCloseable {
                 failure = new IOException("nREPL session is closed");
             else if (!internal && state != State.READY)
                 failure = new IOException("nREPL handshake is not complete");
-            else if ((operation == Operation.PROBE || operation == Operation.COMPLETION)
+            else if (operation.scopedTooling()
                     && (target != current || completionRoute() == null))
                 failure = new StaleCompletionRoute();
             else if (target != null && target != current)
@@ -1096,7 +1143,7 @@ public final class NreplSession implements AutoCloseable {
                     return;
                 Peer peer = item.peer;
                 item.status = message.status();
-                if (item.operation == Operation.PROBE || item.operation == Operation.COMPLETION)
+                if (item.operation.scopedTooling())
                     item.missingNamespace |= message.status().contains("namespace-not-found");
                 if (item.stderr != null && fields.get("err") instanceof String err)
                     item.stderr(err);
@@ -1134,6 +1181,12 @@ public final class NreplSession implements AutoCloseable {
                     item.control("middleware", fields.get("middleware"));
                 } else if (item.operation == Operation.COMPLETION) {
                     item.completions(fields.get("completions"));
+                } else if (item.operation == Operation.DOCUMENTATION) {
+                    // Bare lookup nests metadata under info; CIDER streams top-level fields.
+                    Map<?, ?> info = fields.get("info") instanceof Map<?, ?> nested ? nested : fields;
+                    for (String key : DOCUMENTATION_FIELDS)
+                        if (info.get(key) instanceof String text)
+                            item.control(key, text.length() > 65536 ? text.substring(0, 65536) + "…" : text);
                 } else if (namespace != null && item.operation == Operation.EVAL) {
                     observed = namespace;
                     persistent = !item.explicitNamespace && observe(peer, item, namespace);

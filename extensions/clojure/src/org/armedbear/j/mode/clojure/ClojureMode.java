@@ -239,6 +239,11 @@ public final class ClojureMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public void showDocumentationAtPoint(Editor editor) {
+        org.armedbear.j.extension.clojure.ClojureDocumentation.show(editor);
+    }
+
+    @Override
     public boolean supportsCompletions() {
         return true;
     }

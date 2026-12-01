@@ -29,7 +29,10 @@ public final class ClojureCompletionContext {
     }
 
     static Target resolve(CompletionRequest request, ClojureIndex index) {
-        Map<String, String> context = request.context();
+        return resolve(request.context(), index, request.caretOffset());
+    }
+
+    static Target resolve(Map<String, String> context, ClojureIndex index, int offset) {
         ClojureRuntime runtime = ClojureExtension.runtime();
         if (runtime == null)
             return null;
@@ -42,7 +45,7 @@ public final class ClojureCompletionContext {
         String namespace = context.get(USER_NS + project);
         boolean inherits = true;
         if (source != null) {
-            var declared = ClojureSourceNamespace.find(index, request.caretOffset()).orElse(null);
+            var declared = ClojureSourceNamespace.find(index, offset).orElse(null);
             if (declared != null) {
                 if (!declared.complete() || declared.name() == null || declared.name().isEmpty())
                     return null;
