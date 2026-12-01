@@ -10,10 +10,11 @@
 ;; the format table like any mode face: the theme's
 ;; SudokuMode.color.digit1..9, then color.digit1..9, then DefaultTheme's
 ;; light and dark variants, picked by the background's brightness. A
-;; conflict gets the error color on a light-red ground, through the
-;; format background hook Display fills under the run. The cursor cell
-;; needs no style of its own: the buffer asks for a block caret, which
-;; covers it.
+;; given's or a digit's whole 3x3 gets a light shade of its own color
+;; as a ground, through the format background hook Display fills under
+;; the run, so the mini-grid reads as one unit; a conflict keeps the
+;; stronger error wash. The cursor cell needs no style of its own: the
+;; buffer asks for a block caret, which covers its center.
 (ns org.armedbear.j.game.sudoku.formatter
   (:gen-class
    :name org.armedbear.j.game.SudokuFormatter
@@ -67,14 +68,18 @@
                      (.getMethods ^Class (.getClass buffer))))
       (.render buffer))))
 
-;; A conflict's ground: the error color washed toward the background, so it
-;; reads as light red on a light theme and a muted red on a dark one.
+;; A cell's ground: the face's color washed toward the background, so
+;; the 3x3 mini-grid of a given or entered digit reads as one unit --
+;; a light tint on a light theme, a muted shade on a dark one. A
+;; conflict keeps its stronger error wash; notes and empties get none.
 (defn -getBackground [this format]
-  (when (= format F-CONFLICT)
+  (when (or (= format F-CONFLICT)
+            (= format F-GIVEN)
+            (<= 10 format 18))
     (DefaultTheme/blend
-     (.getColor ^Formatter this F-CONFLICT)
+     (.getColor ^Formatter this format)
      (.getBackgroundColor ^Formatter this)
-     0.75)))
+     (if (= format F-CONFLICT) 0.75 0.85))))
 
 ;; The table is cached in the superclass, which nulls it from reset() --
 ;; called on every theme change -- so the board recolors with the new
@@ -94,26 +99,32 @@
 
 (defn- cell-formats
   "The format of every character of a cell row: borders and the spaces
-  between digits plain, each digit in its cell's style. A conflict's
-  format covers the whole cell -- the digit and the spaces beside it --
-  so its light-red ground reads as a block."
+  between cells plain; each cell's whole 3x3 mini-grid in its face's
+  format -- the digit's own format, so the shaded ground reads as one
+  unit -- except the center character of the cursor cell, which takes
+  the :cursor override: the block caret covers it and redraws it
+  inverted, and the caret's own ground fills the hole in the shade."
   [render n]
-  (let [r (+ (* 3 (quot (- n 2) 4)) (mod (- n 2) 4))
-        styles (:cell-style render)
-        base (mapv (fn [col]
-                     (if-not (even? col)
-                       F-TEXT
-                       (let [q (quot (- col 2) 2)]
-                         (if (and (<= 0 q) (< (mod q 4) 3))
-                           (style-format (styles (+ (* r 9) (+ (* 3 (quot q 4)) (mod q 4)))))
-                           F-TEXT))))
-                   (range 25))]
-    (reduce (fn [fmts col]
-              (if (= (fmts col) F-CONFLICT)
-                (-> fmts (assoc (dec col) F-CONFLICT) (assoc (inc col) F-CONFLICT))
-                fmts))
-            base
-            (range 2 23 2))))
+  (let [m (- n 2)
+        br (quot m 10)
+        r3 (quot (mod m 10) 3)
+        sr (mod (mod m 10) 3)
+        faces (:cell-face render)
+        styles (:cell-style render)]
+    (mapv (fn [col]
+            (let [q (dec col)]
+              (if (or (neg? q) (>= q 36))
+                F-TEXT
+                (let [bc (quot q 12)
+                      cq (mod q 12)]
+                  (if (or (> bc 2) (= 3 (mod cq 4)))
+                    F-TEXT
+                    (let [i (+ (* 9 (+ (* 3 br) r3)) (* 3 bc) (quot cq 4))]
+                      (style-format
+                       (if (and (= 1 sr) (= 1 (mod cq 4)))
+                         (styles i)
+                         (faces i)))))))))
+          (range 37))))
 
 (defn -formatLine [this line]
   (let [text (.getText ^Line line)

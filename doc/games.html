@@ -37,8 +37,11 @@
 </pre>
 
 <p>
-  The board is drawn in its own read-only buffer. On a new board the
-  cursor starts on the first blank cell; a resumed game keeps the cursor
+  The board is drawn in its own read-only buffer. Each cell is a small
+  3&times;3 grid: an entered digit sits alone in its middle, on a light
+  shade of its own color, so the cell reads as one block. On a new board
+  the cursor starts on the first blank cell; a resumed game keeps the
+  cursor
   where you left it. Move it from cell to cell, type a digit to enter
   it, and erase with <code>0</code>, space or backspace. The clues are
   bold blue; the digits you enter are colored by their value &mdash; 1 red, 2
@@ -60,7 +63,9 @@
 empty cell, or in note mode, clear its pencil marks instead.</dd>
 <dt><code>N</code></dt>
 <dd><b>sudokuToggleNote</b>: toggle note mode: digits then pencil-mark
-candidates in the cell instead of committing them.</dd>
+candidates in the cell instead of committing them. Each candidate shows
+at the position that digit names in the cell's 3&times;3 grid, so every
+mark stays visible.</dd>
 <dt><code>H</code></dt>
 <dd><b>sudokuHint</b>: reveal the cursor cell: its solution digit is
 entered as a move (clues are never revealed).</dd>

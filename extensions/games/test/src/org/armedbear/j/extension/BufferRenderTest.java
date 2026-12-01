@@ -181,10 +181,10 @@ public class BufferRenderTest {
         assertEquals("Sudoku", buf.getMode().getDisplayName());
         assertTrue(buf.isReadOnly(), "the board is read-only");
         String[] lines = textOf(buf).split("\n", -1);
-        assertEquals(14, lines.length, "title + 13 board lines");
+        assertEquals(32, lines.length, "title + 31 board lines");
         assertEquals("Sudoku easy", lines[0]);
-        assertTrue(lines[1].startsWith("\u250c\u2500\u2500\u2500"), "box-drawing top");
-        assertEquals(25, lines[2].length(), "a cell row is 25 columns");
+        assertTrue(lines[1].startsWith("\u250c\u2500\u2500"), "box-drawing top");
+        assertEquals(37, lines[2].length(), "a cell row is 37 columns");
     }
 
     @Test
@@ -207,13 +207,31 @@ public class BufferRenderTest {
     private int cursorRow = 4;
     private int cursorCol = 4;
 
-    /** Where the caret sits for the game cursor at (row, col). */
+    /** Where the caret sits for the game cursor at (row, col): the
+     *  center of the cell's 3x3 mini-grid. */
     private static int caretLine(int row) {
-        return 2 + 4 * (row / 3) + row % 3;
+        return 3 + 10 * (row / 3) + 3 * (row % 3);
     }
 
     private static int caretCol(int col) {
-        return 2 + 2 * col + 2 * (col / 3);
+        return 2 + 12 * (col / 3) + 4 * (col % 3);
+    }
+
+    /** The nine characters of cell (r, c)'s mini-grid, row-major. */
+    private static String cellBlock(Buffer buf, int r, int c) {
+        String[] lines = textOf(buf).split("\n", -1);
+        int line = caretLine(r);
+        int col = caretCol(c);
+        StringBuilder sb = new StringBuilder();
+        for (int dl = -1; dl <= 1; dl++) {
+            sb.append(lines[line + dl], col - 1, col + 2);
+        }
+        return sb.toString();
+    }
+
+    /** Whether cell (r, c) holds no digit and no marks. */
+    private static boolean cellIsEmpty(Buffer buf, int r, int c) {
+        return cellBlock(buf, r, c).equals("\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7");
     }
 
     /** Presses the movement keys that take the game cursor to (r, c). */
@@ -238,11 +256,9 @@ public class BufferRenderTest {
 
     /** The first empty cell on the board, read off the rendered text. */
     private static int[] firstEmptyCell(Buffer buf) {
-        String[] lines = textOf(buf).split("\n", -1);
         for (int r = 0; r < 9; r++) {
-            String line = lines[2 + 4 * (r / 3) + r % 3];
             for (int c = 0; c < 9; c++) {
-                if (line.charAt(2 + 2 * c + 2 * (c / 3)) == '\u00b7') {
+                if (cellIsEmpty(buf, r, c)) {
                     return new int[] { r, c };
                 }
             }
@@ -257,8 +273,7 @@ public class BufferRenderTest {
         moveTo(cell[0], cell[1]);
         String before = textOf(buf);
         h.keys("5");
-        String[] after = textOf(buf).split("\n", -1);
-        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the digit is on the board");
+        assertEquals("    5    ", cellBlock(buf, cell[0], cell[1]), "the digit is on the board");
         h.keys("0");
         assertEquals(before, textOf(buf), "erase puts the blank back");
     }
@@ -306,22 +321,24 @@ public class BufferRenderTest {
         h.keys("N");
         assertTrue(statusNoClock().endsWith("notes"), "the status says note mode is on");
         h.keys("5");
-        String[] after = textOf(buf).split("\n", -1);
-        // A lone mark shows as its digit in the cell; the status line
-        // reads out the cursor cell's full set.
-        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the mark is drawn");
+        // A lone mark shows as its digit at the position it names --
+        // 5 sits in the middle of the cell's 3x3, on dots.
+        assertEquals(
+            "\u00b7\u00b7\u00b7\u00b75\u00b7\u00b7\u00b7\u00b7",
+            cellBlock(buf, cell[0], cell[1]),
+            "the mark is drawn");
         assertEquals("Sudoku easy - 0 moves - notes [5]", statusNoClock(), "a note is not a move");
         h.keys("7");
+        // Every candidate stays visible at its own position: no ? collapse.
         assertEquals(
-            '?',
-            textOf(buf).split("\n", -1)[caretLine(cell[0])].charAt(caretCol(cell[1])),
-            "two marks collapse to ?");
+            "\u00b7\u00b7\u00b7\u00b75\u00b77\u00b7\u00b7",
+            cellBlock(buf, cell[0], cell[1]),
+            "both marks are drawn");
         assertEquals("Sudoku easy - 0 moves - notes [5 7]", statusNoClock(), "the status shows both");
         h.keys("N");
         assertFalse(statusNoClock().endsWith("notes"), "note mode is off again");
         h.keys("0");
-        String[] cleared = textOf(buf).split("\n", -1);
-        assertEquals('\u00b7', cleared[caretLine(cell[0])].charAt(caretCol(cell[1])), "erase cleared the marks");
+        assertTrue(cellIsEmpty(buf, cell[0], cell[1]), "erase cleared the marks");
     }
 
     @Test
@@ -330,9 +347,8 @@ public class BufferRenderTest {
         int[] cell = firstEmptyCell(buf);
         moveTo(cell[0], cell[1]);
         h.keys("H");
-        String[] after = textOf(buf).split("\n", -1);
-        char shown = after[caretLine(cell[0])].charAt(caretCol(cell[1]));
-        assertTrue(shown != '\u00b7' && shown != '?', "the cell now shows a digit");
+        String shown = cellBlock(buf, cell[0], cell[1]);
+        assertTrue(shown.chars().anyMatch(ch -> ch >= '1' && ch <= '9'), "the cell now shows a digit");
         assertEquals("Sudoku easy - 1 moves", statusNoClock(), "a hint is a move");
         String filled = textOf(buf);
         h.keys("H");
@@ -366,20 +382,17 @@ public class BufferRenderTest {
         int[] c = nextEmptyCellInRow(buf, b[0], b[1] + 1);
         moveTo(c[0], c[1]);
         h.keys("5");
-        String[] after = textOf(buf).split("\n", -1);
-        assertEquals('5', after[caretLine(c[0])].charAt(caretCol(c[1])), "the new digit stands");
-        assertEquals('\u00b7', after[caretLine(a[0])].charAt(caretCol(a[1])), "the first peer was erased");
-        assertEquals('\u00b7', after[caretLine(b[0])].charAt(caretCol(b[1])), "the second peer was erased");
+        assertEquals("    5    ", cellBlock(buf, c[0], c[1]), "the new digit stands");
+        assertTrue(cellIsEmpty(buf, a[0], a[1]), "the first peer was erased");
+        assertTrue(cellIsEmpty(buf, b[0], b[1]), "the second peer was erased");
         assertEquals("Sudoku easy - 3 moves", statusNoClock(), "auto-clear is still one move");
     }
 
     /** The columns of row r0's empty cells. */
     private static int[] emptyCellsInRow(Buffer buf, int r0) {
-        String[] lines = textOf(buf).split("\n", -1);
-        String line = lines[2 + 4 * (r0 / 3) + r0 % 3];
         java.util.List<Integer> cols = new java.util.ArrayList<>();
         for (int c = 0; c < 9; c++)
-            if (line.charAt(2 + 2 * c + 2 * (c / 3)) == '\u00b7')
+            if (cellIsEmpty(buf, r0, c))
                 cols.add(c);
         return cols.stream().mapToInt(Integer::intValue).toArray();
     }
@@ -401,8 +414,7 @@ public class BufferRenderTest {
         // A restart: the buffer goes away, the save file does not.
         killGameBuffers();
         Buffer resumed = openGame(null);
-        String[] after = textOf(resumed).split("\n", -1);
-        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "the saved digit is back");
+        assertEquals("    5    ", cellBlock(resumed, cell[0], cell[1]), "the saved digit is back");
         assertEquals("Sudoku easy - 1 moves", statusNoClock(), "with its move count");
         // The saved cursor comes back too: it sat on the cell just played.
         cursorRow = cell[0];
@@ -442,8 +454,7 @@ public class BufferRenderTest {
         h.keys("5");
         stubProgressPrompt(buf, (e, q) -> false);
         h.keys("n");
-        String[] after = textOf(buf).split("\n", -1);
-        assertEquals('5', after[caretLine(cell[0])].charAt(caretCol(cell[1])), "declining keeps the board");
+        assertEquals("    5    ", cellBlock(buf, cell[0], cell[1]), "declining keeps the board");
         assertEquals("Sudoku easy - 1 moves", statusNoClock());
         stubProgressPrompt(buf, (e, q) -> true);
         h.keys("n");
@@ -511,10 +522,10 @@ public class BufferRenderTest {
         Formatter formatter = buf.getFormatter();
         assertEquals("SudokuMode", formatter.getFormatTable().getModeName());
         // A cell row formats into more than one run: borders and digits differ.
-        Line row = lineAt(buf, 2);
+        Line row = lineAt(buf, 3);
         LineSegmentList segments = formatter.formatLine(row);
         assertTrue(segments.size() > 1, "a cell row has several styled runs");
-        // The cursor cell (centre, cell 40: line 7, column 12) is marked
+        // The cursor cell (cell 40: line 16, column 18) is marked
         // :cursor in the render map; the block caret, not a format
         // background, is what shows it.
         assertEquals(InputHandler.CaretShape.BLOCK, buf.getCaretShape(), "the buffer forces a block caret");
