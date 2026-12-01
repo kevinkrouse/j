@@ -251,39 +251,47 @@ buffer's normal character-wise caret motion.
 
 j renders buffers as text lines through a `Formatter` that emits
 `LineSegment`s. The board is drawn with Unicode box-drawing characters,
-three cells wide and three rows tall per block, empty cells as `·` —
-14 lines, 25 columns:
+three cells wide and three rows tall per block. A cell is a 3×3
+mini-grid: an entered or given digit sits alone in the middle, a pencil
+mark shows as its digit at the position that digit names (1 top-left …
+9 bottom-right), and an empty cell is nine `·` — 32 lines, 37 columns:
 
 ```
-┌───────┬───────┬───────┐
-│ 5 3 · │ 7 · · │ · · · │
-│ 6 · · │ · · · │ · · · │
-│ 6 · · │ · · 1 │ 9 · 5 │
-├───────┼───────┼───────┤
+┌───────────┬───────────┬───────────┐
+│    ···    │··· ···    │···     ···│
+│ 5  ···  4 │··· ···  1 │···  2  ···│
+│    7··    │··· ···    │···     ···│
+├───────────┼───────────┼───────────┤
 ```
 
-A cell holds one character, so pencil marks cannot all fit: a lone mark
-shows as its digit, two or more collapse to `?`, and the cursor cell's
-full set reads out in the status line.
+Every candidate of a cell is visible in its natural position, so there
+is no `?` collapse; the status line still reads out the cursor cell's
+marks in note mode.
 
-Cell `(r, c)`'s digit sits at line `2 + 4*(r/3) + r%3`, column
-`2 + 2*c + 2*(c/3)` (the block borders shift the columns).
+Cell `(r, c)` spans text rows `2 + 10*(r/3) + 3*(r%3)` .. `+2` and
+columns `1 + 12*(c/3) + 4*(c%3)` .. `+2` (the block borders and the
+spaces between cells shift them); its center — where an entered digit
+sits and where the caret parks — is at the middle of that span.
 
 `sudoku.render` is pure and returns, for a board state:
 
 - `lines` — the strings to `setText`.
-- `cell-pos` — a map `cell-index → [line col]` of the character the cursor
-  sits on, so movement commands can park the caret.
-- `cell-style` — a map `cell-index → style` (`:given`, the digit itself for
-  a user entry, `:note` for a cell carrying pencil marks, `:conflict`,
-  `:cursor`, or `:empty`), consumed by the formatter.
+- `cell-pos` — a map `cell-index → [line col]` of the cell's center, so
+  movement commands can park the caret.
+- `cell-style` — a map `cell-index → style` (`:cursor` on the cursor
+  cell, else the face: `:given`, the digit itself for a user entry,
+  `:note` for a cell carrying pencil marks, `:conflict`, or `:empty`).
+- `cell-face` — the same map without the `:cursor` override: the
+  formatter shades the cell's whole 3×3 from the face, so the caret
+  never punches a hole in a given's or a digit's shade.
 - `cell-notes` — the `index → #{digits}` pencil marks, passed
-  through from the game state; the formatter colors the mark character
-  with the `note` face.
+  through from the game state.
 
 The spec's `:formatter` (wired through `GameMode.getFormatter`) returns
 sudoku's formatter, whose `formatLine` consults
-`cell-style` by `(line, col)` and colors accordingly: givens in one bold
+`cell-face` (and `cell-style` at the cursor cell's center) by `(line, col)`
+and colors accordingly: each cell's whole 3×3 mini-grid takes its face's
+format — givens in one bold
 face, user digits colored **by value** — 1 red, 2 orange, 3 yellow, 4
 green, 5 blue, 6 purple, 7 pink, 8 brown, 9 gray. Each digit value is its
 own format (10..18) with its own face (`digit1..digit9`), resolved
@@ -297,17 +305,22 @@ code. The formatter caches its table in the superclass through
 with the new theme; the accessors exist because a Clojure `gen-class`
 subclass cannot assign the protected field itself (Reflector is
 public-only), and `Formatter(Buffer)` plays the same role for the buffer
-field every inherited color reads. A
-conflict takes the error color on a light-red ground:
+field every inherited color reads. That shade is what makes the
+mini-grid read as one unit:
 `Formatter.getBackground(int)` (null by default) is a core hook
 `Display.drawText` fills under a run before drawing it, and the formatter
-answers with the error color washed 75% toward the background for the
-conflict format, which covers the whole cell. A cell's pencil-mark
-character takes a `note` face (falling back to `comment`, so it reads
-muted on any theme). The cursor is not a format:
+answers with the format's own color washed 85% toward the background for
+the given and digit formats — a light tint of the digit's color on a
+light theme, a muted shade on a dark one. A conflict keeps the stronger
+wash: the error color at 75%, which covers the whole cell. A cell's
+pencil-mark characters take a `note` face (falling back to `comment`, so
+they read muted on any theme) and no shade — marks are not picked
+digits. The cursor is not a format:
 `SudokuBuffer` overrides
 `getCaretShape()` to return `BLOCK`, so the caret itself covers the cursor
-cell and redraws its digit inverted. That hook is new in core:
+cell's center and redraws that character inverted; the center character
+takes the `:cursor` style (F-TEXT, no ground) so the caret's own block
+fills the hole in the shade cleanly. That hook is new in core:
 `Buffer.getCaretShape()` (null by default, "use the input handler's") is
 consulted by `Display.caretShape()` before the handler fallback — a buffer
 that drives its own cursor can ask for a block caret without an
