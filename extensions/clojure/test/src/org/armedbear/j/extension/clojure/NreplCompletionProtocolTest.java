@@ -112,6 +112,39 @@ public class NreplCompletionProtocolTest {
     }
 
     @Test
+    void signaturesUseTheAdvertisedEldocSchemaAndToolingSession() throws Exception {
+        for (String op : List.of("cider/eldoc", "eldoc")) {
+            try (FakeNreplServer server = new FakeNreplServer()) {
+                var ops = new java.util.HashSet<>(server.operations);
+                ops.addAll(List.of("lookup", "eldoc", op));
+                server.operations = Set.copyOf(ops);
+                var events = new ArrayBlockingQueue<Event>(100);
+                NreplSession session = connected(server, events);
+                try {
+                    events.clear();
+                    var signature = session.signature(TOOLING, "app.core", "s/join", ACTIVE);
+                    var probe = server.next();
+                    assertEquals(List.of("eval", TOOLING, "app.core", "true"),
+                            List.of(probe.get("op"), probe.get("session"), probe.get("ns"), probe.get("code")));
+                    server.send(FakeNreplServer.reply(probe, Map.of("value", "true", "status", List.of("done"))));
+                    var query = server.next();
+                    assertEquals(List.of(op, TOOLING, "app.core", "s/join"),
+                            List.of(query.get("op"), query.get("session"), query.get("ns"),
+                                    query.get(op.equals("eldoc") ? "symbol" : "sym")));
+                    server.send(FakeNreplServer.reply(query, Map.of("ns", "clojure.string", "name", "join")));
+                    server.send(FakeNreplServer.reply(query, Map.of("eldoc", List.of(List.of("coll"),
+                            List.of("separator", "coll")), "docstring", "Not a status hint.", "status", List.of("done"))));
+                    assertEquals("clojure.string/join [coll] [separator coll]",
+                            signature.toCompletableFuture().get(5, TimeUnit.SECONDS));
+                    assertTrue(events.isEmpty(), events.toString());
+                } finally {
+                    shutdown(session);
+                }
+            }
+        }
+    }
+
+    @Test
     void modernCiderOpProbesThenCompletesWithExactParams() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer()) {
             server.operations = Set.of("clone", "describe", "eval", "interrupt", "close",

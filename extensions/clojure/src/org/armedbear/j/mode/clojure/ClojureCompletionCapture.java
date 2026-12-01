@@ -67,7 +67,8 @@ public final class ClojureCompletionCapture {
         return line.substring(start, caret);
     }
 
-    private static ClojureIndex currentIndex(Buffer buffer) {
+    /** A warm, revision-checked snapshot; never builds an index on the calling thread. */
+    public static ClojureIndex currentIndex(Buffer buffer) {
         if (!(buffer.getFormatter() instanceof ClojureFormatter formatter))
             return null;
         var provider = formatter.existingIndexProvider();
@@ -83,11 +84,23 @@ public final class ClojureCompletionCapture {
 
     public static String prefix(ClojureIndex index, int caret) {
         ClojureToken token = caret <= 0 ? null : index.tokenAt(caret - 1);
-        if (token == null || token.isDiscarded() || token.isInvalid())
+        if (token == null || token.isDiscarded())
             return "";
         for (ClojureForm form = index.formAt(caret - 1); form != null; form = form.parent())
             if (form.isDiscarded())
                 return "";
+        if (token.isInvalid()) {
+            // `str/` before a closer or newline is invalid *as a finished datum*.
+            // At its right edge completion can still supply the missing member.
+            var source = index.source();
+            int start = token.start();
+            if (token.role() != ClojureTokenRole.INVALID || caret != token.end() || source.charAt(caret - 1) != '/'
+                    || source.charAt(start) == ':' || source.charAt(start) == '#')
+                return "";
+            var lex = ClojureLexicon.of(source);
+            return !lex.isDigitLed(start, caret) && !lex.isQualified(start, caret) && lex.awaitsName(start, caret, false)
+                    ? source.text(start, caret) : "";
+        }
         return switch (token.role()) {
             case SYMBOL, QUALIFIED_SYMBOL, KEYWORD -> index.source().text(token.start(), caret);
             default -> "";

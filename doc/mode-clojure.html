@@ -52,10 +52,14 @@ before requesting runtime candidates.
 <p>
 In a connected JVM session, candidates can include namespaces such as
 <code>clojure.string</code>, Java classes such as <code>java.util.ArrayList</code>,
-and members such as <code>Math/abs</code>. A prefix in <code>:require</code>
-is not filtered to namespaces, and member completion does not infer the
-receiver's type. The popup refreshes as you type after Ctrl Space; ordinary
-typing alone does not open it.
+and members such as <code>Math/abs</code>. To browse members, type the slash
+and press Ctrl Space: <code>str/</code> lists public vars in the namespace
+aliased to <code>str</code> in the running project; <code>Integer/</code>
+lists public static fields and methods of <code>java.lang.Integer</code>.
+Accepting a member keeps the qualifier. Completion does not create aliases,
+restrict <code>:require</code> candidates to namespaces, or infer receiver
+types. The popup refreshes as you type after Ctrl Space; ordinary typing
+alone does not open it.
 
 <h3><a name="documentation">Documentation at point</a></h3>
 <p>
@@ -66,6 +70,11 @@ REPL code, the command looks up the symbol in its namespace and shows the
 result in a read-only buffer. It does not load the source file or initialize
 a missing namespace. This is an explicit lookup, not a preview of the item
 highlighted in the completion popup.
+<p>
+In connected Clojure source and live REPL code, pause inside a call to see
+its argument lists in the status bar. The hint follows the innermost call
+and does not replace command messages. If the namespace or signature is
+unavailable, no hint is shown; moving the caret never initializes a namespace.
 
 <h3><a name="expressions">Expression Motions</a></h3>
 <p>

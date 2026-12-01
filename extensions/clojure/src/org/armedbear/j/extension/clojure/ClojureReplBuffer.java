@@ -282,6 +282,11 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 .buildReplSourceView(lines, promptOrigin, getTextRevision(), dialect, getTabWidth());
     }
 
+    ClojureReplSourceView cachedSourceView() {
+        var view = sourceView;
+        return view != null && view.revision() == getTextRevision() ? view : null;
+    }
+
     public ClojureReplSourceView sourceView() {
         // Rebuild lazily when the text has changed since the view was built,
         // so typing, paste, undo and redo keep the view in step without a

@@ -494,7 +494,7 @@ public final class Frame extends JFrame
     }
 
     public void setStatusText(String text) {
-        if (statusBar != null && text != null && !text.equals(statusBar.getText())) {
+        if (statusBar != null && text != null && !text.equals(statusBar.getMessageText())) {
             statusBar.setText(text);
             statusBar.repaintNow();
         }

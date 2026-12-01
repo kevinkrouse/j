@@ -9,10 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -20,6 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.armedbear.j.CancellationToken;
+import org.armedbear.j.CompletionCandidate;
 import org.armedbear.j.extension.clojure.NreplSession.Evaluation;
 import org.armedbear.j.extension.clojure.NreplSession.Event;
 import org.armedbear.j.extension.clojure.NreplSession.Kind;
@@ -103,10 +107,33 @@ public class RealNreplTest {
         assertTrue(doc.startsWith("clojure.string/join\n"), doc);
         assertTrue(doc.contains("[coll]"), doc);
         assertTrue(doc.contains("separator"), doc);
+        String signature = value(session.signature(tooling, "user", "s/join", active));
+        assertTrue(signature.startsWith("clojure.string/join "), signature);
+        assertTrue(signature.contains("[coll]") && signature.contains("[separator coll]"), signature);
+        assertFalse(signature.contains("\n") || signature.contains("Returns"), signature);
         assertThrows(ExecutionException.class, () -> value(session.documentation(tooling, "user", "absent-var", active)));
         assertInstanceOf(NreplSession.MissingCompletionNamespace.class, assertThrows(ExecutionException.class,
                 () -> value(session.documentation(tooling, "absent.doc", "map", active))).getCause());
         assertEquals("nil", value(eval(Role.USER, "(find-ns 'absent.doc)", null)).value());
+    }
+
+    @Test
+    void qualifiedPrefixesListAliasPublicsAndOnlyPublicClassStatics() throws Exception {
+        String tooling = session.sessionId(Role.TOOLING).orElseThrow();
+        assertFalse(value(eval(Role.USER, "(require '[clojure.string :as str])", "user")).error());
+        var vars = value(session.complete(tooling, "user", "str/", active)).stream().map(CompletionCandidate::text).toList();
+        assertTrue(vars.containsAll(List.of("str/join", "str/blank?", "str/upper-case")), vars.toString());
+        assertTrue(vars.stream().allMatch(name -> name.startsWith("str/")));
+
+        Set<String> expected = new HashSet<>();
+        for (var method : Integer.class.getMethods())
+            if (Modifier.isStatic(method.getModifiers()))
+                expected.add("Integer/" + method.getName());
+        for (var field : Integer.class.getFields())
+            if (Modifier.isStatic(field.getModifiers()))
+                expected.add("Integer/" + field.getName());
+        var members = value(session.complete(tooling, "user", "Integer/", active));
+        assertEquals(expected, members.stream().map(CompletionCandidate::text).collect(java.util.stream.Collectors.toSet()));
     }
 
     @Test

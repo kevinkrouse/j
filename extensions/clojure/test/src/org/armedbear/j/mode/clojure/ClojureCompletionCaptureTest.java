@@ -52,6 +52,20 @@ class ClojureCompletionCaptureTest {
     }
 
     @Test
+    void unfinishedMembersCompleteAtPointWithoutMakingInvalidDataReadable() {
+        for (String prefix : java.util.List.of("str/", "Integer/", "java.lang.Integer/")) {
+            String source = "(" + prefix + ")";
+            var index = ClojureReader.parse(source);
+            assertTrue(index.tokenAt(1).isInvalid());
+            assertEquals(prefix, ClojureCompletionCapture.prefix(index, 1 + prefix.length()));
+        }
+        for (String source : java.util.List.of("#_[(str/)]", "; str/", "\"str/\"", "(#tag/)", "(1/)", "(-1/)", "(a/b/)")) {
+            int at = source.lastIndexOf('/') + 1;
+            assertEquals("", ClojureCompletionCapture.prefix(ClojureReader.parse(source), at), source);
+        }
+    }
+
+    @Test
     void symbolKeywordAndQualifiedNamePrefixesAreCapturedWithTheirContext() {
         String text = "(ns demo.core)\n(def plain abc)\n(def qualified my.ns/na)\n(def kw :keyw)\n"
                 + "(def uni ünïcode)\n";

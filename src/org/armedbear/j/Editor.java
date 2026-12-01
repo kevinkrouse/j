@@ -3145,7 +3145,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
                         KeyMapping mapping = (KeyMapping) values[0];
                         Mode mode = (Mode) values[1];
                         if (mapping != null && statusBar != null) {
-                            String statusText = statusBar.getText();
+                            String statusText = statusBar.getMessageText();
                             boolean append = statusText != null && statusText.length() > 0;
                             StringBuilder sb = new StringBuilder();
                             if (append) {

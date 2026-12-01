@@ -27,7 +27,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
-| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — slice 1 and explicit documentation delivered | Source and REPL CODE completion work offline and with nREPL. Vim `K` requests runtime documentation at point. Next: eldoc. |
+| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — completion, docs and eldoc delivered | Ctrl Space completes qualified members, Vim `K` looks up docs, and pausing in a call shows its signature. Next: completion popup UX. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
 | 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
@@ -998,6 +998,14 @@ merely narrate the code, restate names or duplicate nearby documentation.
   returns no runtime candidates. The generic popup's
   pre-existing recording of a rejected protected edit remains a P3; this slice
   does not change replay or allow edits in the REPL transcript.
+- **5b slice 2 — documentation and eldoc:** Vim `K` and `cljDoc` open
+  documentation; a debounced, read-only tooling query shows the innermost
+  call's argument lists in the status bar without overwriting command
+  messages. Qualified member completion accepts a bare trailing slash
+  without changing the reader's validation rules. An Xvfb drive with
+  nREPL 1.3.0 checked source and REPL member completion, hint display and
+  dismissal, command-message priority, and explicit documentation.
+  Verification: 43 core, 42 extension and 6 real-server tests passed.
 
 
 ### Phase 1 work slices
@@ -1097,11 +1105,31 @@ phase-level two-review gate.
 1. **Completion:** connect `completeAtPoint` to source and mapped REPL code,
    with local identifiers, capability-negotiated tooling requests, captured
    namespace/dialect and generation, cancellation and real-server acceptance.
+   A trailing slash is a valid completion prefix even before a member is
+   typed: `str/` lists public vars of the namespace actually aliased to `str`,
+   and `Integer/` lists public static methods and fields of the resolved class.
+   Accepting a candidate preserves the typed qualifier.
 2. **Eldoc and documentation:** `showDocumentationAtPoint` (`cljDoc`, Vim
-   Normal `K`) uses read-only info/lookup. Debounced signature display is planned.
-3. **Definition lookup:** local/cached hover links, asynchronous explicit
+   Normal `K`) uses read-only info/lookup. Pausing in a call shows its
+   signature via negotiated eldoc or bare lookup.
+3. **Completion popup UX:** extend the shared popup before definition lookup.
+   - Preview documentation for the **highlighted candidate**, not the word at
+     the caret. Show available arglists and docs alongside the list without
+     taking focus. Cancel on selection changes or dismissal; a late reply
+     for the previous candidate must never replace the current preview.
+   - Offer opt-in **completion as you type**: debounce ordinary symbol edits
+     and open or refresh the list without Ctrl Space. Keep explicit invocation;
+     Escape suppresses reopening for the dismissed prefix. Never trigger from
+     Vim normal-mode movement, a transcript, raw stdin, comments or strings.
+     An optional inline preview must not edit the buffer until accepted.
+   - Add **fuzzy symbol matching** to the shared popup. Rank exact and prefix
+     matches before ordered subsequences, with stable ties. Match the member
+     portion inside a typed qualifier (`str/jn` can find `str/join`, not a
+     different namespace's `join`). Providers must supply a sufficiently broad
+     candidate set: re-ranking prefix-filtered results alone cannot do this.
+4. **Definition lookup:** local/cached hover links, asynchronous explicit
    navigation and invalidation when the buffer or runtime changes.
-4. **Macroexpansion and inspection:** explicit commands, correct session
+5. **Macroexpansion and inspection:** explicit commands, correct session
    ownership and inspection history, then the phase-level review.
 
 ## What others do
@@ -3040,9 +3068,9 @@ partially initialized and initialized namespaces without side effects.
   caret-anchored popup. `completeAtPoint`, a shared unprefixed core command and mode-menu
   action in source/REPL CODE input, captures the active context and invokes
   that hook to open the popup; missing support reports no completion and
-  RAW_STDIN does not open it. Automatic prefix refresh follows an explicit
-  invocation rather than requiring an already-open popup to start the
-  feature. Reuse `CaretPopup`, `Editor.showCaretPopup` and
+  RAW_STDIN does not open it. The delivered popup refreshes after explicit
+  invocation; the planned popup UX slice also opens it on typing when enabled.
+  Reuse `CaretPopup`, `Editor.showCaretPopup` and
   its popup-scoped `KeyMap`: Tab/Enter accept, Ctrl-N/P select candidates,
   Escape dismisses only while this popup owns those keys. Keep ordinary
   indent/new-buffer/find-file and REPL-history bindings unchanged outside

@@ -159,6 +159,7 @@ public final class ClojureRuntime implements AutoCloseable {
             connections.put(projectKey, connection);
         }
         if (previous != null) {
+            ClojureEldoc.routeChanged(this);
             retire(previous);
             consoleScheduler.accept(() -> {
                 if (connections.get(projectKey) == connection)
@@ -170,6 +171,9 @@ public final class ClojureRuntime implements AutoCloseable {
             session = NreplSession.connect(endpoint, HANDSHAKE_TIMEOUT, effective, source, journal, event -> {
                 if (connections.get(projectKey) != connection)
                     return;
+                if (event.kind() == NreplSession.Kind.DIALECT || event.role() == NreplSession.Role.USER
+                        && event.kind() == NreplSession.Kind.NAMESPACE && event.persistentNamespace())
+                    ClojureEldoc.routeChanged(this);
                 if (event.role() == NreplSession.Role.TOOLING) {
                     if (event.kind() == NreplSession.Kind.NEED_INPUT)
                         cancelToolingInput(projectKey, connection, event);
@@ -195,7 +199,10 @@ public final class ClojureRuntime implements AutoCloseable {
                 notice -> setupNotice(projectKey, connection, notice));
         connection.setup = setup;
         // A connection the server drops fails its setup waiters at once.
-        session.closed().whenComplete((ignored, failure) -> setup.invalidate());
+        session.closed().whenComplete((ignored, failure) -> {
+            setup.invalidate();
+            ClojureEldoc.routeChanged(this);
+        });
         // Once the user session is ready, open the live input so the REPL is
         // usable without waiting for a first evaluation's DONE.
         session.ready().whenComplete((s, failure) -> {
@@ -208,6 +215,7 @@ public final class ClojureRuntime implements AutoCloseable {
                     // classification and namespace from the session so the
                     // first prompt, or a prompt kept across a reconnect,
                     // shows them. The later events are then no-ops.
+                    ClojureEldoc.routeChanged(this);
                     repl.observeDialect(s.dialect(NreplSession.Role.USER));
                     repl.refreshNamespace(s);
                     if (!repl.hasLiveInput() && !repl.isEvaluating())
@@ -337,6 +345,10 @@ public final class ClojureRuntime implements AutoCloseable {
         return Optional.ofNullable(connections.get(projectKey)).map(c -> c.session);
     }
 
+    boolean hasConnections() {
+        return !connections.isEmpty();
+    }
+
     /**
      * The namespace setup gate and source queue of {@code session}'s
      * generation; empty unless it is still the project's live session.
@@ -414,6 +426,7 @@ public final class ClojureRuntime implements AutoCloseable {
     public synchronized void disconnect(String projectKey) {
         Connection connection = connections.remove(projectKey);
         if (connection != null) {
+            ClojureEldoc.routeChanged(this);
             retire(connection);
             kill(connection);
         }

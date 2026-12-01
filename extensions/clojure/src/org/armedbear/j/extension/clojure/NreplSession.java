@@ -85,10 +85,10 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private enum Operation {
-        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION;
+        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC;
 
         boolean scopedTooling() {
-            return this == PROBE || this == COMPLETION || this == DOCUMENTATION;
+            return this == PROBE || this == COMPLETION || this == DOCUMENTATION || this == ELDOC;
         }
     }
 
@@ -108,6 +108,9 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private static final List<String> DOCUMENTATION_FIELDS = List.of("ns", "name", "arglists-str", "forms-str", "doc");
+
+    private static final List<String> SIGNATURE_FIELDS = List.of("name", "ns", "member", "arglists-str", "forms-str");
+    private static final int SIGNATURE_TEXT_LIMIT = 1024;
 
     private static final class Pending {
         final Role role;
@@ -644,6 +647,29 @@ public final class NreplSession implements AutoCloseable {
         });
     }
 
+    /** Read-only signature hint; empty if the selected operation has no arglists. */
+    CompletionStage<String> signature(String expectedToolingId, String namespace, String symbol,
+            CancellationToken token) {
+        return scopedQuery(Operation.ELDOC, expectedToolingId, namespace, symbol, token).thenApply(reply -> {
+            if (reply == null)
+                return "";
+            Map<String, Object> data = reply.data();
+            String args = (String) data.get("eldoc");
+            if (args == null || args.isBlank())
+                args = (String) data.get("arglists-str");
+            if (args == null || args.isBlank())
+                args = (String) data.get("forms-str");
+            if (args == null || args.isBlank())
+                return "";
+            String name = (String) data.getOrDefault("name", data.getOrDefault("member", symbol));
+            if (data.get("ns") instanceof String ns && !ns.isBlank() && !name.contains("/"))
+                name = ns + "/" + name;
+            else if (data.get("class") instanceof String cls && !name.contains("/"))
+                name = cls + "/" + name;
+            return name + " " + args.strip().replace("\r", "").replace('\n', ' ');
+        });
+    }
+
     /** Both requests are pinned to the same tooling peer. Null means the original route was retired. */
     private CompletionStage<Reply> scopedQuery(Operation query, String expectedToolingId, String namespace,
             String symbol, CancellationToken token) {
@@ -663,8 +689,16 @@ public final class NreplSession implements AutoCloseable {
             Peer tooling = peers.get(Role.TOOLING);
             if (completionRoute() == null || !expectedToolingId.equals(tooling.id))
                 return CompletableFuture.completedStage(null);
-            operation = query == Operation.COMPLETION ? completionOperation(tooling.capabilities)
-                    : infoOperation(tooling.capabilities);
+            operation = switch (query) {
+                case COMPLETION -> completionOperation(tooling.capabilities);
+                case DOCUMENTATION -> infoOperation(tooling.capabilities);
+                case ELDOC -> tooling.capabilities.contains("cider/eldoc") ? "cider/eldoc"
+                        : tooling.capabilities.contains("eldoc") ? "eldoc"
+                        : tooling.capabilities.contains("lookup") ? "lookup" : null;
+                default -> throw new IllegalArgumentException(query.name());
+            };
+            if (operation == null && query == Operation.ELDOC)
+                return CompletableFuture.completedStage(null);
             if (operation == null)
                 return CompletableFuture.failedStage(new CompletionCommands.Unavailable(
                         query == Operation.COMPLETION ? "Server does not advertise a completion operation"
@@ -768,13 +802,44 @@ public final class NreplSession implements AutoCloseable {
     private static Map<String, Object> toolingMessage(String operation, String namespace, String symbol) {
         Map<String, Object> message = message(operation);
         message.put(switch (operation) {
-            case "complete", "info" -> "symbol";
-            case "cider/info", "lookup" -> "sym";
+            case "complete", "info", "eldoc" -> "symbol";
+            case "cider/info", "lookup", "cider/eldoc" -> "sym";
             case "completions", "cider/complete" -> "prefix";
             default -> throw new IllegalArgumentException(operation);
         }, symbol);
         message.put("ns", namespace);
         return message;
+    }
+
+    /** CIDER sends a list of argument vectors, with each argument already rendered as text. */
+    private static String eldocArglists(List<?> arities) {
+        StringBuilder args = new StringBuilder();
+        for (Object arity : arities) {
+            if (!(arity instanceof List<?> params))
+                continue;
+            int start = args.length();
+            if (start != 0)
+                args.append(' ');
+            args.append('[');
+            boolean first = true;
+            for (Object param : params) {
+                if (!(param instanceof String text)) {
+                    args.setLength(start);
+                    break;
+                }
+                if (!first)
+                    args.append(' ');
+                first = false;
+                args.append(text, 0, Math.min(text.length(), Math.max(0, SIGNATURE_TEXT_LIMIT - args.length())));
+                if (args.length() >= SIGNATURE_TEXT_LIMIT)
+                    return args.append('…').toString();
+            }
+            if (args.length() > start)
+                args.append(']');
+            if (args.length() >= SIGNATURE_TEXT_LIMIT)
+                break;
+        }
+        return args.toString();
     }
 
     /** Candidates in first-seen order, deduplicated, bounded, malformed entries dropped. */
@@ -1187,6 +1252,20 @@ public final class NreplSession implements AutoCloseable {
                     for (String key : DOCUMENTATION_FIELDS)
                         if (info.get(key) instanceof String text)
                             item.control(key, text.length() > 65536 ? text.substring(0, 65536) + "…" : text);
+                } else if (item.operation == Operation.ELDOC) {
+                    Map<?, ?> info = fields.get("info") instanceof Map<?, ?> nested ? nested : fields;
+                    for (String key : SIGNATURE_FIELDS)
+                        if (info.get(key) instanceof String text)
+                            item.control(key, text.length() > SIGNATURE_TEXT_LIMIT
+                                    ? text.substring(0, SIGNATURE_TEXT_LIMIT) + "…" : text);
+                    if (info.get("eldoc") instanceof List<?> arities) {
+                        String args = eldocArglists(arities);
+                        if (!args.isEmpty())
+                            item.control("eldoc", args);
+                    }
+                    if (info.get("class") instanceof List<?> classes && classes.size() == 1
+                            && classes.getFirst() instanceof String cls && cls.length() <= SIGNATURE_TEXT_LIMIT)
+                        item.control("class", cls);
                 } else if (namespace != null && item.operation == Operation.EVAL) {
                     observed = namespace;
                     persistent = !item.explicitNamespace && observe(peer, item, namespace);

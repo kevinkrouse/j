@@ -41,6 +41,7 @@ public final class ClojureExtension implements Extension {
         instance.startPump();
         runtime = instance;
         ownRuntime = instance;
+        ClojureEldoc.install(instance);
         context.registerCommand("cljConnect", ClojureCommands.class, "connect");
         context.registerCommand("cljDisconnect", ClojureCommands.class, "disconnect");
         context.registerCommand("cljShowOutput", ClojureCommands.class, "showOutput");
@@ -70,6 +71,7 @@ public final class ClojureExtension implements Extension {
         // directories each initialize one, the static names only the last.
         ClojureRuntime instance = ownRuntime;
         if (instance != null) {
+            ClojureEldoc.remove(instance);
             instance.close();
             Log.debug("clojure extension shut down");
         }

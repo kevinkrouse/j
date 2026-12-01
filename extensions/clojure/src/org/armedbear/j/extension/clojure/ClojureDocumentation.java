@@ -2,8 +2,6 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.extension.clojure;
 
-import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -15,8 +13,6 @@ import org.armedbear.j.CompletionCommands;
 import org.armedbear.j.Editor;
 import org.armedbear.j.OutputBuffer;
 import org.armedbear.j.Position;
-import org.armedbear.j.mode.clojure.ClojureMode;
-import org.armedbear.j.mode.clojure.ClojureReader;
 import org.armedbear.j.mode.clojure.ClojureTokenRole;
 
 /** One explicit lookup at a time. Only the invoking editor may display its result. */
@@ -25,7 +21,6 @@ public final class ClojureDocumentation {
 
     public static void show() { show(Editor.currentEditor()); }
 
-    private record Input(String text, int offset, Map<String, String> context) {}
     private record Result(ClojureCompletionContext.Target target, String text, Throwable error) {}
 
     public static void show(Editor editor) {
@@ -44,35 +39,9 @@ public final class ClojureDocumentation {
             return;
         long revision = buffer.getTextRevision();
         var mode = buffer.getMode();
-        Input input;
-        if (buffer instanceof ClojureReplBuffer repl) {
-            var prompt = repl.promptLine();
-            if (!repl.hasLiveInput() || repl.inputMode() != ClojureReplBuffer.InputMode.CODE || prompt == null
-                    || caret.getLine() == prompt && caret.getOffset() < repl.promptOrigin()) {
-                editor.status("Documentation is available only in live REPL code");
-                return;
-            }
-            int offset = caret.getOffset() - repl.promptOrigin();
-            for (var line = caret.getLine(); line != prompt;) {
-                line = line.previous();
-                if (line == null) {
-                    editor.status("Documentation is available only in live REPL code");
-                    return;
-                }
-                offset += line.length() + 1;
-            }
-            input = new Input(repl.currentInputSource(), offset, ClojureCompletionContext.replContext(repl));
-        } else if (mode instanceof ClojureMode) {
-            var file = buffer.getFile();
-            if (file == null || file.isRemote() || file.getName().toLowerCase(Locale.ROOT).endsWith(".cljs")) {
-                editor.status("Runtime documentation requires a local JVM Clojure source file");
-                return;
-            }
-            input = new Input(buffer.getText(), buffer.getAbsoluteOffset(caret), ClojureCompletionContext.sourceContext(file.canonicalPath()));
-        } else {
-            editor.status("cljDoc requires Clojure source or live REPL code");
+        var input = ClojureToolingInput.capture(buffer, caret, editor::status);
+        if (input == null)
             return;
-        }
         var token = new CancellationToken.Source();
         display.putClientProperty(ClojureDocumentation.class, token);
         java.util.function.BooleanSupplier current = () -> Editor.currentEditor() == editor && editor.getBuffer() == buffer
@@ -105,13 +74,13 @@ public final class ClojureDocumentation {
                 }));
     }
 
-    private static CompletionStage<Result> lookup(Input input, CancellationToken token) {
+    private static CompletionStage<Result> lookup(ClojureToolingInput input, CancellationToken token) {
         token.throwIfCancelled();
-        var index = ClojureReader.parse(input.text());
-        var symbol = index.tokenAt(input.offset());
-        if (input.offset() == input.text().length()
-                || input.offset() >= 0 && input.text().charAt(input.offset()) == '\n')
-            symbol = index.tokenEndingAt(input.offset());
+        var index = input.index();
+        if (input.offset() < 0 || input.offset() > index.length())
+            throw new CompletionCommands.Unavailable("No Clojure symbol under the caret");
+        var symbol = input.offset() == index.length() || index.source().charAt(input.offset()) == '\n'
+                ? index.tokenEndingAt(input.offset()) : index.tokenAt(input.offset());
         if (symbol == null || symbol.isInvalid() || symbol.isDiscarded()
                 || symbol.role() != ClojureTokenRole.SYMBOL && symbol.role() != ClojureTokenRole.QUALIFIED_SYMBOL)
             throw new CompletionCommands.Unavailable("No Clojure symbol under the caret");

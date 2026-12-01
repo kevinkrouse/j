@@ -57,6 +57,8 @@ public final class StatusBar extends JComponent implements PreferencesChangeList
     private final Frame frame;
     private final Border border;
     private String messageText;
+    private String contextText;
+    private String contextHint;
 
     private static synchronized void initializeStaticValues() {
         font = new Font("SansSerif", Font.PLAIN, UIScale.scale(12));
@@ -237,10 +239,23 @@ public final class StatusBar extends JComponent implements PreferencesChangeList
 
     public final void setText(String s) {
         messageText = s;
+        contextText = null;
+    }
+
+    String getMessageText() {
+        return messageText;
     }
 
     public final String getText() {
-        return messageText;
+        if (messageText != null && !messageText.isEmpty())
+            return messageText;
+        return contextHint != null ? contextHint : (messageText != null ? messageText : contextText);
+    }
+
+    /** A passive hint never replaces an explicit command message. Null restores the mode context. */
+    public void setContextHint(String hint) {
+        contextHint = hint;
+        repaint();
     }
 
     private String getStatusText(Editor editor) {
@@ -297,9 +312,9 @@ public final class StatusBar extends JComponent implements PreferencesChangeList
         int x1 = paintButtons(g, insets.left + leftMargin, insets.top, textAreaHeight) + UIScale.scale(8);
         g.setColor(UIManager.getColor("controlText"));
         int y = insets.top + charAscent;
-        if (messageText == null && displayContext > 0) {
+        if (messageText == null && contextHint == null && contextText == null && displayContext > 0) {
             // We want the long context string if displayContext > 1.
-            messageText = buffer.getMode().getContextString(editor, displayContext > 1);
+            contextText = buffer.getMode().getContextString(editor, displayContext > 1);
         }
         int x2 = textAreaWidth - rightMargin;
         if (Platform.isPlatformMacOSX())
@@ -307,9 +322,10 @@ public final class StatusBar extends JComponent implements PreferencesChangeList
         String statusText = getStatusText(editor);
         if (statusText != null)
             x2 -= fm.stringWidth(statusText);
-        if (messageText != null) {
+        String text = getText();
+        if (text != null) {
             g.setClip(x1, 0, x2 - x1 - 20, getHeight());
-            g.drawString(messageText, x1, y);
+            g.drawString(text, x1, y);
         }
         link = null;
         if (statusText != null) {
