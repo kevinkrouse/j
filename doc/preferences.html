@@ -665,6 +665,20 @@ Color for vertical rule.
 <b>See also:</b> <a href="#verticalRule">verticalRule</a>
 </dl>
 
+<code><a name="color.whitespaceMark">color.whitespaceMark</a></code>
+<dl>
+<dd>
+Color of the whitespace marks <a href="#whitespaceStyle">whitespaceStyle</a>
+draws. Unset, they take the blame text's shade: the background blended a
+third of the way to the text color, so they sit behind everything that
+carries meaning. Set, the color is used as-is.
+<p>
+<b>Default value:</b> None
+<p>
+<b>See also:</b> <a href="#showWhitespace">showWhitespace</a>,
+<a href="#whitespaceStyle">whitespaceStyle</a>
+</dl>
+
 <code><a name="compareAlign">compareAlign</a></code>
 <dl>
 <dd>
@@ -2100,6 +2114,23 @@ If true, line numbers are displayed in the edit window.
 <a href="#color.lineNumber">color.lineNumber</a>
 </dl>
 
+<code><a name="showWhitespace">showWhitespace</a></code>
+<dl>
+<dd>
+If true, the display marks the invisible characters
+<a href="#whitespaceStyle">whitespaceStyle</a> names: tabs, spaces, the
+end of a line, the whitespace at a line's end. The marks are drawn only,
+never inserted: the buffer, the caret and copying never see them. The
+<a href="commands.html#showWhitespace">showWhitespace</a> command (Ctrl
+Alt T) toggles this for the session; set it in <code>prefs</code> to make
+it permanent.
+<p>
+<b>Default value:</b> false
+<p>
+<b>See also:</b> <a href="#whitespaceStyle">whitespaceStyle</a>,
+<a href="#color.whitespaceMark">color.whitespaceMark</a>
+</dl>
+
 <code><a name="smoothScrolling">smoothScrolling</a></code>
 <dl>
 <dd>
@@ -2736,6 +2767,34 @@ as the system says, which may be a page; a touchpad scrolls by the pixel
 either way.
 <p>
 <b>Default value:</b> 0
+</dl>
+
+<code><a name="whitespaceStyle">whitespaceStyle</a></code>
+<dl>
+<dd>
+What <a href="#showWhitespace">showWhitespace</a> marks look like, as a
+comma list, like nvim's <code>listchars</code>. Each name may carry its
+glyph after a colon: <code>tabs:&gt;</code>. The names:
+<code>tabs</code> (or nvim's <code>tab</code>) marks each tab, in its
+first cell, with a second
+character (<code>tabs:&gt;-</code>) filling the tab's remaining cells;
+<code>space</code> marks every space that is not at a line's end;
+<code>eol</code> draws one cell past the line's last character;
+<code>trail</code> marks the spaces and tabs at a line's end, instead of
+their <code>tabs</code> or <code>space</code> marks there. Bare names take
+default glyphs: <code>»</code>, <code>·</code>, <code>↵</code> and
+<code>·</code>. A glyph the font lacks falls back to an ASCII one.
+<code>none</code> or the empty string marks nothing, whatever
+<code>showWhitespace</code> says. Mode scoped:
+<code>JavaMode.whitespaceStyle</code> sets it for one mode, and binary,
+web, directory, archive, man, VCS status and log modes and the output
+buffers set it to <code>none</code> themselves, their aligned columns
+being made of padding spaces.
+<p>
+<b>Default value:</b> tabs,space,trail
+<p>
+<b>See also:</b> <a href="#showWhitespace">showWhitespace</a>,
+<a href="#tabWidth">tabWidth</a>
 </dl>
 
 <code><a name="wrapCol">wrapCol</a></code>

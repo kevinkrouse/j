@@ -155,6 +155,7 @@ public final class AsynchronousShellCommand implements Runnable {
             setProperty(Property.SHOW_LINE_NUMBERS, false);
             setProperty(Property.HIGHLIGHT_MATCHING_BRACKET, false);
             setProperty(Property.HIGHLIGHT_BRACKETS, false);
+            setProperty(Property.WHITESPACE_STYLE, "none");
             if (!withWriteLock(() -> {
                 appendLine("");
                 renumber();

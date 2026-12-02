@@ -582,8 +582,6 @@ public abstract class Formatter {
     }
 
     protected final String getDetabbedText(Line line) {
-        if (Editor.tabsAreVisible())
-            return Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
         return Utilities.detab(line.getText(), buffer.getTabWidth());
     }
 }

@@ -25,7 +25,6 @@ import static org.armedbear.j.Constants.*;
 
 import java.util.Set;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
@@ -102,11 +101,7 @@ public final class AutoconfFormatter extends Formatter {
     }
 
     private void parseLine(Line line) {
-        String text = line.getText();
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(text, buffer.getTabWidth());
-        else
-            text = Utilities.detab(text, buffer.getTabWidth());
+        String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         sb.setLength(0);
         int i = 0;
         int state = STATE_NEUTRAL;

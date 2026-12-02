@@ -508,7 +508,8 @@ public class CommandTable {
             add("vcsUnstage", e -> StatusActions.run(e, StatusActions.Op.UNSTAGE));
             add("vcsUnstageAll", e -> StatusActions.all(e, false));
             add("vcsUnstageHunk", HunkCommands::vcsUnstageHunk);
-            add("visibleTabs", WindowCommands::visibleTabs);
+            add("showWhitespace", WindowCommands::showWhitespace);
+            abbreviation("visibleTabs", WindowCommands::showWhitespace);
             add("vsplitWindow", WindowCommands::vsplitWindow, (e, s) -> WindowCommands.vsplitWindow(e, s));
             add("whatChar", EditCommands::whatChar);
             add("windowDown", MotionCommands::windowDown);

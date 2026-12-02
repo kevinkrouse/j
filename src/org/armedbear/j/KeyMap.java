@@ -349,7 +349,7 @@ public final class KeyMap {
         mapKey(KeyEvent.VK_F12, SHIFT_MASK, "unwrapParagraph");
         mapKey(KeyEvent.VK_F12, CTRL_MASK, "toggleWrap");
 
-        mapKey(KeyEvent.VK_T, CTRL_MASK | ALT_MASK, "visibleTabs");
+        mapKey(KeyEvent.VK_T, CTRL_MASK | ALT_MASK, "showWhitespace");
 
         // Help menu.
         mapKey(KeyEvent.VK_F1, 0, "help");

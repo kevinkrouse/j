@@ -58,6 +58,7 @@ public final class ArchiveMode extends AbstractMode implements Mode {
         super(ARCHIVE_MODE, ARCHIVE_MODE_NAME);
         setProperty(Property.VERTICAL_RULE, 0);
         setProperty(Property.SHOW_LINE_NUMBERS, false);
+        setProperty(Property.WHITESPACE_STYLE, "none");
     }
 
     public static final ArchiveMode getMode() {

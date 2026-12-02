@@ -59,6 +59,7 @@ public final class ManMode extends AbstractMode implements Mode {
         setProperty(Property.SHOW_LINE_NUMBERS, false);
         setProperty(Property.HIGHLIGHT_MATCHING_BRACKET, false);
         setProperty(Property.HIGHLIGHT_BRACKETS, false);
+        setProperty(Property.WHITESPACE_STYLE, "none");
     }
 
     public static final ManMode getMode() {

@@ -25,7 +25,6 @@ import static org.armedbear.j.LexicalContext.NEUTRAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.lang.reflect.Field;
 import org.armedbear.j.CaretCommands;
 import org.armedbear.j.EditCommands;
 import org.armedbear.j.Editor;
@@ -40,8 +39,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Three Properties regressions: a comment-marker continuation chain
  * stays value text; matching right after deleting a continuation
- * backslash sees fresh flags; a tab-indented comment is still a
- * comment under Show Tabs.
+ * backslash sees fresh flags; a tab-indented comment is one comment.
  */
 public class PropertiesFixTest {
     private LexicalContext ctx(EditorHarness h, int lineNo, int off) {
@@ -113,6 +111,29 @@ public class PropertiesFixTest {
         assertVimMotionRefreshesFlags("])");
     }
 
+    // Fix 3: a tab-indented comment is a comment: the classifier reads
+    // the raw line, and the detabbed text the formatter segments starts
+    // with spaces, not a marker glyph.
+    @Test
+    public void tabIndentedCommentIsOneCommentSegment() {
+        EditorHarness h = EditorHarness.create("\t# tab-indented comment")
+                .mode(PropertiesMode.getMode());
+        try {
+            h.buffer().refreshParse();
+            assertEquals(COMMENT, ctx(h, 0, 1));
+            // Highlighting agrees: one comment segment.
+            LineSegmentList segs = h.buffer().getFormatter().formatLine(h.buffer().getFirstLine());
+            assertEquals(1, segs.size());
+            LineSegment sg = segs.getSegment(0);
+            assertEquals(PropertiesFormatter.PROPERTIES_FORMAT_COMMENT, sg.getFormat(),
+                    "tab-indented comment painted as format " + sg.getFormat()
+                            + " text " + sg.getText());
+        }
+        finally {
+            h.close();
+        }
+    }
+
     private void assertVimMotionRefreshesFlags(String motion) {
         EditorHarness h = EditorHarness.create("key=( \\\n#continued )\nother=)").mode(PropertiesMode.getMode()).vim();
         try {
@@ -127,37 +148,6 @@ public class PropertiesFixTest {
         }
         finally {
             h.close();
-        }
-    }
-
-    // Fix 3: under Show Tabs the rendered text starts with the ^I
-    // glyph; the classifier reads raw, so the # marker is still found.
-    @Test
-    public void tabIndentedCommentIsCommentUnderShowTabs() throws Exception {
-        Field f = Editor.class.getDeclaredField("tabsAreVisible");
-        f.setAccessible(true);
-        boolean saved = (Boolean) f.get(null);
-        f.set(null, true);
-        try {
-            EditorHarness h = EditorHarness.create("\t# tab-indented comment")
-                    .mode(PropertiesMode.getMode());
-            try {
-                h.buffer().refreshParse();
-                assertEquals(COMMENT, ctx(h, 0, 1));
-                // Highlighting agrees: one comment segment.
-                LineSegmentList segs = h.buffer().getFormatter().formatLine(h.buffer().getFirstLine());
-                assertEquals(1, segs.size());
-                LineSegment sg = segs.getSegment(0);
-                assertEquals(PropertiesFormatter.PROPERTIES_FORMAT_COMMENT, sg.getFormat(),
-                        "tab-indented comment painted as format " + sg.getFormat()
-                                + " text " + sg.getText());
-            }
-            finally {
-                h.close();
-            }
-        }
-        finally {
-            f.set(null, saved);
         }
     }
 }

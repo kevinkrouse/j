@@ -22,7 +22,6 @@
 package org.armedbear.j.mode.tcl;
 
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
@@ -98,11 +97,7 @@ public final class TclFormatter extends Formatter {
             addSegment("", TCL_FORMAT_TEXT);
             return;
         }
-        String text;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
-        else
-            text = Utilities.detab(line.getText(), buffer.getTabWidth());
+        String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         tokenBegin = 0;
         int state = TCL_STATE_NEUTRAL;
         int i = 0;

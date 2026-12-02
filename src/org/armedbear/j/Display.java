@@ -82,6 +82,7 @@ public final class Display extends JComponent implements ActionListener, FocusLi
     // its strikethrough above its own.
     private static int smallRise;
     private static int smallStrikethroughRise;
+    private static final double WHITESPACE_MARK_SHADE = 0.35;
 
     private static int charHeight;
     private static int charDescent;
@@ -122,6 +123,13 @@ public final class Display extends JComponent implements ActionListener, FocusLi
     private int[] formatArray;
 
     private int updateFlag;
+
+    // The buffer's whitespace marks, cached per paint by initializePaint:
+    // null draws none. whitespaceGlyphs is the glyph per kind, font
+    // fallback applied once per paint rather than per mark.
+    private WhitespaceStyle whitespaceStyle;
+    private Color whitespaceMarkColor;
+    private char[] whitespaceGlyphs;
 
     // These are set in initializePaint().
     private boolean showChangeMarks;
@@ -677,6 +685,32 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         if (signs != null)
             for (Signs.Kind kind : Signs.Kind.values())
                 signColors[kind.ordinal()] = Signs.color(kind, editor.getFormatter().getBackgroundColor());
+        // The global switch first, so a buffer's style is not even
+        // parsed while marks are off.
+        if (preferences.getBooleanProperty(Property.SHOW_WHITESPACE)) {
+            whitespaceStyle = WhitespaceStyle.forBuffer(buffer);
+            if (whitespaceStyle != null) {
+                if (whitespaceGlyphs == null)
+                    whitespaceGlyphs = new char[6];
+                for (int kind = WhitespaceStyle.TAB; kind <= WhitespaceStyle.TRAIL; kind++) {
+                    char g = whitespaceStyle.glyphFor(kind);
+                    if (g != 0 && !plainFont.canDisplay(g)) {
+                        g = whitespaceStyle.fallbackFor(kind);
+                        if (!plainFont.canDisplay(g))
+                            g = 0;
+                    }
+                    whitespaceGlyphs[kind] = g;
+                }
+                // explicit color.whitespaceMark or the background blended using WHITESPACE_MARK_SHADE
+                whitespaceMarkColor = editor.getFormatter().getFormatTable().resolveColor("whitespaceMark", false);
+                if (whitespaceMarkColor == null)
+                    whitespaceMarkColor =
+                            DefaultTheme.blend(editor.getFormatter().getBackgroundColor(),
+                                    editor.getFormatter().getColor(0), WHITESPACE_MARK_SHADE);
+            }
+        } else {
+            whitespaceStyle = null;
+        }
         showLineNumbers = buffer.getBooleanProperty(Property.SHOW_LINE_NUMBERS);
         foldMarkers = buffer.getStringProperty(Property.FOLD_MARKERS);
         gutterColumns = buffer.getGutterColumns();
@@ -1276,6 +1310,21 @@ public final class Display extends JComponent implements ActionListener, FocusLi
      */
     private void drawCharacterInCaret(Graphics2D g2d, Line dotLine, int x, int y) {
         final int offset = editor.getDotOffset();
+        // A whitespace mark under the caret is drawn in the caret's
+        // inverted color: the classifier, not textArray, which holds the
+        // space or tab the mark stands for. This runs before the early
+        // returns below, which fire on exactly those cells, and on the
+        // past-the-end cell where an eol mark goes. The caret sits at
+        // shift + caretCol, which is not the dot's column when the dot
+        // is clamped short of a goal column in virtual space.
+        if (whitespaceStyle != null) {
+            final int kind = markAt(dotLine, shift + caretCol);
+            if (kind != 0) {
+                drawMark(g2d, whitespaceGlyphs[kind], x, y, TextStyle.PLAIN, controlAdvance(),
+                        editor.getFormatter().getBackgroundColor());
+                return;
+            }
+        }
         if (dotLine.length() == 0 || offset >= dotLine.length())
             return;
         // Relies on characterWidth(), called just before this in the one
@@ -1787,6 +1836,7 @@ public final class Display extends JComponent implements ActionListener, FocusLi
             0,
             caretBreakCol(line, totalChars),
             shadeOf(line, true));
+        drawWhitespaceMarkers(paintLineGraphics, line, totalChars, 0, caretBreakCol(line, totalChars));
         drawEndOfLine(paintLineGraphics, line, totalChars, 0);
         drawLineRules(paintLineGraphics, line, 0);
         changedLines.remove(line);
@@ -2739,6 +2789,334 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         }
     }
 
+    // Reused per paint for the marks of a run: the x of each cell of the
+    // run being walked, and the mark glyphs of its longest marked span.
+    // Painting is single-threaded.
+    private double[] cellX;
+    private char[] markText;
+
+    // Reused for drawing one mark glyph; painting is single-threaded.
+    private static final char[] MARK_BUF = new char[1];
+
+    /**
+     * Draws the whitespace marks of line, whose cells are in textArray
+     * from column shift. Walks the line as drawControlShades does, so a
+     * mark's x is where the cell's glyph lands whatever the font. Called
+     * after drawText, so marks show over the selection and the current
+     * line's background, as nvim's do.
+     */
+    private void drawWhitespaceMarkers(
+            Graphics2D g2d,
+            Line line,
+            int totalChars,
+            int y,
+            int breakCol) {
+        if (whitespaceStyle == null)
+            return;
+        final byte[] marks = marksFor(line, totalChars);
+        final int eolKind = whitespaceStyle.eol() != 0 ? WhitespaceStyle.EOL : 0;
+        boolean any = eolKind != 0;
+        for (int k = 0; !any && k < totalChars; k++)
+            any = marks[k] != 0;
+        if (!any)
+            return;
+        final Formatter formatter = editor.getFormatter();
+        final FontRenderContext frc = g2d.getFontRenderContext();
+        final Color color = whitespaceMarkColor;
+        double x = gutterWidth;
+        int i = 0;
+        while (i < totalChars) {
+            final int format = formatArray[i];
+            // Control and box cells before the HIDDEN test, as drawText
+            // takes them in that order: a control takes its cell unless
+            // hidden with no bar, a box cell always takes one.
+            if (isControlCell(textArray[i])) {
+                if ((format & (HIDDEN | BAR)) != HIDDEN) {
+                    if (marks[i] != 0)
+                        drawMark(g2d, whitespaceGlyphs[marks[i]], x, y,
+                                formatter.getStyle(formatterFormat(format)), controlAdvance(), color);
+                    x += controlAdvance();
+                }
+                ++i;
+                continue;
+            }
+            if (isBoxCell(textArray[i])) {
+                x += controlAdvance();
+                ++i;
+                continue;
+            }
+            if ((format & (HIDDEN | BAR)) == HIDDEN) {
+                ++i;
+                continue;
+            }
+            // Mirror drawText's run boundaries, so an endsOnColumn run's
+            // share of the whole width lines up with where it is drawn.
+            final boolean onColumn = formatter.endsOnColumn(formatterFormat(format));
+            final int start = i;
+            do {
+                ++i;
+            } while (i < totalChars
+                    && formatArray[i] == format
+                    && !isControlCell(textArray[i])
+                    && !isBoxCell(textArray[i])
+                    && (i != breakCol || onColumn));
+            final int style = formatter.getStyle(formatterFormat(format));
+            final Font font = fontFor(style);
+            GlyphVector gv = glyphs(font, frc, textArray, start, i);
+            boolean anyMark = false;
+            for (int k = start; !anyMark && k < i; k++)
+                anyMark = marks[k] != 0;
+            if (anyMark) {
+                // Where each cell of the run begins, ligature glyphs
+                // included: one glyph over several characters shares its
+                // advance among them, so a mark inside one still lands
+                // where its cell is. One more position than glyphs gives
+                // the run's total width, the end of its last cell.
+                final int glyphs = gv.getNumGlyphs();
+                final float[] positions = gv.getGlyphPositions(0, glyphs + 1, null);
+                if (cellX == null || cellX.length < i - start + 1)
+                    cellX = new double[textArray.length + 1];
+                for (int g = 0; g < glyphs; g++) {
+                    final int c0 = gv.getGlyphCharIndex(g);
+                    final int c1 = g + 1 < glyphs ? gv.getGlyphCharIndex(g + 1) : i - start;
+                    final double gx = positions[g * 2];
+                    final double w = (positions[(g + 1) * 2] - gx) / (c1 - c0);
+                    for (int c = c0; c < c1; c++)
+                        cellX[c] = gx + (c - c0) * w;
+                }
+                // A run's marks are drawn as one shaped string, so a
+                // font that ligates the mark glyphs ligates them here
+                // too, the way it ligates text. The shaped glyphs are
+                // clipped to the span of the cells they mark: a
+                // ligature joins its neighbors inside those cells and
+                // can never push a later mark off its own cell.
+                if (markText == null || markText.length < i - start)
+                    markText = new char[textArray.length];
+                int k = start;
+                while (k < i) {
+                    // A kind whose glyph the font lacks resolves to 0,
+                    // and a tab with no fill glyph marks its fill cells
+                    // with nothing to draw: either one ends the span, so
+                    // no empty glyph is ever shaped into the run.
+                    if (marks[k] == 0 || whitespaceGlyphs[marks[k]] == 0) {
+                        ++k;
+                        continue;
+                    }
+                    final int first = k - start;
+                    int n = 0;
+                    do {
+                        markText[n++] = whitespaceGlyphs[marks[k]];
+                        ++k;
+                    } while (k < i && marks[k] != 0 && whitespaceGlyphs[marks[k]] != 0);
+                    final double x1 = k < i ? cellX[k - start] : positions[glyphs * 2];
+                    drawMarkRun(g2d, font, frc, markText, n, cellX, first, x + cellX[first], x + x1, y, style, color);
+                }
+            }
+            x += runWidth(formatter, format, gv, frc, textArray, formatArray, x - gutterWidth, start, i);
+        }
+        // The cell past the line's last character, when it is on screen:
+        // where the walk ended, or, with nothing drawn, where it would
+        // have been. A line truncated at maxCols ends short of its own
+        // end, and then the mark is not drawn.
+        if (eolKind != 0 && editor.getBuffer().getCol(line, line.length()) - shift <= totalChars) {
+            final double eolX = totalChars > 0
+                    ? x
+                    : gutterWidth + (editor.getBuffer().getCol(line, line.length()) - shift) * spaceWidth;
+            drawMark(g2d, whitespaceGlyphs[eolKind], eolX, y, TextStyle.PLAIN, controlAdvance(), color);
+        }
+    }
+
+    /**
+     * The mark for each cell of line as laid out in textArray: cell i is
+     * column shift + i, and 0 means no mark. The raw line is walked once,
+     * tracking columns the way colorBrackets does, so tab spans and the
+     * trailing run survive the detabbing.
+     */
+    byte[] marksFor(Line line, int totalChars) {
+        final WhitespaceStyle style = whitespaceStyle;
+        if (style == null)
+            return new byte[totalChars];
+        final int tabWidth = editor.getBuffer().getTabWidth();
+        final int length = line.length();
+        // The first offset of the line's run of trailing spaces and tabs.
+        int trailStart = length;
+        while (trailStart > 0) {
+            final char c = line.charAt(trailStart - 1);
+            if (c != ' ' && c != '\t')
+                break;
+            --trailStart;
+        }
+        final byte[] marks = new byte[totalChars];
+        int col = 0;
+        int i = 0;
+        while (i < length) {
+            final char c = line.charAt(i);
+            if (c == '\t' && tabWidth > 0) {
+                final int span = tabWidth - col % tabWidth;
+                final boolean trail = i >= trailStart && style.trail() != 0;
+                final byte first = (byte) (trail ? WhitespaceStyle.TRAIL : WhitespaceStyle.TAB);
+                final byte fill = (byte) (trail ? WhitespaceStyle.TRAIL : WhitespaceStyle.FILL);
+                for (int k = 0; k < span; k++) {
+                    final int cell = col + k - shift;
+                    if (cell >= 0 && cell < totalChars)
+                        // The first visible cell of a tab scrolled half
+                        // off the left takes the tab's mark, not the fill.
+                        marks[cell] = (k == 0 || col + k == shift) ? first : fill;
+                }
+                col += span;
+                ++i;
+                continue;
+            }
+            if (c == ' ') {
+                final int cell = col - shift;
+                if (cell >= 0 && cell < totalChars) {
+                    if (i >= trailStart) {
+                        if (style.trail() != 0)
+                            marks[cell] = WhitespaceStyle.TRAIL;
+                    } else if (style.space() != 0)
+                        marks[cell] = WhitespaceStyle.SPACE;
+                }
+            }
+            ++col;
+            ++i;
+        }
+        // Concealed markup takes no mark.
+        for (int k = 0; k < totalChars; k++)
+            if ((formatArray[k] & HIDDEN) != 0)
+                marks[k] = 0;
+        return marks;
+    }
+
+    /**
+     * Test seam: the marks of line as it would be laid out from column 0,
+     * after a paint has set the display's style: the drawn glyph per cell,
+     * 0 for none.
+     */
+    synchronized char[] whitespaceMarksForTest(Line line) {
+        final int total = formatLine(line, 0, textArray.length);
+        final byte[] kinds = marksFor(line, total);
+        final char[] glyphs = new char[total];
+        if (whitespaceGlyphs != null)
+            for (int k = 0; k < total; k++)
+                glyphs[k] = kinds[k] == 0 ? 0 : whitespaceGlyphs[kinds[k]];
+        return glyphs;
+    }
+
+    /**
+     * The kind of mark for the cell at absolute column col of line, or 0:
+     * the classifier for one cell, for the caret, which cannot keep the
+     * array. Kinds, not glyphs, so two kinds sharing a glyph still draw
+     * their own fallback.
+     */
+    int markAt(Line line, int col) {
+        final WhitespaceStyle style = whitespaceStyle;
+        if (style == null)
+            return 0;
+        final Buffer buffer = editor.getBuffer();
+        final int length = line.length();
+        final int endCol = buffer.getCol(line, length);
+        if (col >= endCol)
+            return col == endCol && style.eol() != 0 ? WhitespaceStyle.EOL : 0;
+        final int tabWidth = buffer.getTabWidth();
+        int trailStart = length;
+        while (trailStart > 0) {
+            final char c = line.charAt(trailStart - 1);
+            if (c != ' ' && c != '\t')
+                break;
+            --trailStart;
+        }
+        int c0 = 0;
+        int i = 0;
+        while (i < length) {
+            final char c = line.charAt(i);
+            if (c == '\t' && tabWidth > 0) {
+                final int span = tabWidth - c0 % tabWidth;
+                if (col < c0 + span) {
+                    final boolean trail = i >= trailStart && style.trail() != 0;
+                    if (col == c0 || (c0 < shift && col == shift))
+                        return trail ? WhitespaceStyle.TRAIL : WhitespaceStyle.TAB;
+                    return trail ? WhitespaceStyle.TRAIL : WhitespaceStyle.FILL;
+                }
+                c0 += span;
+                ++i;
+                continue;
+            }
+            if (col == c0) {
+                if (c != ' ')
+                    return 0;
+                if (i >= trailStart)
+                    return style.trail() != 0 ? WhitespaceStyle.TRAIL : 0;
+                return style.space() != 0 ? WhitespaceStyle.SPACE : 0;
+            }
+            ++c0;
+            ++i;
+        }
+        return 0;
+    }
+
+    // One mark glyph in its cell of the given width at (x, y), clipped to
+    // the cell like a control's picture, on the run's baseline so small
+    // text's mark sits with its text. The glyph is already resolved: a
+    // kind the font lacks took its ASCII fallback when the paint began.
+    private void drawMark(Graphics2D g2d, char mark, double x, int y, int style, int width, Color color) {
+        if (mark == 0)
+            return;
+        final int left = (int) Math.round(x);
+        if (left < gutterWidth || left + width > getWidth())
+            return;
+        final Shape oldClip = g2d.getClip();
+        g2d.clip(new Rectangle(left, y, width, charHeight));
+        g2d.setColor(color);
+        g2d.setFont(plainFont);
+        MARK_BUF[0] = mark;
+        g2d.drawChars(MARK_BUF, 0, 1, left, baseline(y, style));
+        g2d.setClip(oldClip);
+    }
+
+    // One run's marked span as a single shaped string, the same
+    // layoutGlyphVector call text takes, so a font that ligates the
+    // mark glyphs ligates them here too. When no ligature formed, each
+    // glyph is moved onto its own cell: a mark glyph is not the width
+    // of the space it stands for, and a proportional font would drift.
+    // The glyphs are clipped to the span of the cells they mark, so a
+    // ligature joins its neighbors inside those cells and never pushes
+    // a later mark off its own cell.
+    private void drawMarkRun(
+            Graphics2D g2d,
+            Font font,
+            FontRenderContext frc,
+            char[] marks,
+            int n,
+            double[] cellX,
+            int first,
+            double x0,
+            double x1,
+            int y,
+            int style,
+            Color color) {
+        final int left = (int) Math.round(x0);
+        final int width = Math.max(1, (int) Math.round(x1 - x0));
+        if (left + width < gutterWidth || left > getWidth())
+            return;
+        GlyphVector gv =
+                ligatures
+                        ? font.layoutGlyphVector(frc, marks, 0, n, Font.LAYOUT_LEFT_TO_RIGHT)
+                        : font.createGlyphVector(frc, java.util.Arrays.copyOf(marks, n));
+        if (gv.getNumGlyphs() == n) {
+            final java.awt.geom.Point2D.Double at = new java.awt.geom.Point2D.Double();
+            for (int j = 1; j < n; j++) {
+                at.x = cellX[first + j] - cellX[first];
+                at.y = 0;
+                gv.setGlyphPosition(j, at);
+            }
+        }
+        final Shape oldClip = g2d.getClip();
+        g2d.clip(new Rectangle(left, y, width, charHeight));
+        g2d.setColor(color);
+        g2d.drawGlyphVector(gv, left, baseline(y, style));
+        g2d.setClip(oldClip);
+    }
+
     /**
      * @param breakCol a column at which to end a run even though the format
      *     has not changed, so that a ligature straddling it comes apart, or -1
@@ -3114,6 +3492,7 @@ public final class Display extends JComponent implements ActionListener, FocusLi
                         shadeOf(line, true));
                 } else
                     drawVerticalRule(g2d, y, line.getHeight());
+                drawWhitespaceMarkers(g2d, line, totalChars, y, caretBreakCol(line, totalChars));
                 drawEndOfLine(g2d, line, totalChars, y);
                 drawLineRules(g2d, line, y);
                 changedLines.remove(line);

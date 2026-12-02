@@ -309,15 +309,14 @@ public final class WindowCommands {
         }
     }
 
-    public static void visibleTabs(Editor editor) {
-        Editor.setTabsAreVisible(!Editor.tabsAreVisible());
-        if (Editor.tabsAreVisible())
-            editor.status("Tabs are visible");
-        else
-            editor.status("Tabs are not visible");
+    public static void showWhitespace(Editor editor) {
+        Preferences prefs = Editor.preferences();
+        boolean show = !prefs.getBooleanProperty(Property.SHOW_WHITESPACE);
+        prefs.setProperty(Property.SHOW_WHITESPACE, show ? "true" : "false");
         for (int i = 0; i < Editor.getEditorCount(); i++) {
             Editor ed = Editor.getEditor(i);
             ed.getDisplay().repaint();
         }
+        editor.status(show ? "Whitespace visible" : "Whitespace hidden");
     }
 }

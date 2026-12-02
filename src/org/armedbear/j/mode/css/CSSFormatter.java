@@ -23,7 +23,6 @@ package org.armedbear.j.mode.css;
 
 import java.util.Optional;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.LexicalContext;
@@ -84,11 +83,7 @@ public final class CSSFormatter extends Formatter {
     }
 
     private void parseLine(Line line) {
-        final String text;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
-        else
-            text = Utilities.detab(line.getText(), buffer.getTabWidth());
+        final String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         tokenBegin = 0;
         int state = line.flags();
         int i = 0;

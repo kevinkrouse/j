@@ -343,7 +343,7 @@ path. No theme files need mandatory edits.
 Show U+0000–U+001F except tab, and U+007F, when those code units actually
 occur inside a buffer line. Ordinary line separators belong to the line
 model and are not additional visible cells. Tabs retain existing detabbing
-and `tabsAreVisible` behavior. C1 controls and invisible Unicode format
+and `whitespaceStyle` marking behavior. C1 controls and invisible Unicode format
 characters are outside this change.
 
 Draw U+2400 + code for C0 controls, and U+2421 for DEL (for example ␀, ␛,

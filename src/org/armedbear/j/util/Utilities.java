@@ -344,32 +344,6 @@ public final class Utilities {
         return entab(s, tabWidth, 0);
     }
 
-    public static String makeTabsVisible(String s, int tabWidth) {
-        if (tabWidth <= 0)
-            return s;
-        int limit = s.length();
-        if (limit == 0)
-            return s;
-        final char tabChar = '^';
-        StringBuilder sb = new StringBuilder(limit);
-        int col = 0;
-        for (int i = 0; i < limit; i++) {
-            char c = s.charAt(i);
-            if (c == '\t') {
-                sb.append(tabChar);
-                ++col;
-                while ((col % tabWidth) != 0) {
-                    sb.append(' ');
-                    ++col;
-                }
-            } else {
-                sb.append(c);
-                ++col;
-            }
-        }
-        return sb.toString();
-    }
-
     public static String wrap(String s, int wrapCol, int tabWidth) {
         StringBuilder sb = new StringBuilder();
         int i = 0;

@@ -41,6 +41,7 @@ public final class BinaryMode extends AbstractMode implements Mode {
         setProperty(Property.VERTICAL_RULE, 0);
         setProperty(Property.SHOW_LINE_NUMBERS, false);
         setProperty(Property.HIGHLIGHT_BRACKETS, false);
+        setProperty(Property.WHITESPACE_STYLE, "none");
         setProperty(Property.HIGHLIGHT_MATCHING_BRACKET, false);
         setProperty(Property.RAINBOW_DELIMITERS, false);
     }

@@ -71,6 +71,7 @@ public final class VcsLogMode extends AbstractMode implements Mode {
         setProperty(Property.SHOW_CHANGE_MARKS, false);
         setProperty(Property.HIGHLIGHT_MATCHING_BRACKET, false);
         setProperty(Property.HIGHLIGHT_BRACKETS, false);
+        setProperty(Property.WHITESPACE_STYLE, "none");
         setProperty(Property.RAINBOW_DELIMITERS, false);
     }
 

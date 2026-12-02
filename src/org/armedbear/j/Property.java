@@ -172,6 +172,9 @@ public final class Property implements Comparable<Property> {
     public static final Property SHOW_COMPLETION_LIST = createProperty("showCompletionList", true);
     public static final Property SHOW_LINE_NUMBERS = createProperty("showLineNumbers", false);
     public static final Property SHOW_MESSAGE_NUMBERS = createProperty("showMessageNumbers", false);
+    // Whether the marks whitespaceStyle names are drawn at all; see
+    // preferences.html. The showWhitespace command toggles this.
+    public static final Property SHOW_WHITESPACE = createProperty("showWhitespace", false);
     public static final Property SMOOTH_SCROLLING = createProperty("smoothScrolling", true);
     public static final Property SORT_BUFFER_LIST = createProperty("sortBufferList", false);
     public static final Property SSH_ECHO = createProperty("sshEcho", false);
@@ -249,6 +252,10 @@ public final class Property implements Comparable<Property> {
     public static final Property VCS_BLAME_FORMAT = createProperty("vcsBlameFormat", "%d %a");
     // Whether a status buffer opens with the diff beside it: off or right.
     public static final Property VCS_STATUS_DIFF = createProperty("vcsStatusDiff", "off");
+    // Which invisible characters the display marks, and with what glyphs:
+    // a comma list of tabs, space, eol, trail, each optionally name:glyph;
+    // see WhitespaceStyle and preferences.html.
+    public static final Property WHITESPACE_STYLE = createProperty("whitespaceStyle", "tabs,space,trail");
     public static final Property TEXT_FIELD_FONT_NAME = createProperty("textFieldFontName", "Monospaced");
 
     // String properties with no default values.

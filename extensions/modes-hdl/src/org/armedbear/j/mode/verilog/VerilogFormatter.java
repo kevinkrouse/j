@@ -25,7 +25,6 @@ import static org.armedbear.j.Constants.*;
 
 import java.util.HashSet;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
@@ -85,11 +84,7 @@ public final class VerilogFormatter extends Formatter {
             addSegment("", VERILOG_FORMAT_TEXT);
             return;
         }
-        String text;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
-        else
-            text = Utilities.detab(line.getText(), buffer.getTabWidth());
+        String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         tokenBegin = 0;
         int state = line.flags();
         int i = 0;

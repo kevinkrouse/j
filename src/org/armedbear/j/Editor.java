@@ -311,16 +311,6 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     private static TagFileManager tagFileManager;
 
-    private static boolean tabsAreVisible = false;
-
-    public static final boolean tabsAreVisible() {
-        return tabsAreVisible;
-    }
-
-    static void setTabsAreVisible(boolean b) {
-        tabsAreVisible = b;
-    }
-
     static boolean isMenuSelected = false;
 
     // UNDONE: cache localDirectoryTree somewhere else

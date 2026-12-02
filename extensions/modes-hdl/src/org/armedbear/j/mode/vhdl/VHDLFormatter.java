@@ -26,7 +26,6 @@ import static org.armedbear.j.Constants.*;
 import java.util.HashSet;
 import java.util.Locale;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
@@ -86,11 +85,7 @@ public final class VHDLFormatter extends Formatter {
             addSegment("", VHDL_FORMAT_TEXT);
             return;
         }
-        String text;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
-        else
-            text = Utilities.detab(line.getText(), buffer.getTabWidth());
+        String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         tokenBegin = 0;
         int state = STATE_NEUTRAL;
         int i = 0;

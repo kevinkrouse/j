@@ -55,11 +55,8 @@ public final class PropertiesFormatter extends Formatter {
     public LineSegmentList formatLine(Line line) {
         clearSegmentList();
         final String text = getDetabbedText(line);
-        // Classify on the raw text: with Show Tabs on, getDetabbedText
-        // turns a tab into a visible ^I glyph, so a tab-indented comment's
-        // first non-whitespace char would be the caret, not the marker.
-        // The classifier reads raw so highlighting agrees with the lexical
-        // query; rendered text is used only for segment content.
+        // Classify on the raw text so highlighting agrees with the lexical
+        // query; the detabbed text is used only for segment content.
         final String raw = line.getText() == null ? "" : line.getText();
         final boolean continuation = (line.flags() & PROPERTIES_CONTINUATION) != 0;
         if (continuation) {
