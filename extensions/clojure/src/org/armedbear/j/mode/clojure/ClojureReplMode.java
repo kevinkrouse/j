@@ -95,6 +95,11 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean completesAsYouType() {
+        return ClojureMode.completionAsYouTypeEnabled();
+    }
+
+    @Override
     public CompletionRequest getCompletionRequest(Editor editor) {
         if (!(editor.getBuffer() instanceof ClojureReplBuffer repl) || !repl.hasLiveInput()
                 || repl.inputMode() != ClojureReplBuffer.InputMode.CODE)
@@ -125,6 +130,12 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     public CompletionStage<List<CompletionCandidate>> getCompletions(
             CompletionRequest request, CancellationToken cancellation) {
         return ClojureCompletions.complete(request, cancellation);
+    }
+
+    @Override
+    public CompletionStage<String> getCompletionDocumentation(
+            CompletionRequest request, CompletionCandidate candidate, CancellationToken cancellation) {
+        return ClojureCompletions.documentation(request, candidate, cancellation);
     }
 
     @Override

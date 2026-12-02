@@ -10,6 +10,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -27,12 +28,13 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.CancellationToken.Source;
 
-/** Explicit, asynchronous prefix completion shared by language modes. */
+/** Asynchronous completion shared by language modes. */
 public final class CompletionCommands {
     private CompletionCommands() {}
 
@@ -181,11 +183,120 @@ public final class CompletionCommands {
         return true;
     }
 
+    /** Exact, prefix, then ordered subsequence; a typed qualifier is literal. */
+    public static int matchRank(String prefix, String candidate) {
+        if (candidate.length() < prefix.length())
+            return -1;
+        int i = qualifierEnd(prefix);
+        if (i != 0 && (qualifierEnd(candidate) != i || !candidate.regionMatches(0, prefix, 0, i)))
+            return -1;
+        if (candidate.startsWith(prefix))
+            return candidate.length() == prefix.length() ? 0 : 1;
+        for (int j = i; j < candidate.length(); ) {
+            int cp = candidate.codePointAt(j);
+            if (cp == prefix.codePointAt(i)) {
+                i += Character.charCount(cp);
+                if (i == prefix.length())
+                    return 2;
+            }
+            j += Character.charCount(cp);
+        }
+        return -1;
+    }
+
+    private static int qualifierEnd(String symbol) {
+        int slash = symbol.lastIndexOf('/');
+        // A Clojure qualified symbol ending in // names the member /.
+        if (slash > 1 && slash == symbol.length() - 1 && symbol.charAt(slash - 1) == '/')
+            --slash;
+        return slash > 0 ? slash + 1 : 0;
+    }
+
+    private record Dismissed(WeakReference<Buffer> buffer, WeakReference<Line> line, int start, String prefix) {
+        boolean matches(Editor editor, CompletionRequest request) {
+            return buffer.get() == editor.getBuffer() && line.get() == editor.getDotLine()
+                    && start == editor.getDotOffset() - request.prefix().length() && prefix.equals(request.prefix());
+        }
+    }
+
+    static void afterPrefixEdit(Editor editor) {
+        cancelAutomatic(editor);
+        if (Editor.currentEditor() != editor || editor.getCaretPopup() != null || !editor.getMode().completesAsYouType()
+                || !editor.getBuffer().getEditInputPolicy().allowsAssists())
+            return;
+        var pending = new Automatic(editor);
+        editor.getDisplay().putClientProperty(Automatic.class, pending);
+        Editor.registerViewWatcher(pending.watcher);
+        pending.timer.start();
+    }
+
+    static void cancelAutomatic(Editor editor) {
+        Display display = editor.getDisplay();
+        if (display.getClientProperty(Automatic.class) instanceof Automatic pending) {
+            pending.timer.stop();
+            Editor.unregisterViewWatcher(pending.watcher);
+            display.putClientProperty(Automatic.class, null);
+        }
+    }
+
+    private static final class Automatic {
+        final Editor editor;
+        final Buffer buffer;
+        final Mode mode;
+        final long revision;
+        final Line line;
+        final int offset;
+        final Consumer<Editor> watcher;
+        final Timer timer;
+
+        Automatic(Editor editor) {
+            this.editor = editor;
+            buffer = editor.getBuffer();
+            mode = editor.getMode();
+            revision = buffer.getTextRevision();
+            line = editor.getDotLine();
+            offset = editor.getDotOffset();
+            watcher = ignored -> {
+                if (!current())
+                    cancelAutomatic(editor);
+            };
+            timer = new Timer(200, ignored -> open());
+            timer.setRepeats(false);
+        }
+
+        private boolean current() {
+            return Editor.currentEditor() == editor && editor.getBuffer() == buffer && editor.getMode() == mode
+                    && editor.getCaretPopup() == null && buffer.getTextRevision() == revision
+                    && editor.getDot() != null && editor.getDotLine() == line && editor.getDotOffset() == offset
+                    && editor.getMark() == null;
+        }
+
+        private void open() {
+            cancelAutomatic(editor);
+            if (!current() || !mode.completesAsYouType() || !buffer.getEditInputPolicy().allowsAssists()
+                    || editor.isKeySequencePending() || (editor.getInputHandler() != null
+                        && editor.getInputHandler().getCaretShape() == InputHandler.CaretShape.BLOCK))
+                return;
+            CompletionRequest request = mode.getCompletionRequest(editor);
+            if (request == null || request.prefix().isEmpty() || !completeCodePoints(request.prefix()))
+                return;
+            Display display = editor.getDisplay();
+            if (display.getClientProperty(Dismissed.class) instanceof Dismissed dismissed) {
+                if (dismissed.matches(editor, request))
+                    return;
+                display.putClientProperty(Dismissed.class, null);
+            }
+            openPopup(editor, request, false);
+        }
+    }
+
     public static void completeAtPoint(Editor editor) {
         if (!SwingUtilities.isEventDispatchThread()) {
             SwingUtilities.invokeLater(() -> completeAtPoint(editor));
             return;
         }
+        cancelAutomatic(editor);
+        editor.getDisplay().putClientProperty(Dismissed.class, null);
         if (!editor.getBuffer().getEditInputPolicy().allowsAssists()) {
             editor.status("No completion here");
             return;
@@ -200,10 +311,16 @@ public final class CompletionCommands {
             editor.status("No completion here");
             return;
         }
-        Popup popup = new Popup(editor, request);
+        openPopup(editor, request, true);
+    }
+
+    private static void openPopup(Editor editor, CompletionRequest request, boolean explicit) {
+        Popup popup = new Popup(editor, request, explicit);
         editor.showCaretPopup(popup);
-        editor.replacingCaretPopup();
-        popup.retain = true;
+        if (explicit) {
+            editor.replacingCaretPopup();
+            popup.retain = true;
+        }
         popup.request();
     }
 
@@ -213,11 +330,20 @@ public final class CompletionCommands {
         private final Mode mode;
         private final Line line;
         private final int start;
+        private final boolean explicit;
         private final KeyMap keys = new KeyMap();
         private final KeyMap pendingKeys = new KeyMap();
         private final DefaultListModel<CompletionCandidate> model = new DefaultListModel<>();
         private final JList<CompletionCandidate> list = new JList<>(model);
         private final Timer refresh;
+        private final Timer previewDelay;
+        private final JTextArea documentation = new JTextArea();
+        private final JScrollPane preview = new JScrollPane(documentation);
+        private Source previewCancellation;
+        private Future<?> previewWork;
+        private boolean filtering;
+        private CompletionRequest previewContext;
+        private CompletionCandidate previewCandidate;
         private volatile CompletionRequest context;
         private volatile Source cancellation;
         private Future<?> submitted;
@@ -228,9 +354,10 @@ public final class CompletionCommands {
         private final Consumer<Editor> watcher;
         private final Buffer.Follower follower;
 
-        Popup(Editor editor, CompletionRequest request) {
+        Popup(Editor editor, CompletionRequest request, boolean explicit) {
             super(new java.awt.BorderLayout());
             this.editor = editor;
+            this.explicit = explicit;
             buffer = editor.getBuffer();
             mode = editor.getMode();
             line = editor.getDotLine();
@@ -240,8 +367,11 @@ public final class CompletionCommands {
             keys.mapKey(KeyEvent.VK_ENTER, 0, "completionAccept", this::accept);
             keys.mapKey(KeyEvent.VK_N, CTRL_MASK, "completionNext", () -> select(1));
             keys.mapKey(KeyEvent.VK_P, CTRL_MASK, "completionPrevious", () -> select(-1));
-            keys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", editor::closeCaretPopup);
-            pendingKeys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", editor::closeCaretPopup);
+            keys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", this::dismiss);
+            // An automatic popup is invisible until candidates arrive, so it must
+            // not take Escape away from the input handler (e.g. leaving Vim insert).
+            if (explicit)
+                pendingKeys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", this::dismiss);
             list.setFocusable(false);
             list.setFont(Display.getPlainFont());
             list.setFixedCellHeight(
@@ -250,8 +380,29 @@ public final class CompletionCommands {
             list.setForeground(editor.getFormatter().getColor(0));
             JScrollPane scroll = new JScrollPane(list);
             scroll.setFocusable(false);
+            scroll.getVerticalScrollBar().setFocusable(false);
+            scroll.getHorizontalScrollBar().setFocusable(false);
             add(scroll);
             setBorder(BorderFactory.createLineBorder(list.getForeground()));
+            documentation.setEditable(false);
+            documentation.setFocusable(false);
+            documentation.setLineWrap(true);
+            documentation.setWrapStyleWord(true);
+            documentation.setFont(list.getFont());
+            documentation.setBackground(list.getBackground());
+            documentation.setForeground(list.getForeground());
+            documentation.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+            preview.setFocusable(false);
+            preview.getVerticalScrollBar().setFocusable(false);
+            preview.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            preview.setVisible(false);
+            add(preview, java.awt.BorderLayout.EAST);
+            previewDelay = new Timer(150, e -> requestPreview());
+            previewDelay.setRepeats(false);
+            list.addListSelectionListener(e -> {
+                if (!filtering && !e.getValueIsAdjusting())
+                    updatePreview();
+            });
             refresh = new Timer(100, e -> request());
             refresh.setRepeats(false);
             watcher = ed -> {
@@ -339,6 +490,8 @@ public final class CompletionCommands {
                                 }
                                 if (error != null) {
                                     editor.closeCaretPopup();
+                                    if (!explicit)
+                                        return;
                                     Throwable failure = providerFailure(error);
                                     if (failure instanceof Unavailable unavailable)
                                         unavailable.report(editor, request);
@@ -350,7 +503,8 @@ public final class CompletionCommands {
                                     filter();
                                     if (model.isEmpty()) {
                                         editor.closeCaretPopup();
-                                        editor.status("No completions");
+                                        if (explicit)
+                                            editor.status("No completions");
                                     }
                                 }
                             });
@@ -371,7 +525,7 @@ public final class CompletionCommands {
                 if (!token.isCancelled() && cancellation == token && editor.getCaretPopup() == this) {
                     boolean valid = current(request);
                     editor.closeCaretPopup();
-                    if (valid)
+                    if (valid && explicit)
                         editor.status("Completion failed");
                 }
             });
@@ -379,10 +533,21 @@ public final class CompletionCommands {
 
         private void filter() {
             CompletionCandidate selected = list.getSelectedValue();
+            String prefix = context.prefix();
+            var prefixes = new ArrayList<CompletionCandidate>();
+            var fuzzy = new ArrayList<CompletionCandidate>();
+            filtering = true;
             model.clear();
-            for (CompletionCandidate candidate : candidates)
-                if (candidate.text().startsWith(context.prefix()))
-                    model.addElement(candidate);
+            for (CompletionCandidate candidate : candidates) {
+                switch (matchRank(prefix, candidate.text())) {
+                    case 0 -> model.addElement(candidate);
+                    case 1 -> prefixes.add(candidate);
+                    case 2 -> fuzzy.add(candidate);
+                    default -> { }
+                }
+            }
+            model.addAll(prefixes);
+            model.addAll(fuzzy);
             if (!model.isEmpty()) {
                 list.setSelectedIndex(0);
                 if (selected != null && model.contains(selected))
@@ -390,6 +555,78 @@ public final class CompletionCommands {
                 attach();
             } else
                 detach();
+            filtering = false;
+            updatePreview();
+        }
+
+        private void dismiss() {
+            editor.getDisplay().putClientProperty(Dismissed.class,
+                    new Dismissed(new WeakReference<>(buffer), new WeakReference<>(line), start, context.prefix()));
+            editor.closeCaretPopup();
+        }
+
+        private void updatePreview() {
+            CompletionCandidate selected = list.getSelectedValue();
+            if (context == previewContext && java.util.Objects.equals(selected, previewCandidate))
+                return;
+            cancelPreview();
+            previewContext = context;
+            previewCandidate = selected;
+            if (preview.isVisible()) {
+                preview.setVisible(false);
+                documentation.setText("");
+                if (!model.isEmpty())
+                    attach();
+            }
+            if (selected != null)
+                previewDelay.restart();
+        }
+
+        private void requestPreview() {
+            CompletionRequest request = previewContext;
+            CompletionCandidate candidate = previewCandidate;
+            if (candidate == null || !current(request))
+                return;
+            Source token = new Source();
+            previewCancellation = token;
+            try {
+                previewWork = WORKERS.submit(() -> {
+                    try {
+                        token.throwIfCancelled();
+                        mode.getCompletionDocumentation(request, candidate, token).whenComplete((text, error) -> {
+                            if (error != null || text == null || text.isBlank() || token.isCancelled())
+                                return;
+                            SwingUtilities.invokeLater(() -> {
+                                if (previewCancellation != token || !current(request)
+                                        || !candidate.equals(list.getSelectedValue()))
+                                    return;
+                                documentation.setText(text);
+                                documentation.setCaretPosition(0);
+                                preview.setVisible(true);
+                                attach();
+                            });
+                        });
+                    }
+                    catch (RuntimeException ignored) {
+                        // Preview is supplemental; failure must not affect completion.
+                    }
+                });
+            }
+            catch (java.util.concurrent.RejectedExecutionException ignored) {
+            }
+        }
+
+        private void cancelPreview() {
+            previewDelay.stop();
+            if (previewCancellation != null) {
+                previewCancellation.cancel();
+                previewCancellation = null;
+            }
+            if (previewWork != null) {
+                previewWork.cancel(true);
+                previewWork = null;
+                WORKERS.purge();
+            }
         }
 
         private void select(int delta) {
@@ -423,10 +660,15 @@ public final class CompletionCommands {
                 int end = caret;
                 while (end < text.length() && mode.isIdentifierPart(text.codePointAt(end)))
                     end += Character.charCount(text.codePointAt(end));
-                // Keep the already typed prefix. Only the accepted suffix is
-                // inserted, so repeat does not delete a prefix from before insert mode.
-                PrefixReplacement replacement = new PrefixReplacement(0, end - caret,
-                        chosen.text().substring(context.prefix().length()));
+                // Preserve the common prefix, including the qualifier. Fuzzy acceptance
+                // may have to replace text before the caret; replay that same edit.
+                String prefix = context.prefix(), candidate = chosen.text();
+                int common = 0;
+                while (common < prefix.length() && common < candidate.length()
+                        && prefix.codePointAt(common) == candidate.codePointAt(common))
+                    common += Character.charCount(prefix.codePointAt(common));
+                PrefixReplacement replacement = new PrefixReplacement(prefix.length() - common, end - caret,
+                        candidate.substring(common));
                 replacement.apply(editor);
                 InputHandler handler = editor.getInputHandler();
                 if (handler != null)
@@ -461,7 +703,7 @@ public final class CompletionCommands {
                 return;
             }
             retain = false;
-            CompletionRequest next = sameLocation() ? mode.getCompletionRequest(editor) : null;
+            CompletionRequest next = prefixEdit && sameLocation() ? mode.getCompletionRequest(editor) : null;
             CompletionRequest old = context;
             boolean prefixOnly = prefixEdit
                     && next != null
@@ -469,10 +711,10 @@ public final class CompletionCommands {
                     && next.context().equals(old.context())
                     && next.revision() != old.revision()
                     && next.caretOffset() - next.prefix().length() == old.caretOffset() - old.prefix().length()
-                    && next.source()
-                            .substring(0, next.caretOffset() - next.prefix().length())
-                            .equals(old.source().substring(0, old.caretOffset() - old.prefix().length()))
-                    && next.source().substring(next.caretOffset()).equals(old.source().substring(old.caretOffset()))
+                    && next.source().regionMatches(0, old.source(), 0, next.caretOffset() - next.prefix().length())
+                    && next.source().length() - next.caretOffset() == old.source().length() - old.caretOffset()
+                    && next.source().regionMatches(next.caretOffset(), old.source(), old.caretOffset(),
+                            old.source().length() - old.caretOffset())
                     && (Math.abs(next.prefix().length() - old.prefix().length()) == 1
                             || Math.abs(
                                 next.prefix().codePointCount(0, next.prefix().length())
@@ -514,9 +756,15 @@ public final class CompletionCommands {
             Display display = editor.getDisplay();
             Point caret = display.getCaretPoint();
             Dimension desired = list.getPreferredSize();
-            int width = Math.min(Math.max(180, desired.width + 24), Math.max(0, display.getWidth()));
+            int available = display.getWidth();
+            int previewWidth = preview.isVisible() ? Math.min(UIScale.scale(360), available / 2) : 0;
+            int width = Math.min(Math.max(UIScale.scale(180), desired.width + 24) + previewWidth, available);
+            if (preview.isVisible())
+                preview.setPreferredSize(new Dimension(previewWidth, 0));
             int height = Math
                     .min(Math.max(1, Math.min(8, model.size())) * list.getFixedCellHeight() + 6, display.getHeight());
+            if (preview.isVisible())
+                height = Math.min(Math.max(height, 6 * list.getFixedCellHeight()), display.getHeight());
             int x = Math.max(0, Math.min(caret.x, display.getWidth() - width));
             int y = caret.y + Display.getCharHeight() / 2;
             if (y + height > display.getHeight())
@@ -540,6 +788,7 @@ public final class CompletionCommands {
         public void removed() {
             closed = true;
             refresh.stop();
+            cancelPreview();
             cancelRequest();
             buffer.removeFollower(follower);
             Editor.unregisterViewWatcher(watcher);

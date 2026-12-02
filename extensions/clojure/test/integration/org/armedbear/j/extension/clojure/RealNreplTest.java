@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.armedbear.j.CancellationToken;
 import org.armedbear.j.CompletionCandidate;
+import org.armedbear.j.CompletionRequest;
 import org.armedbear.j.extension.clojure.NreplSession.Evaluation;
 import org.armedbear.j.extension.clojure.NreplSession.Event;
 import org.armedbear.j.extension.clojure.NreplSession.Kind;
@@ -134,6 +136,50 @@ public class RealNreplTest {
                 expected.add("Integer/" + field.getName());
         var members = value(session.complete(tooling, "user", "Integer/", active));
         assertEquals(expected, members.stream().map(CompletionCandidate::text).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
+    void popupProviderFindsCandidatesMissedByTypedWireQueriesAndPreviewsTheSelection() throws Exception {
+        assertFalse(value(eval(Role.USER, NS_FORM, null)).error());
+        Path project = tempDir.toRealPath();
+        Files.writeString(project.resolve("deps.edn"), "{}");
+        String key = ProjectDiscovery.key(project);
+        var runtimeField = ClojureExtension.class.getDeclaredField("runtime");
+        runtimeField.setAccessible(true);
+        Object previous = runtimeField.get(null);
+        try (ClojureRuntime runtime = new ClojureRuntime(ignored -> {}, 100)) {
+            runtimeField.set(null, runtime);
+            NreplSession connected = runtime.connect(key, server.endpoint());
+            value(connected.ready());
+            String tooling = connected.sessionId(Role.TOOLING).orElseThrow();
+            var context = ClojureCompletionContext.sourceContext(project.resolve("source.clj").toString());
+            for (String[] pair : List.of(new String[]{"str/jn", "str/join"},
+                    new String[]{"Integer/psInt", "Integer/parseInt"}, new String[]{"apv", "mapv"})) {
+                String prefix = pair[0];
+                String expected = pair[1];
+                assertFalse(value(connected.complete(tooling, "app.core", prefix, active)).stream()
+                        .anyMatch(candidate -> candidate.text().equals(expected)), "not a miss on the pinned server: " + prefix);
+
+                String source = "(ns app.core)\n" + prefix;
+                var request = new CompletionRequest(source, 1, source.length(), prefix, context);
+                var candidates = value(ClojureCompletions.complete(request, active));
+                var selected = candidates.stream().filter(candidate -> candidate.text().equals(expected)).findFirst();
+                assertTrue(selected.isPresent(), () -> prefix + " did not find " + expected + ": " + candidates);
+                int slash = prefix.indexOf('/');
+                if (slash >= 0) {
+                    String qualifier = prefix.substring(0, slash + 1);
+                    assertTrue(candidates.stream().allMatch(candidate -> candidate.text().startsWith(qualifier)));
+                }
+                if (prefix.equals("str/jn")) {
+                    String preview = value(ClojureCompletions.documentation(request, selected.orElseThrow(), active));
+                    assertTrue(preview.startsWith("clojure.string/join\n"), preview);
+                    assertTrue(preview.contains("[separator coll]"), preview);
+                    assertTrue(preview.contains("Returns"), preview);
+                }
+            }
+        } finally {
+            runtimeField.set(null, previous);
+        }
     }
 
     @Test

@@ -4,6 +4,7 @@ package org.armedbear.j;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.awt.Container;
 import java.awt.event.KeyEvent;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import javax.swing.JList;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -26,15 +29,17 @@ public class CompletionTest {
     private EditorHarness h;
     private final TestMode mode = new TestMode();
 
-    private record Call(CompletionRequest request, CancellationToken token, ObservedResult result, boolean onEdt) {}
+    private record Call(CompletionRequest request, CancellationToken token,
+            ObservedResult<List<CompletionCandidate>> result, boolean onEdt) {}
+    private record PreviewCall(CompletionRequest request, CompletionCandidate candidate,
+            CancellationToken token, ObservedResult<String> result) {}
 
-    private static final class ObservedResult extends CompletableFuture<List<CompletionCandidate>> {
+    private static final class ObservedResult<T> extends CompletableFuture<T> {
         final CountDownLatch subscribed = new CountDownLatch(1);
 
         @Override
-        public CompletableFuture<List<CompletionCandidate>> whenComplete(
-                BiConsumer<? super List<CompletionCandidate>, ? super Throwable> action) {
-            CompletableFuture<List<CompletionCandidate>> next = super.whenComplete(action);
+        public CompletableFuture<T> whenComplete(BiConsumer<? super T, ? super Throwable> action) {
+            CompletableFuture<T> next = super.whenComplete(action);
             subscribed.countDown();
             return next;
         }
@@ -70,8 +75,21 @@ public class CompletionTest {
         public CompletionStage<List<CompletionCandidate>> getCompletions(
                 CompletionRequest request,
                 CancellationToken token) {
-            ObservedResult result = new ObservedResult();
+            ObservedResult<List<CompletionCandidate>> result = new ObservedResult<>();
             calls.add(new Call(request, token, result, SwingUtilities.isEventDispatchThread()));
+            return result;
+        }
+
+        BlockingQueue<PreviewCall> previews;
+
+        @Override
+        public CompletionStage<String> getCompletionDocumentation(CompletionRequest request,
+                CompletionCandidate candidate, CancellationToken token) {
+            if (previews == null)
+                return super.getCompletionDocumentation(request, candidate, token);
+            assertFalse(SwingUtilities.isEventDispatchThread());
+            var result = new ObservedResult<String>();
+            previews.add(new PreviewCall(request, candidate, token, result));
             return result;
         }
     }
@@ -115,6 +133,76 @@ public class CompletionTest {
                 h.editor().closeCaretPopup();
                 h.close();
             });
+    }
+
+    private PreviewCall previewCall(String candidate) throws Exception {
+        PreviewCall call = mode.previews.poll(5, TimeUnit.SECONDS);
+        assertNotNull(call, "preview provider was called");
+        assertEquals(candidate, call.candidate().text());
+        assertTrue(call.result().subscribed.await(5, TimeUnit.SECONDS));
+        return call;
+    }
+
+    private static <T> T component(Container parent, Class<T> type) {
+        for (var child : parent.getComponents()) {
+            if (type.isInstance(child))
+                return type.cast(child);
+            if (child instanceof Container container) {
+                T nested = component(container, type);
+                if (nested != null)
+                    return nested;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    public void previewFollowsHighlightedCandidateAndIgnoresLateReplies() throws Exception {
+        mode.previews = new LinkedBlockingQueue<>();
+        on(false);
+        complete(call(), "foo", "format");
+        PreviewCall first = previewCall("foo");
+        assertEquals("fo", first.request().prefix());
+        edt(() -> h.keys("<C-n>"));
+        PreviewCall second = previewCall("format");
+        assertTrue(first.token().isCancelled());
+        second.result().complete("[pattern args]\n\nFormats a string.");
+        first.result().complete("Old preview");
+        edt(() -> {
+            var popup = (Container) h.editor().getCaretPopup();
+            var text = component(popup, JTextArea.class);
+            assertEquals("[pattern args]\n\nFormats a string.", text.getText());
+            assertFalse(text.isFocusable());
+            h.assertText("fo\n");
+            h.keys("<C-p>");
+            assertEquals("", text.getText(), "previous candidate is no longer previewed");
+        });
+        PreviewCall dismissed = previewCall("foo");
+        edt(() -> h.keys("<Esc>"));
+        assertTrue(dismissed.token().isCancelled());
+        dismissed.result().complete("Should not reopen");
+        edt(() -> assertNull(h.editor().getCaretPopup()));
+    }
+
+    @Test
+    public void ranksExactThenPrefixThenStableSubsequencesAndUndoesFuzzyReplacement() throws Exception {
+        on(false);
+        complete(call(), "format", "froth", "from", "forest", "of", "fo", "foo");
+        edt(() -> {
+            var list = component((Container) h.editor().getCaretPopup(), JList.class);
+            assertEquals(List.of("fo", "format", "forest", "foo", "froth", "from"),
+                    java.util.stream.IntStream.range(0, list.getModel().getSize())
+                            .mapToObj(i -> ((CompletionCandidate) list.getModel().getElementAt(i)).text()).toList());
+            h.keys("<C-p><Tab>");
+            h.assertText("from\n");
+            h.buffer().withWriteLock(h.buffer()::undo);
+            h.assertText("fo\n");
+        });
+        assertEquals(2, CompletionCommands.matchRank("str/jn", "str/join"));
+        assertEquals(-1, CompletionCommands.matchRank("str/jn", "other/join"));
+        assertEquals(-1, CompletionCommands.matchRank("str/j", "str/join/other"));
+        assertEquals(1, CompletionCommands.matchRank("clojure.core/", "clojure.core//"));
+        assertEquals(-1, CompletionCommands.matchRank("str/jn", "str/other/join"));
     }
 
     @Test

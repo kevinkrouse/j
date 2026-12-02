@@ -27,7 +27,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
-| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — completion, docs and eldoc delivered | Ctrl Space completes qualified members, Vim `K` looks up docs, and pausing in a call shows its signature. Next: completion popup UX. |
+| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — completion, docs, eldoc and popup UX delivered | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, and pausing in a call shows its signature. Next: definition lookup. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
 | 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
@@ -1006,6 +1006,16 @@ merely narrate the code, restate names or duplicate nearby documentation.
   nREPL 1.3.0 checked source and REPL member completion, hint display and
   dismissal, command-message priority, and explicit documentation.
   Verification: 43 core, 42 extension and 6 real-server tests passed.
+- **5b slice 3 — completion popup UX:** the shared popup previews the
+  highlighted candidate's documentation beside the list (late replies for an
+  earlier candidate are discarded), ranks exact, prefix, then in-order fuzzy
+  matches inside a literal qualifier, and opens after ordinary symbol edits
+  when `ClojureMode.completeAsYouType` is set. Clojure adds one bounded browse
+  query (`""`, qualifier, `:`/`::` or `.`) beside the typed query. A pending
+  automatic popup leaves Escape to the input handler; source comments with a
+  cold index send a request the worker rejects without network traffic.
+  Verification: 56 core, 43 extension and 7 real-server tests passed; an
+  Xvfb drive checked `str/jn`, `Integer/psInt`, a comment and live REPL input.
 
 
 ### Phase 1 work slices

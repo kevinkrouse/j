@@ -248,6 +248,15 @@ public final class ClojureMode extends AbstractMode implements Mode {
         return true;
     }
 
+    @Override
+    public boolean completesAsYouType() {
+        return completionAsYouTypeEnabled();
+    }
+
+    static boolean completionAsYouTypeEnabled() {
+        return Editor.preferences().getBooleanProperty("ClojureMode.completeAsYouType", false);
+    }
+
     /**
      * Captures the reader prefix, governing namespace and the source path on
      * the EDT; the completion worker resolves the project from the path.
@@ -262,6 +271,12 @@ public final class ClojureMode extends AbstractMode implements Mode {
     public CompletionStage<List<CompletionCandidate>> getCompletions(
             CompletionRequest request, CancellationToken cancellation) {
         return org.armedbear.j.extension.clojure.ClojureCompletions.complete(request, cancellation);
+    }
+
+    @Override
+    public CompletionStage<String> getCompletionDocumentation(
+            CompletionRequest request, CompletionCandidate candidate, CancellationToken cancellation) {
+        return org.armedbear.j.extension.clojure.ClojureCompletions.documentation(request, candidate, cancellation);
     }
 
     @Override

@@ -79,6 +79,7 @@ import org.armedbear.j.vcs.VcsBackends;
 import org.armedbear.j.vcs.VersionControlHooks;
 import org.armedbear.j.vim.KeyNotation;
 import org.armedbear.j.vim.VimInputHandler;
+import org.armedbear.j.vim.VimMode;
 import org.jdesktop.swingx.MultiSplitLayout;
 
 public final class Editor extends JPanel implements ComponentListener, MouseWheelListener {
@@ -673,13 +674,16 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     public static final void removeEditor(Editor editor) {
+        CompletionCommands.cancelAutomatic(editor);
         editor.closeCaretPopup();
         editorList.remove(editor);
     }
 
     public static final void removeEditors(Collection<Editor> editors) {
-        for (Editor editor : editors)
+        for (Editor editor : editors) {
+            CompletionCommands.cancelAutomatic(editor);
             editor.closeCaretPopup();
+        }
         editorList.removeAll(editors);
     }
 
@@ -1268,8 +1272,21 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     private CaretPopup caretPopup;
     private boolean caretPopupReplaced;
 
+    // A prefix edit is armed by an input event and checked at commandRan,
+    // after the dispatcher's ordinary typed-character fallback has run.
+    private JEvent automaticBackspaceEvent;
+    private AWTEvent automaticEditEvent;
+    private Buffer automaticEditBuffer;
+    private Line automaticEditLine;
+    private String automaticEditText;
+    private long automaticEditRevision;
+    private int automaticEditOffset;
+    private char automaticEditChar; // zero for Backspace
+
     /** Shows popup in place of any caret popup there was. */
     public void showCaretPopup(CaretPopup popup) {
+        CompletionCommands.cancelAutomatic(this);
+        clearAutomaticEdit();
         if (caretPopup != null && caretPopup != popup)
             caretPopup.removed();
         caretPopup = popup;
@@ -1310,12 +1327,13 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         final Editor current = currentEditor();
         if (current != null && current.getFrame() != null)
             current.getFrame().updateToolbar();
-        if (isKeySequencePending())
-            return;
-        if (caretPopupReplaced)
-            caretPopupReplaced = false;
-        else
-            closeCaretPopup();
+        if (!isKeySequencePending()) {
+            if (caretPopupReplaced)
+                caretPopupReplaced = false;
+            else
+                closeCaretPopup();
+        }
+        finishAutomaticEdit();
     }
 
     private static final List<Consumer<Editor>> viewWatchers = new CopyOnWriteArrayList<>();
@@ -1352,6 +1370,119 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     public boolean handleJEvent(JEvent event) {
+        clearAutomaticEdit();
+        // Dispatcher normally consumes the typed event paired with a bound
+        // Backspace press. A stray typed Backspace is not a new action.
+        if (event.getID() != JEvent.KEY_TYPED || event.getKeyChar() != '\b')
+            CompletionCommands.cancelAutomatic(this);
+
+        final boolean typed = event.getID() == JEvent.KEY_TYPED
+                && event.getModifiers() == 0
+                && !Character.isISOControl(event.getKeyChar())
+                && event.getKeyChar() != KeyEvent.CHAR_UNDEFINED;
+        final boolean backspace = event.getID() == JEvent.KEY_PRESSED
+                && event.getKeyCode() == KeyEvent.VK_BACK_SPACE
+                && (event.getModifiers() & ~SHIFT_MASK) == 0;
+        if (!(typed || backspace) || !canTrackAutomaticEdit())
+            return dispatchJEvent(event);
+
+        automaticBackspaceEvent = backspace ? event : null;
+        try {
+            final boolean handled = dispatchJEvent(event);
+            // A handled typed event ran a binding, not the dispatcher's
+            // ordinary character insertion.
+            if (typed && !handled && caretPopup == null)
+                trackAutomaticEdit(event.getKeyChar());
+            return handled;
+        }
+        finally {
+            automaticBackspaceEvent = null;
+        }
+    }
+
+    private boolean canTrackAutomaticEdit() {
+        if (caretPopup != null || insertingKeyText || isPairingSuppressed() || requestedKeyMap != null
+                || buffer == null || dot == null || mark != null || !getMode().completesAsYouType()
+                || buffer.isReadOnly() || buffer.isBusy() || buffer.isWriteLocked()
+                || !buffer.getEditInputPolicy().allowsAssists())
+            return false;
+        final InputHandler handler = getInputHandler();
+        return handler == null || (handler instanceof VimInputHandler vim
+                && vim.getState().getMode() == VimMode.INSERT && vim.getPendingCommand() == null);
+    }
+
+    private void trackAutomaticBackspace(JEvent event, Object command) {
+        if (event == automaticBackspaceEvent
+                && (command instanceof String name && name.equalsIgnoreCase("backspace")
+                    || command instanceof Command c && c == CommandTable.getCommand("backspace")))
+            trackAutomaticEdit('\0');
+    }
+
+    private void trackAutomaticEdit(char typed) {
+        final Line line = getDotLine();
+        final String text = line.getText();
+        final int offset = getDotOffset();
+        if (offset > text.length())
+            return;
+        final int codePoint;
+        if (typed == '\0') {
+            if (offset == 0)
+                return;
+            codePoint = text.codePointBefore(offset);
+        } else if (Character.isSurrogate(typed)) {
+            // A supplementary symbol arrives as two typed events. Only
+            // the completed pair can make a request.
+            if (!Character.isLowSurrogate(typed) || offset == 0 || !Character.isHighSurrogate(text.charAt(offset - 1)))
+                return;
+            codePoint = Character.toCodePoint(text.charAt(offset - 1), typed);
+        } else {
+            codePoint = typed;
+        }
+        if (!getMode().isIdentifierPart(codePoint))
+            return;
+        automaticEditEvent = dispatcher.getLastEvent();
+        automaticEditBuffer = buffer;
+        automaticEditLine = line;
+        automaticEditText = text;
+        automaticEditRevision = buffer.getTextRevision();
+        automaticEditOffset = offset;
+        automaticEditChar = typed;
+    }
+
+    private void clearAutomaticEdit() {
+        automaticEditEvent = null;
+        automaticEditBuffer = null;
+        automaticEditLine = null;
+        automaticEditText = null;
+    }
+
+    private void finishAutomaticEdit() {
+        final boolean edited = automaticEditLine != null && isCompletedAutomaticEdit();
+        clearAutomaticEdit();
+        if (edited)
+            CompletionCommands.afterPrefixEdit(this);
+        else
+            CompletionCommands.cancelAutomatic(this);
+    }
+
+    private boolean isCompletedAutomaticEdit() {
+        if (automaticEditEvent == null || dispatcher.getLastEvent() != automaticEditEvent
+                || buffer != automaticEditBuffer || dot == null || getDotLine() != automaticEditLine
+                || !canTrackAutomaticEdit()
+                || buffer.getTextRevision() != automaticEditRevision + 1)
+            return false;
+        final boolean backspace = automaticEditChar == '\0';
+        final int delta = backspace ? -1 : 1;
+        final int offset = getDotOffset();
+        final String text = automaticEditLine.getText();
+        return offset == automaticEditOffset + delta
+                && text.length() == automaticEditText.length() + delta
+                && (backspace || text.charAt(offset - 1) == automaticEditChar)
+                && text.regionMatches(0, automaticEditText, 0, Math.min(offset, automaticEditOffset))
+                && text.regionMatches(offset, automaticEditText, automaticEditOffset, text.length() - offset);
+    }
+
+    private boolean dispatchJEvent(JEvent event) {
         char keyChar = event.getKeyChar();
         int keyCode = event.getKeyCode();
         int modifiers = event.getModifiers();
@@ -1456,6 +1587,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
                 beginSequence(event, keyMap);
                 return true;
             }
+            trackAutomaticBackspace(event, command);
             if (isRecordingMacro())
                 Macro.record(this, command);
             if (command instanceof String commandString) {
@@ -1529,6 +1661,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             beginSequence(event, prefix);
             return true;
         }
+        trackAutomaticBackspace(event, mapping.getCommand());
         try {
             if (mapping.getCommand() instanceof Command c) {
                 execute(c, null);
@@ -2067,6 +2200,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     @Override
     public void mouseWheelMoved(MouseWheelEvent e) {
+        CompletionCommands.cancelAutomatic(this);
         closeCaretPopup();
         // Without this, focus ends up in the location bar textfield if you use
         // the mouse wheel in the edit window after using the openFile

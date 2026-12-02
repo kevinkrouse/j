@@ -74,6 +74,17 @@ public interface Mode extends Folds {
         return CompletableFuture.completedFuture(List.of());
     }
 
+    /** Allow the completion popup to open after an ordinary prefix edit. */
+    default boolean completesAsYouType() {
+        return false;
+    }
+
+    /** Optional documentation for a highlighted completion, resolved off the EDT. */
+    default CompletionStage<String> getCompletionDocumentation(CompletionRequest request,
+            CompletionCandidate candidate, CancellationToken cancellation) {
+        return CompletableFuture.completedFuture("");
+    }
+
     /**
      * Returns the unique identifier of this mode.  All identifiers should
      * be defined in <code>Constants</code>.

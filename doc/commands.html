@@ -1112,6 +1112,8 @@ using the current language mode's completion provider.
 Run it from the command finder or the Mode menu. While the popup is open,
 Tab or Enter accepts, Ctrl-N and Ctrl-P select candidates, and Escape
 dismisses it. Typing or deleting prefix characters refreshes the results.
+Exact and prefix matches are listed before fuzzy (in-order) matches, and
+modes that provide documentation show it for the highlighted candidate.
 These keys keep their ordinary bindings after dismissal. Modes without a
 provider report no completions. Raw REPL input and protected transcript
 positions do not offer language completion.
