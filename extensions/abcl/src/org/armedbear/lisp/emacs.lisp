@@ -288,7 +288,7 @@
 ;; mapKey(0xffc9, SHIFT_MASK, "unwrapParagraph"); // Shift F12
 ;; mapKey(0xffc9, CTRL_MASK, "toggleWrap"); // Ctrl F12
 
-;; mapKey(KeyEvent.VK_T, CTRL_MASK | ALT_MASK, "visibleTabs");
+;; mapKey(KeyEvent.VK_T, CTRL_MASK | ALT_MASK, "showWhitespace");
 
 ;; mapKey(KeyEvent.VK_SLASH, ALT_MASK, "expand");
 (define-key *emacs-global-map* "Alt /" "expand")

@@ -71,11 +71,7 @@ public final class MailboxFormatter extends Formatter {
 
     @Override
     public LineSegmentList formatLine(Line line) {
-        String text;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
-        else
-            text = Utilities.detab(line.getText(), buffer.getTabWidth());
+        String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         clearSegmentList();
         if (line instanceof MailboxLine mailboxLine) {
             MailboxEntry entry = mailboxLine.getMailboxEntry();

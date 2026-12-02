@@ -26,7 +26,6 @@ import static org.armedbear.j.Constants.*;
 import java.util.List;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Debug;
-import org.armedbear.j.Editor;
 import org.armedbear.j.Escapes;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
@@ -188,11 +187,7 @@ public final class PHPFormatter extends Formatter {
 
     @SuppressWarnings("fallthrough") // PHP code ends at ?>, and HTML follows.
     private void parseLine(Line line) {
-        String text;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(line.getText(), buffer.getTabWidth());
-        else
-            text = Utilities.detab(line.getText(), buffer.getTabWidth());
+        String text = Utilities.detab(line.getText(), buffer.getTabWidth());
         tokenBegin = 0;
 
         char quoteChar = '\0';

@@ -30,6 +30,7 @@ import org.armedbear.j.File;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Line;
+import org.armedbear.j.Property;
 import org.armedbear.j.vcs.svn.SVN;
 
 public final class StatusMode extends AbstractMode {
@@ -37,6 +38,7 @@ public final class StatusMode extends AbstractMode {
 
     private StatusMode() {
         super(VCS_STATUS_MODE, VCS_STATUS_MODE_NAME);
+        setProperty(Property.WHITESPACE_STYLE, "none");
     }
 
     public static StatusMode getMode() {

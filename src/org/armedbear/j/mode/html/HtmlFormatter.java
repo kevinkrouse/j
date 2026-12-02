@@ -26,7 +26,6 @@ import static org.armedbear.j.Constants.*;
 import java.util.Locale;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Escapes;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Line;
@@ -178,10 +177,7 @@ public final class HtmlFormatter extends Formatter {
     private void parseLine(String lineText, int state, int carriedKind,
                           boolean carriedEvent, boolean carriedPending,
                           boolean carriedClosing) {
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(lineText, buffer.getTabWidth());
-        else
-            text = Utilities.detab(lineText, buffer.getTabWidth());
+        text = Utilities.detab(lineText, buffer.getTabWidth());
         clearSegmentList();
         closing = false;
         if (isTagState(state)) {

@@ -26,7 +26,6 @@ import static org.armedbear.j.Constants.*;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.LexicalContext;
@@ -116,10 +115,7 @@ public final class SchemeFormatter extends Formatter {
         int depth = SchemeLexical.commentDepth(state);
         if (depth > 0)
             state = STATE_COMMENT;
-        if (Editor.tabsAreVisible())
-            text = Utilities.makeTabsVisible(text, buffer.getTabWidth());
-        else
-            text = Utilities.detab(text, buffer.getTabWidth());
+        text = Utilities.detab(text, buffer.getTabWidth());
         clearSegmentList();
         sb.setLength(0);
         int i = 0;
