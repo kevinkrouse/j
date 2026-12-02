@@ -208,6 +208,15 @@ public class SystemBuffer {
         try {
             int bytesRead = istream.read(buf);
             loadProgress(totalBytes = totalBytes + bytesRead);
+            // An encoding remembered from a last load is a guess, not an
+            // order: clear it so the bytes decide, and the save encoding
+            // with them. An encoding that was asked for is kept whatever
+            // the bytes say.
+            if (encoding != null && file != null && file.getEncodingGuessed()
+                    && Editor.preferences().getBooleanProperty(Property.DETECT_ENCODING)) {
+                file.setEncoding(null);
+                encoding = null;
+            }
             // Detect Unicode.
             boolean isUnicode = false;
             boolean isLittleEndian = true;
@@ -349,6 +358,10 @@ public class SystemBuffer {
                     appendLine("");
                 }
             }
+            if (guessed && !undecided && file != null && !loadEncoding.equals(file.getEncoding()))
+                // The bytes overruled the remembered guess, or decided what
+                // was undecided: remember what the file is, as a guess again.
+                file.setEncoding(loadEncoding, true);
             isLoaded = true;
         }
         catch (IOException | RuntimeException e) {
@@ -406,6 +419,8 @@ public class SystemBuffer {
         }
         loadEncoding = encoding;
         guessed = false;
+        if (file != null)
+            file.setEncoding(encoding, true);
         final String message = (file != null ? file.getName() : "File") + " is not UTF-8 at line " + (lines + 1)
                 + ": read as " + encoding;
         Log.warn(message);

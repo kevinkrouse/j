@@ -72,6 +72,9 @@ public class File implements Comparable<File> {
     protected int protocol = PROTOCOL_FILE;
 
     private String encoding;
+    // Whether encoding is a remembered guess rather than asked for: a guess
+    // is re-detected on the next load; an asked-for encoding is kept.
+    private boolean encodingGuessed;
 
     protected File() {}
 
@@ -916,7 +919,18 @@ public class File implements Comparable<File> {
     }
 
     public final void setEncoding(String encoding) {
+        setEncoding(encoding, false);
+    }
+
+    public final void setEncoding(String encoding, boolean guessed) {
         this.encoding = encoding;
+        this.encodingGuessed = guessed;
+    }
+
+    // Whether the encoding is a guess carried over from a last load, and so
+    // no reason not to detect again.
+    public final boolean getEncodingGuessed() {
+        return encodingGuessed;
     }
 
     // PosixFilePermission's order, from owner read (0400) to others execute (1).

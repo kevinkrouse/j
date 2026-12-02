@@ -30,6 +30,10 @@ public final class FileHistoryEntry {
 
     private String name;
     private String encoding;
+    // Whether encoding is a guess from detection rather than asked for.
+    // Entries written before provenance was recorded have no attribute and
+    // count as guesses: nearly all were old defaults, not choices.
+    private boolean encodingGuessed;
     private String mode;
     private long when;
     private PropertyList properties = new PropertyList();
@@ -43,6 +47,9 @@ public final class FileHistoryEntry {
         if (encoding != null) {
             sb.append(" encoding=\"");
             sb.append(encoding);
+            sb.append("\"");
+            sb.append(" guessed=\"");
+            sb.append(encodingGuessed ? "true" : "false");
             sb.append("\"");
         }
         sb.append(" mode=\"");
@@ -102,6 +109,14 @@ public final class FileHistoryEntry {
 
     public void setEncoding(String encoding) {
         this.encoding = encoding;
+    }
+
+    public boolean getEncodingGuessed() {
+        return encodingGuessed;
+    }
+
+    public void setEncodingGuessed(boolean guessed) {
+        this.encodingGuessed = guessed;
     }
 
     public String getMode() {

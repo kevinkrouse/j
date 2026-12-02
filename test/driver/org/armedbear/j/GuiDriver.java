@@ -248,6 +248,7 @@ public final class GuiDriver {
         "eol",
         "findTagAtDot",
         "finish",
+        "help",
         "incrementalFind",
         "insertString",
         "jumpToLine",

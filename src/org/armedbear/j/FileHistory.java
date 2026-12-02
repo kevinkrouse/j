@@ -110,6 +110,14 @@ public final class FileHistory extends DefaultHandler implements ContentHandler 
             currentEntry = new FileHistoryEntry();
             currentEntry.setName(attributes.getValue("", "name"));
             currentEntry.setEncoding(attributes.getValue("", "encoding"));
+            // Entries written before provenance was recorded have no
+            // attribute and count as guesses. Most were the old web-mode
+            // iso-8859-1 default or the old ISO-8859-1 defaultEncoding; a
+            // deliberate setEncoding from before provenance gets
+            // re-detected once and can be set again, now remembered as
+            // asked for.
+            final String guessed = attributes.getValue("", "guessed");
+            currentEntry.setEncodingGuessed(guessed == null || Boolean.parseBoolean(guessed));
             currentEntry.setMode(attributes.getValue("", "mode"));
             try {
                 currentEntry.setWhen(Long.parseLong(attributes.getValue("when")));
