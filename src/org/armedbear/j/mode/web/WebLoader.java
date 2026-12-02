@@ -38,6 +38,7 @@ import java.util.Map;
 import org.armedbear.j.Debug;
 import org.armedbear.j.Display;
 import org.armedbear.j.Editor;
+import org.armedbear.j.EncodingDetector;
 import org.armedbear.j.File;
 import org.armedbear.j.ImageLink;
 import org.armedbear.j.Line;
@@ -69,12 +70,46 @@ public final class WebLoader implements WebConstants {
     private int indentLevel;
     private File file;
     private boolean showImages;
+    // Bytes at the start that are not text: a UTF-8 byte order mark.
+    private int byteOrderMarkSkip;
 
     public WebLoader(File file) {
         this.file = file;
-        if (file.getEncoding() == null)
-            file.setEncoding("iso-8859-1");
+        if (Editor.preferences().getBooleanProperty(Property.DETECT_ENCODING)) {
+            // An encoding remembered from a last load is a guess, not an
+            // order: the bytes get to overrule it again.
+            if (file.getEncoding() != null && file.getEncodingGuessed())
+                file.setEncoding(null);
+            if (file.getEncoding() == null)
+                detectEncoding();
+        }
         Debug.assertTrue(file.isLocal());
+    }
+
+    // What the first bytes say, as everywhere else: a page that is
+    // well-formed UTF-8 is UTF-8 whatever it declares; a declared charset
+    // decides for a page that is all ASCII so far. What is found is a
+    // guess, not an order.
+    private void detectEncoding() {
+        try (InputStream in = file.getInputStream()) {
+            final byte[] bytes = in.readNBytes(EncodingDetector.SNIFF_LENGTH);
+            final EncodingDetector.Result detected =
+                    EncodingDetector.detect(bytes, bytes.length, file.getName());
+            byteOrderMarkSkip = detected.skip;
+            if (detected.encoding != null) {
+                file.setEncoding(detected.encoding, true);
+                return;
+            }
+            // All ASCII so far: as in the text buffer, the first bytes
+            // that are not ASCII decide. Read on and classify what is there.
+            final byte[] rest = in.readAllBytes();
+            final String found = EncodingDetector.classify(rest, 0, rest.length, false);
+            if (found != null)
+                file.setEncoding(found, true);
+        }
+        catch (IOException e) {
+            Log.error(e);
+        }
     }
 
     public WebLoader(Reader reader) {
@@ -97,7 +132,7 @@ public final class WebLoader implements WebConstants {
         catch (EncodingChangeException e) {
             Log.debug("encoding change!");
             Log.debug("new encoding = |" + e.getNewEncoding() + "|");
-            file.setEncoding(e.getNewEncoding());
+            file.setEncoding(e.getNewEncoding(), true);
             reader = null;
             try {
                 loadInternal();
@@ -120,6 +155,10 @@ public final class WebLoader implements WebConstants {
                 encoding = Editor.preferences().getStringProperty(Property.DEFAULT_ENCODING);
             try {
                 InputStream inputStream = file.getInputStream();
+                if (byteOrderMarkSkip > 0)
+                    // Bytes, not characters: the mark is 3 bytes that
+                    // decode to 1 character.
+                    inputStream.skipNBytes(byteOrderMarkSkip);
                 reader = new PushbackReader(new BufferedReader(new InputStreamReader(inputStream, encoding)));
             }
             catch (IOException e) {
@@ -581,12 +620,15 @@ public final class WebLoader implements WebConstants {
             if (file == null)
                 return;
             String encoding = file.getEncoding();
-            // Ignore the specified encoding if we have already determined the
-            // encoding from the byte order mark.
-            if (encoding != null) {
-                if (encoding.equals("UnicodeBig") || encoding.equals("UnicodeLittle"))
-                    return;
-            }
+            // A byte order mark, an encoding asked for, or well-formed
+            // UTF-8 has already decided: the tag repeats what detection
+            // weighed, or says less than the bytes did. A guess from these
+            // bytes has not: a page served without a charset header knows
+            // its own charset here, and may overrule it.
+            if (encoding != null
+                    && (!file.getEncodingGuessed() || byteOrderMarkSkip > 0
+                        || EncodingDetector.UTF_8.equalsIgnoreCase(encoding)))
+                return;
             List<Tuple2<String, String>> attributes = getAttributes(tag);
             String httpEquiv = getAttribute(attributes, "http-equiv");
             if (httpEquiv != null) {

@@ -431,7 +431,7 @@ public class Buffer extends SystemBuffer {
                 // Set encoding.
                 final String encoding = entry.getEncoding();
                 if (encoding != null && Utilities.isSupportedEncoding(encoding))
-                    file.setEncoding(encoding);
+                    file.setEncoding(encoding, entry.getEncodingGuessed());
                 // Set mode.
                 mode = Editor.getModeList().getModeFromModeName(entry.getMode());
                 if (mode == null)
@@ -1418,7 +1418,7 @@ public class Buffer extends SystemBuffer {
         if (tempFile != null) {
             File file = getFile();
             if (file != null)
-                tempFile.setEncoding(file.getEncoding());
+                tempFile.setEncoding(file.getEncoding(), file.getEncodingGuessed());
             if (writeFile(tempFile)) {
                 final File oldCache = cache;
                 cache = tempFile;
@@ -1749,7 +1749,7 @@ public class Buffer extends SystemBuffer {
     public void saveAs(File destination) {
         File file = getFile();
         if (file != null)
-            destination.setEncoding(file.getEncoding());
+            destination.setEncoding(file.getEncoding(), file.getEncodingGuessed());
         if (destination.isLocal())
             saveAsLocal(destination);
         else if (destination instanceof FtpFile ftpFile)
@@ -1777,7 +1777,7 @@ public class Buffer extends SystemBuffer {
         if (tempFile == null) {
             message = "Unable to create temporary file for " + destination.canonicalPath();
         } else {
-            tempFile.setEncoding(destination.getEncoding());
+            tempFile.setEncoding(destination.getEncoding(), destination.getEncodingGuessed());
             if (writeFile(tempFile)) {
                 Log.debug("buffer written to " + tempFile.canonicalPath());
                 if (Utilities.makeBackup(destination, false)) {
@@ -1879,7 +1879,7 @@ public class Buffer extends SystemBuffer {
         if (tempFile == null) {
             message = "Unable to create temporary file for " + destination.canonicalPath();
         } else {
-            tempFile.setEncoding(destination.getEncoding());
+            tempFile.setEncoding(destination.getEncoding(), destination.getEncodingGuessed());
             if (writeFile(tempFile)) {
                 Log.debug("buffer written to " + tempFile.canonicalPath());
                 if (Utilities.makeBackup(destination, false)) {
@@ -2051,7 +2051,7 @@ public class Buffer extends SystemBuffer {
             Autosave.put(getFile().netPath(), autosaveFile.getName());
             Autosave.flush();
         }
-        autosaveFile.setEncoding(getFile().getEncoding());
+        autosaveFile.setEncoding(getFile().getEncoding(), getFile().getEncodingGuessed());
         if (writeFile(autosaveFile))
             autosaveModCount = modCount;
         else
@@ -2889,6 +2889,7 @@ public class Buffer extends SystemBuffer {
         FileHistoryEntry entry = new FileHistoryEntry();
         entry.setName(netPath);
         entry.setEncoding(file.getEncoding());
+        entry.setEncodingGuessed(file.getEncodingGuessed());
         entry.setMode(mode.toString());
         entry.setWhen(System.currentTimeMillis());
         entry.setProperties(properties);

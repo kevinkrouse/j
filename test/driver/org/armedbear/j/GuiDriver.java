@@ -241,6 +241,7 @@ public final class GuiDriver {
         "diffGotoFile",
         "dropBookmark",
         "finish",
+        "help",
         "incrementalFind",
         "insertString",
         "jumpToLine",

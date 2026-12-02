@@ -13,6 +13,8 @@ package org.armedbear.j;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -51,6 +53,20 @@ public class EncodingDetectionTest {
 
     private Buffer load(byte[] bytes, String encoding) throws Exception {
         return load(bytes, encoding, "f" + System.nanoTime() + ".txt");
+    }
+
+    private Buffer load(byte[] bytes, String encoding, boolean guessed) throws Exception {
+        final Path path = dir.resolve("f" + System.nanoTime() + ".txt");
+        Files.write(path, bytes);
+        final File file = File.getInstance(path.toString());
+        if (encoding != null)
+            file.setEncoding(encoding, guessed);
+        final Buffer buffer = new Buffer(file);
+        buffer.setMode(PlainTextMode.getMode());
+        try (java.io.InputStream in = file.getInputStream()) {
+            buffer.load(in, file.getEncoding());
+        }
+        return buffer;
     }
 
     private Buffer load(byte[] bytes, String encoding, String name) throws Exception {
@@ -190,6 +206,54 @@ public class EncodingDetectionTest {
     public void anEncodingAskedForWins() throws Exception {
         final Buffer b = load(utf8("é\n"), "ISO-8859-1");
         assertEquals("Ã©", b.getFirstLine().getText());
+    }
+
+    // An encoding remembered from a last load is a guess: the bytes get to
+    // overrule it again, so a file pinned to the old default before detection
+    // existed reads right once more.
+    @Test
+    public void aRememberedGuessIsRedetected() throws Exception {
+        final byte[] bytes = utf8("x".repeat(2 * EncodingDetector.SNIFF_LENGTH) + "\n— dash\n");
+        final Buffer b = load(bytes, "ISO-8859-1", true);
+        assertEquals("UTF-8", b.getSaveEncoding());
+        assertEquals("— dash", b.getLastLine().previous().getText());
+        assertTrue(b.getFile().getEncodingGuessed());
+        assertRoundTrip(b, bytes);
+    }
+
+    // An encoding that was asked for is kept whatever the bytes say, and
+    // remembered as asked for.
+    @Test
+    public void anAskedForEncodingIsRememberedAsAskedFor() throws Exception {
+        final Buffer b = load(utf8("é\n"), "ISO-8859-1", false);
+        assertEquals("Ã©", b.getFirstLine().getText());
+        assertEquals("ISO-8859-1", b.getSaveEncoding());
+        assertEquals("ISO-8859-1", b.getFile().getEncoding());
+        assertFalse(b.getFile().getEncodingGuessed());
+    }
+
+    // A guessed pin on a file that is all ASCII decides nothing: the default
+    // reads and saves it, not the stale pin.
+    @Test
+    public void aGuessedPinOnAnAsciiFileDoesNotDecideTheSave() throws Exception {
+        final Buffer b = load(utf8("plain\n"), "ISO-8859-1", true);
+        assertEquals("plain", b.getFirstLine().getText());
+        assertEquals("UTF-8", b.getSaveEncoding());
+    }
+
+    @Test
+    public void historyRecordsProvenance() throws Exception {
+        final FileHistoryEntry guess = new FileHistoryEntry();
+        guess.setName("f");
+        guess.setEncoding("UTF-8");
+        guess.setEncodingGuessed(true);
+        guess.setMode("Plain Text");
+        assertTrue(guess.toXml().contains("guessed=\"true\""));
+        final FileHistoryEntry asked = new FileHistoryEntry();
+        asked.setName("f");
+        asked.setEncoding("UTF-8");
+        asked.setMode("Plain Text");
+        assertTrue(asked.toXml().contains("guessed=\"false\""));
     }
 
     @Test

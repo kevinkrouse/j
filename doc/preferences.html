@@ -768,7 +768,10 @@ is not decides, and if there is none,
 UTF-8 after all, the whole file is read as Windows-1252 or ISO-8859-1, as
 that line says, so that no byte is lost, and the status bar says so.
 UTF-16 with a byte order mark is always recognized. An encoding given for a
-file, as in a session, wins over all of it.
+file, as in a session, wins over all of it. An encoding remembered from a
+file's last load is a guess, not an order: the bytes get to overrule it
+again on the next load, so a file once read with the wrong default reads
+right once detection knows better.
 <p>
 <b>Default value:</b> true
 </dl>
