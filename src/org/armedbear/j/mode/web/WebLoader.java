@@ -56,6 +56,8 @@ public final class WebLoader implements WebConstants {
     private PushbackReader reader;
     private final StringBuilder textBuffer = new StringBuilder();
     private final Deque<String> indentStack = new ArrayDeque<>();
+    // The number of the next item of each <ol> the text is in, innermost first.
+    private final Deque<Integer> itemNumbers = new ArrayDeque<>();
 
     // What was current when a table started: the table around it, the
     // indent level the cells' indents counted from, and whether the table
@@ -544,36 +546,51 @@ public final class WebLoader implements WebConstants {
             flushLine();
             return;
         }
-        if (tagName == "ul") {
+        if (tagName == "ul" || tagName == "ol") {
             // A list in a list's item runs on from the item, as a browser
             // draws it; a list on its own is set off by blank lines.
             if (inList())
                 flushLine();
             else
                 newLine();
-            indentStack.push("ul");
+            indentStack.push(tagName);
             ++indentLevel;
+            if (tagName == "ol")
+                itemNumbers.push(number(getAttribute(tag, "start"), 1));
+            return;
         }
         // Never omitted.
-        if (tagName == "/ul") {
+        if (tagName == "/ul" || tagName == "/ol") {
             flushLine();
             if (!indentStack.isEmpty()) {
-                indentStack.pop();
+                if (indentStack.pop().equals("ol") && !itemNumbers.isEmpty())
+                    itemNumbers.pop();
                 --indentLevel;
             }
             if (!inList())
                 newLine();
+            return;
         }
         // End tag is usually omitted.
         if (tagName == "li") {
             flushLine();
-            if (indentStack.size() > 0) {
-                textBuffer.append(Utilities.spaces(getIndent()));
+            if ("ol".equals(indentStack.peek())) {
+                // value="N" numbers the item N, and those after it on from there.
+                final int n = number(getAttribute(tag, "value"), itemNumbers.isEmpty() ? 1 : itemNumbers.pop());
+                itemNumbers.push(n + 1);
+                // Ending where a bullet would, so the item's text starts where it would.
+                final String marker = n + ".";
+                textBuffer.append(Utilities.spaces(Math.max(0, getIndent() - marker.length() - 1)));
+                textBuffer.append(marker).append(' ');
             } else {
-                textBuffer.append(Utilities.spaces(4));
+                if (indentStack.size() > 0) {
+                    textBuffer.append(Utilities.spaces(getIndent()));
+                } else {
+                    textBuffer.append(Utilities.spaces(4));
+                }
+                if (textBuffer.length() >= 2)
+                    textBuffer.setCharAt(textBuffer.length() - 2, '\u2022');
             }
-            if (textBuffer.length() >= 2)
-                textBuffer.setCharAt(textBuffer.length() - 2, '\u2022');
             flushSegment(null, 0);
             return;
         }
@@ -1453,9 +1470,10 @@ public final class WebLoader implements WebConstants {
         return Math.max(0, indentLevel - baseIndentLevel) * 4;
     }
 
-    // Whether the text is in an item of a <ul>.
+    // Whether the text is in a list's item.
     private boolean inList() {
-        return "ul".equals(indentStack.peek());
+        final String list = indentStack.peek();
+        return "ul".equals(list) || "ol".equals(list);
     }
 
     private int getCurrentOffset() {
@@ -1674,13 +1692,18 @@ public final class WebLoader implements WebConstants {
 
     // How many columns a cell spans.
     private static int colspan(String s) {
+        return Math.clamp(number(s, 1), 1, 100);
+    }
+
+    // An attribute's whole number, or otherwise when it has none.
+    private static int number(String s, int otherwise) {
         if (s != null) {
             try {
-                return Math.clamp(Integer.parseInt(s.trim()), 1, 100);
+                return Integer.parseInt(s.trim());
             }
             catch (NumberFormatException ignored) {}
         }
-        return 1;
+        return otherwise;
     }
 
     // A width="N%" as N. A width in pixels says nothing about text, and is 0.

@@ -38,6 +38,25 @@ public class WebLoaderListTest {
                         + "<li>Version Control</li></ul><p>after"));
     }
 
+    @Test
+    public void anOrderedListIsNumbered() {
+        assertEquals(
+            List.of(
+                " 1. one",
+                " 2. two",
+                "      \u2022 sub",
+                " 3. three",
+                "",
+                " 9. nine",
+                "20. twenty",
+                "21. next",
+                "",
+                "after"),
+            lines(
+                "<ol><li>one</li><li>two<ul><li>sub</li></ul></li><li>three</li></ol>"
+                        + "<ol start=\"9\"><li>nine</li><li value=\"20\">twenty</li><li>next</li></ol><p>after"));
+    }
+
     private static List<String> lines(String html) {
         final List<String> lines = new ArrayList<>();
         for (Line line = new WebLoader(new StringReader(html)).load().getFirstLine(); line != null; line = line.next())
