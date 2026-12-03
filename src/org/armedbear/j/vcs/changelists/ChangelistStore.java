@@ -58,7 +58,9 @@ import org.armedbear.j.vcs.changelists.Changelists.Part;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
+import org.xml.sax.ErrorHandler;
 import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 
 /**
  * A repository's changelists kept in a file of j's own, as XML the JDK
@@ -254,14 +256,31 @@ public final class ChangelistStore {
         return out.toByteArray();
     }
 
-    // A parser that reads no DTD nor anything outside the file.
+    // A parser that reads no DTD nor anything outside the file, and that
+    // reports nothing itself: read() catches the exception and logs it,
+    // with the file it came from.
     private static DocumentBuilder builder() throws ParserConfigurationException {
         final DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
         f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         f.setExpandEntityReferences(false);
         f.setXIncludeAware(false);
-        return f.newDocumentBuilder();
+        final DocumentBuilder builder = f.newDocumentBuilder();
+        builder.setErrorHandler(new ErrorHandler() {
+            @Override
+            public void warning(SAXParseException e) {}
+
+            @Override
+            public void error(SAXParseException e) throws SAXException {
+                throw e;
+            }
+
+            @Override
+            public void fatalError(SAXParseException e) throws SAXException {
+                throw e;
+            }
+        });
+        return builder;
     }
 
     // The lists root has; a list unknown, the default, as is a missing active.
