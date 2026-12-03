@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -972,18 +973,44 @@ public final class Utilities {
         return makeBackup(file, file.getName(), keepOriginal);
     }
 
+    // The directory backups go in: the backupDirectory property if set,
+    // else the default under the data directory.
+    public static File getBackupDirectory() {
+        String backupDirectory = Editor.preferences().getStringProperty(Property.BACKUP_DIRECTORY);
+        if (backupDirectory != null)
+            return File.getInstance(backupDirectory);
+        return Directories.getBackupDirectory();
+    }
+
+    // Delete backups older than backupExpirationDays from the backup
+    // directory. Returns how many were deleted; 0 days never deletes.
+    public static int pruneBackups() {
+        int days = Editor.preferences().getIntegerProperty(Property.BACKUP_EXPIRATION_DAYS);
+        if (days <= 0)
+            return 0;
+        File backupDir = getBackupDirectory();
+        if (backupDir == null || !backupDir.isDirectory())
+            return 0;
+        String[] names = backupDir.list();
+        if (names == null)
+            return 0;
+        long cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days);
+        int deleted = 0;
+        for (int i = 0; i < names.length; i++) {
+            File file = File.getInstance(backupDir, names[i]);
+            if (file == null || !file.isFile())
+                continue;
+            if (file.lastModified() < cutoff && file.delete())
+                ++deleted;
+        }
+        return deleted;
+    }
+
     public static boolean makeBackup(File file, String name, boolean keepOriginal) {
         // No need to back it up if it doesn't exist.
         if (!file.isFile())
             return true;
-        File backupDir = null;
-        String backupDirectory = Editor.preferences().getStringProperty(Property.BACKUP_DIRECTORY);
-        if (backupDirectory != null) {
-            backupDir = File.getInstance(backupDirectory);
-        } else {
-            // Use default location.
-            backupDir = Directories.getBackupDirectory();
-        }
+        File backupDir = getBackupDirectory();
         if (backupDir == null)
             return false;
         if (!backupDir.isDirectory() && !backupDir.mkdirs()) {

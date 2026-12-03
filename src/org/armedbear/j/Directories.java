@@ -271,8 +271,15 @@ public final class Directories {
             if (destination == null)
                 continue;
             if (destination.exists()) {
-                System.out.println("  " + names[i] + ": " + destination.canonicalPath() + " already exists, not moved");
-                continue;
+                // An empty destination directory is the new layout having
+                // been created before the move was due; it holds nothing
+                // to lose, so it does not block the move. Anything else,
+                // including a directory that cannot be listed, does.
+                String[] contents = destination.list();
+                if (contents == null || contents.length > 0 || !destination.delete()) {
+                    System.out.println("  " + names[i] + ": " + destination.canonicalPath() + " already exists, not moved");
+                    continue;
+                }
             }
             provideDirectory(to);
             if (source.renameTo(destination)) {

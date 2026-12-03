@@ -257,6 +257,9 @@ public final class Property implements Comparable<Property> {
     // see WhitespaceStyle and preferences.html.
     public static final Property WHITESPACE_STYLE = createProperty("whitespaceStyle", "tabs,space,trail");
     public static final Property TEXT_FIELD_FONT_NAME = createProperty("textFieldFontName", "Monospaced");
+    // Backups older than this many days are deleted from the backup
+    // directory by the idle thread, once an hour. 0 never deletes.
+    public static final Property BACKUP_EXPIRATION_DAYS = createProperty("backupExpirationDays", 30);
 
     // String properties with no default values.
     public static final Property BACKUP_DIRECTORY = createProperty("backupDirectory");

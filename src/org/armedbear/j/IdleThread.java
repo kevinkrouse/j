@@ -24,6 +24,7 @@ package org.armedbear.j;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.SwingUtilities;
+import org.armedbear.j.util.Utilities;
 
 public class IdleThread extends Thread {
     private List<IdleThreadTask> tasks = new ArrayList<>();
@@ -73,6 +74,7 @@ public class IdleThread extends Thread {
         addTask(updateSidebarTask);
         addTask(gcTask);
         addTask(autosaveTask);
+        addTask(pruneBackupsTask);
         addTask(saveStateTask);
         addTask(tagCurrentDirectoryTask);
         if (Editor.isDebugEnabled())
@@ -131,8 +133,7 @@ public class IdleThread extends Thread {
         Sidebar.refreshSidebarInAllFrames();
     };
 
-    private IdleThreadTask updateSidebarTask =
-        new IdleThreadTask(updateSidebarRunnable, 500, true);
+    private IdleThreadTask updateSidebarTask = new IdleThreadTask(updateSidebarRunnable, 500, true);
 
     private Runnable parseBuffersRunnable = () -> {
         for (Buffer buf : Editor.getBufferList()) {
@@ -157,8 +158,7 @@ public class IdleThread extends Thread {
         }
     };
 
-    private IdleThreadTask parseBuffersTask =
-        new IdleThreadTask(parseBuffersRunnable, 500, false);
+    private IdleThreadTask parseBuffersTask = new IdleThreadTask(parseBuffersRunnable, 500, false);
 
     private Runnable updateHorizontalScrollBarsRunnable = () -> {
         for (Editor ed : Editor.getEditorList()) {
@@ -173,7 +173,7 @@ public class IdleThread extends Thread {
     };
 
     private IdleThreadTask updateHorizontalScrollBarsTask =
-        new IdleThreadTask(updateHorizontalScrollBarsRunnable, 500, true);
+            new IdleThreadTask(updateHorizontalScrollBarsRunnable, 500, true);
 
     private Runnable autosaveRunnable = () -> {
         Editor editor = Editor.currentEditor();
@@ -184,8 +184,25 @@ public class IdleThread extends Thread {
             buffer.autosave();
     };
 
-    private IdleThreadTask autosaveTask =
-        new IdleThreadTask(autosaveRunnable, 2000, false);
+    private IdleThreadTask autosaveTask = new IdleThreadTask(autosaveRunnable, 2000, false);
+
+    private Runnable pruneBackupsRunnable = new Runnable() {
+        private long lastRun = 0;
+
+        @Override
+        public void run() {
+            // Once an hour; the pruner itself does nothing when the
+            // property is 0.
+            if (System.currentTimeMillis() - lastRun < 60 * 60 * 1000L)
+                return;
+            lastRun = System.currentTimeMillis();
+            int deleted = Utilities.pruneBackups();
+            if (deleted > 0)
+                Log.debug("pruneBackups deleted " + deleted + " backup file(s)");
+        }
+    };
+
+    private IdleThreadTask pruneBackupsTask = new IdleThreadTask(pruneBackupsRunnable, 30000, false);
 
     private Runnable saveStateRunnable = new Runnable() {
         private long lastRun = 0;
@@ -203,13 +220,11 @@ public class IdleThread extends Thread {
         }
     };
 
-    private IdleThreadTask saveStateTask =
-        new IdleThreadTask(saveStateRunnable, 5000, true);
+    private IdleThreadTask saveStateTask = new IdleThreadTask(saveStateRunnable, 5000, true);
 
     private IdleThreadTask gcTask = new GarbageCollectionTask();
 
-    private IdleThreadTask tagCurrentDirectoryTask =
-        new TagCurrentDirectoryTask();
+    private IdleThreadTask tagCurrentDirectoryTask = new TagCurrentDirectoryTask();
 
     private static IdleThreadTask followContextTask;
 
@@ -219,10 +234,7 @@ public class IdleThread extends Thread {
 
             @Override
             public void run() {
-                int minutes = Editor.preferences()
-                    .getIntegerProperty(
-                        Property.LIST_THREADS
-                    );
+                int minutes = Editor.preferences().getIntegerProperty(Property.LIST_THREADS);
                 if (minutes > 0) {
                     long millis = minutes * 60000L;
                     if (System.currentTimeMillis() - lastRun > millis) {

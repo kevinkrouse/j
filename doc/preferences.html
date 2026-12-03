@@ -285,7 +285,18 @@ selection at the exact location of the caret.
 Pathname of directory where backup files will be stored.
 <p>
 <b>Default value:</b> <code>backup</code> below j's data directory,
-i.e. <code>~/.local/share/j/backup</code>
+normally <code>~/.local/share/j/backup</code>
+(<code>%APPDATA%\j\backup</code> on Windows)
+</dl>
+
+<code><a name="backupExpirationDays">backupExpirationDays</a></code>
+<dl>
+<dd>
+Age in days after which files in the backup directory are deleted. j checks
+once an hour while you are idle. Set to 0 to keep backups until you delete
+them yourself.
+<p>
+<b>Default value:</b> 30
 </dl>
 
 <code><a name="bcc">bcc</a></code>
