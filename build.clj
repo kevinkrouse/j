@@ -65,32 +65,30 @@
   [target & sources]
   (boolean (seq (fs/modified-since target sources))))
 
-(defn- newest-mtime
-  "The newest last-modified time, in millis, among files matching the globs
-  under root, or 0 when root is missing or nothing matches. A directory's
-  own mtime does not bump when files land in its subdirs, so the freshness
-  check has to look at the files themselves."
+(defn- input-fingerprint
+  "A fingerprint of the files matching the globs under root: every path with
+  its last-modified time. The newest mtime alone misses a rename or a delete,
+  since mv keeps a file's mtime; the path set catches both. A directory's own
+  mtime does not bump when files land in its subdirs, so this looks at the
+  files themselves."
   [root & globs]
   (if (fs/exists? (b/resolve-path root))
-    (reduce max 0 (for [g globs f (fs/glob root g)]
-                    (fs/file-time->millis (fs/last-modified-time f))))
-    0))
+    (let [entries (sort (set (for [g globs f (fs/glob root g)]
+                               [(str f) (fs/file-time->millis (fs/last-modified-time f))])))]
+      (pr-str entries))
+    "missing"))
 
 (defn- fresh?
-  "True when the stamp file exists and is at least as new as newest-input.
-  The stamp's own mtime is set to the newest-input mtime when the work
-  finishes, so a later change to any input makes it stale again."
-  [stamp newest-input]
+  "True when the stamp records exactly this input fingerprint."
+  [stamp fingerprint]
   (and (fs/exists? (b/resolve-path stamp))
-       (>= (fs/file-time->millis (fs/last-modified-time stamp)) newest-input)))
+       (= (str/trim (slurp stamp)) fingerprint)))
 
 (defn- stamp!
-  "Record that the work whose newest input was newest-input is done, by
-  writing the stamp with that mtime."
-  [stamp newest-input]
+  "Record that the work over inputs with this fingerprint is done."
+  [stamp fingerprint]
   (fs/create-dirs (fs/parent (b/resolve-path stamp)))
-  (spit stamp (str newest-input "\n"))
-  (fs/set-last-modified-time stamp (fs/millis->file-time newest-input)))
+  (spit stamp (str fingerprint "\n")))
 
 (def basis
   "Memoised: several targets want the same basis and resolving is slow.
@@ -204,30 +202,31 @@
   "**/*.{keywords,png,svg,conf,properties}")
 
 (defn build "Compile the J sources to build/classes.
-  Skips the compile when nothing under src/ or deps.edn is newer than the
-  last build, so `bb run` on an up-to-date tree starts without waiting on
-  javac. Pass :force true (or run `bb build` after touching a source) to
-  recompile regardless."
+  Skips compilation when the paths and modification times under src/ and
+  deps.edn are unchanged. Pass :force true to recompile regardless."
   [{:keys [force] :as opts}]
   (check-javac!)
   (jpty opts)
   (let [stamp (str build-dir "/.build-stamp")
         ;; Separate glob args: fs/glob treats a space-joined pattern as one
         ;; literal pattern that matches nothing. **.java (not **/*.java) so
-        ;; a Java file directly under src/ -- the j launcher -- counts
+        ;; a Java file directly under src/ -- the Main launcher -- counts
         ;; too; the brace resource-glob for the classpath resources.
-        newest (max (newest-mtime src-dir "**.java" resource-glob)
-                    (newest-mtime "." "deps.edn"))]
-    (if (and (not force) (fresh? stamp newest))
+        inputs (str (input-fingerprint src-dir "**.java" resource-glob) "|"
+                    (input-fingerprint "." "deps.edn"))]
+    (if (and (not force) (fs/exists? classes-dir) (fresh? stamp inputs))
       (println "build up to date; skipping compile")
       (do
+        ;; Removed or renamed sources must not leave loadable stale classes.
+        (fs/delete-if-exists stamp)
+        (b/delete {:path classes-dir})
         (javac! {:src-dirs [src-dir] :class-dir classes-dir :basis (basis)})
         ;; Copied here rather than only when packaging, so that running or
         ;; testing from build/classes finds the same resources the jar
         ;; would ship.
         (b/copy-dir {:src-dirs [src-dir] :target-dir classes-dir
                      :include resource-glob})
-        (stamp! stamp newest))))
+        (stamp! stamp inputs))))
   opts)
 
 ;; command summaries
@@ -918,10 +917,8 @@
           (throw (ex-info "clojure tests failed" {})))))))
 
 (defn extensions "Compile and package the extensions under extensions/.
-  Each extension is skipped when its jar is at least as new as its sources,
-  its deps.edn, and the core classes -- so a core change still forces a
-  recompile, but an unchanged extension on an up-to-date tree is left
-  alone. Pass :force true to rebuild regardless."
+  Each extension is skipped when its sources, deps.edn and core classes have
+  unchanged paths and modification times. Pass :force true to rebuild."
   [{:keys [force] :as opts}]
   (build opts)
   (if-let [names (extension-names)]
@@ -935,13 +932,16 @@
             ;; before the dependency copies, so a copy that throws would
             ;; leave a fresh jar over a half-built bundle.
             stamp (str build-dir "/.ext-stamp-" name)
-            newest (max (newest-mtime src "**/*")
-                        (newest-mtime (str extensions-dir "/" name) "deps.edn")
-                        (newest-mtime classes-dir "**/*.class"))]
-        (if (and (not force) (fresh? stamp newest))
+            inputs (str (input-fingerprint src "**/*") "|"
+                        (input-fingerprint (str extensions-dir "/" name) "deps.edn") "|"
+                        (input-fingerprint classes-dir "**/*.class"))]
+        (if (and (not force) (fs/exists? classes) (fs/exists? jar) (fresh? stamp inputs))
           (println "extension" name "up to date; skipping")
           (do
             (println "Compiling extension" name (if clj? "(clojure)" "(java)") "...")
+            (fs/delete-if-exists stamp)
+            (when-not clj?
+              (b/delete {:path classes}))
             (if clj?
               (clojure-aot! {:src src :classes classes :basis basis})
               (javac-against! {:src-dirs [src] :class-dir classes :basis basis}
@@ -957,7 +957,7 @@
             ;; loader per extension directory picks up every jar in it.
             (doseq [dep (lib-jars basis)]
               (b/copy-file {:src dep :target (str lib "/" (fs/file-name dep))}))
-            (stamp! stamp newest)
+            (stamp! stamp inputs)
             (println "wrote" (abs-path jar))))))
     (println "no extensions found under" extensions-dir))
   opts)
