@@ -545,17 +545,24 @@ public final class WebLoader implements WebConstants {
             return;
         }
         if (tagName == "ul") {
-            newLine();
+            // A list in a list's item runs on from the item, as a browser
+            // draws it; a list on its own is set off by blank lines.
+            if (inList())
+                flushLine();
+            else
+                newLine();
             indentStack.push("ul");
             ++indentLevel;
         }
         // Never omitted.
         if (tagName == "/ul") {
-            newLine();
+            flushLine();
             if (!indentStack.isEmpty()) {
                 indentStack.pop();
                 --indentLevel;
             }
+            if (!inList())
+                newLine();
         }
         // End tag is usually omitted.
         if (tagName == "li") {
@@ -1444,6 +1451,11 @@ public final class WebLoader implements WebConstants {
     // those inside the cell.
     private final int getIndent() {
         return Math.max(0, indentLevel - baseIndentLevel) * 4;
+    }
+
+    // Whether the text is in an item of a <ul>.
+    private boolean inList() {
+        return "ul".equals(indentStack.peek());
     }
 
     private int getCurrentOffset() {
