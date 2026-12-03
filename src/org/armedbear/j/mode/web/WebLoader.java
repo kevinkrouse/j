@@ -31,7 +31,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -57,10 +56,22 @@ public final class WebLoader implements WebConstants {
     private PushbackReader reader;
     private final StringBuilder textBuffer = new StringBuilder();
     private final Deque<String> indentStack = new ArrayDeque<>();
-    // A LinkedList, not an ArrayDeque: the first <table> pushes the null
-    // that means "no enclosing table", and ArrayDeque rejects nulls.
-    private final Deque<Table> tableStack = new LinkedList<>();
+
+    // What was current when a table started: the table around it, the
+    // indent level the cells' indents counted from, and whether the table
+    // is in a header cell.
+    private record Enclosing(Table table, int baseIndentLevel, boolean headerCell) {}
+
+    private final Deque<Enclosing> tableStack = new ArrayDeque<>();
+    // The table being gathered: its lines go into its cells, and it is laid
+    // out when it ends.
     private Table currentTable;
+    // The indent level where the table started; its cells' indents count from it.
+    private int baseIndentLevel;
+    // Where the outermost table started.
+    private int tableOffset;
+    // The refs on the line being gathered into a table cell, by column.
+    private final List<Table.Anchor> cellAnchors = new ArrayList<>();
     private int sourceOffset;
     private int offset;
     private final int maxChars = 80;
@@ -93,8 +104,7 @@ public final class WebLoader implements WebConstants {
     private void detectEncoding() {
         try (InputStream in = file.getInputStream()) {
             final byte[] bytes = in.readNBytes(EncodingDetector.SNIFF_LENGTH);
-            final EncodingDetector.Result detected =
-                    EncodingDetector.detect(bytes, bytes.length, file.getName());
+            final EncodingDetector.Result detected = EncodingDetector.detect(bytes, bytes.length, file.getName());
             byteOrderMarkSkip = detected.skip;
             if (detected.encoding != null) {
                 file.setEncoding(detected.encoding, true);
@@ -168,6 +178,11 @@ public final class WebLoader implements WebConstants {
         }
         lines = new LineSequence();
         sourceOffset = 0;
+        tableStack.clear();
+        currentTable = null;
+        baseIndentLevel = 0;
+        cellAnchors.clear();
+        headerCell = false;
         try {
             int c;
             while ((c = reader.read()) >= 0) {
@@ -188,6 +203,9 @@ public final class WebLoader implements WebConstants {
                 }
             }
             flushLine();
+            // A table the page never ended ends with it.
+            while (currentTable != null)
+                endTable();
         }
         catch (IOException e) {
             Log.error(e);
@@ -199,6 +217,8 @@ public final class WebLoader implements WebConstants {
     private boolean italic;
     private boolean emphasis;
     private boolean heading;
+    // In a <th>: bold, as a browser draws it.
+    private boolean headerCell;
     private boolean h1;
     private boolean center;
     private boolean preformatted;
@@ -396,10 +416,8 @@ public final class WebLoader implements WebConstants {
         if (tagName == "br") {
             // Forced line break. If there's no text to flush, append a blank
             // line.
-            if (!flushLine()) {
-                lines.appendLine(new WebLine(sourceOffset));
-                ++offset;
-            }
+            if (!flushLine())
+                appendLine(null);
             return;
         }
         if (tagName == "div") {
@@ -516,6 +534,11 @@ public final class WebLoader implements WebConstants {
         if (tagName == "hr") {
             flushLine();
             link = null;
+            if (currentTable != null) {
+                // As wide as the cell, once the table knows how wide that is.
+                currentTable.addRule(sourceOffset);
+                return;
+            }
             for (int i = 0; i < maxChars(); i++)
                 textBuffer.append('-');
             flushLine();
@@ -553,64 +576,49 @@ public final class WebLoader implements WebConstants {
         }
         if (tagName == "table") {
             newLine();
-            tableStack.push(currentTable);
+            if (currentTable == null)
+                tableOffset = offset;
+            tableStack.push(new Enclosing(currentTable, baseIndentLevel, headerCell));
             currentTable = new Table();
+            baseIndentLevel = indentLevel;
+            headerCell = false;
             return;
         }
         if (tagName == "/table") {
-            flushLine();
-            if (!tableStack.isEmpty())
-                currentTable = tableStack.pop();
-            else
+            if (currentTable != null) {
+                endTable();
+            } else {
+                flushLine();
                 Log.error("**** /table: table stack imbalance source offset = " + sourceOffset);
+            }
             return;
         }
         // </tr> tag may be omittted.
         if (tagName == "tr") {
             flushLine();
+            headerCell = false;
             if (currentTable != null)
-                currentTable.nextRow();
+                currentTable.startRow();
             else
                 Log.error("**** tr: currentTable is null source offset = " + sourceOffset);
             return;
         }
         // </td> tag may be omitted.
         if (tagName == "td" || tagName == "th") {
-            flushSegment();
+            flushLine();
             if (currentTable != null) {
-                currentTable.nextColumn();
-                int currentOffset = getCurrentOffset();
-                // Leave at least one space between columns (but no space
-                // before the first column).
-                int numSpaces = 1;
-                if (currentTable.getColumnIndex() == 0 || currentOffset == 0)
-                    numSpaces = 0;
-                int minimumOffset = currentTable.getMinimumOffset();
-                if (minimumOffset > 0) {
-                    if (currentOffset < minimumOffset)
-                        numSpaces = minimumOffset - currentOffset;
-                }
-                textBuffer.append(Utilities.spaces(numSpaces));
-                flushSegment(null, FORMAT_WHITESPACE);
-                String s = getAttribute(tag, "width");
-                if (s != null) {
-                    if (s.endsWith("%")) {
-                        s = s.substring(0, s.length() - 1).trim();
-                        if (s.length() > 0) {
-                            try {
-                                int percent = Integer.parseInt(s);
-                                int width = maxChars() * percent / 100;
-                                currentTable.setColumnWidth(width);
-                            }
-                            catch (NumberFormatException e) {
-                                Log.error(e);
-                            }
-                        }
-                    } else
-                        ; // Ignore widths specified in pixels.
-                }
+                headerCell = tagName == "th";
+                List<Tuple2<String, String>> attributes = getAttributes(tag);
+                currentTable.startCell(
+                    colspan(getAttribute(attributes, "colspan")),
+                    percent(getAttribute(attributes, "width")));
             } else
                 Log.error("**** td: currentTable is null");
+            return;
+        }
+        if (tagName == "/th") {
+            flushSegment();
+            headerCell = false;
             return;
         }
         if (tagName == "meta") {
@@ -626,8 +634,9 @@ public final class WebLoader implements WebConstants {
             // bytes has not: a page served without a charset header knows
             // its own charset here, and may overrule it.
             if (encoding != null
-                    && (!file.getEncodingGuessed() || byteOrderMarkSkip > 0
-                        || EncodingDetector.UTF_8.equalsIgnoreCase(encoding)))
+                    && (!file.getEncodingGuessed()
+                            || byteOrderMarkSkip > 0
+                            || EncodingDetector.UTF_8.equalsIgnoreCase(encoding)))
                 return;
             List<Tuple2<String, String>> attributes = getAttributes(tag);
             String httpEquiv = getAttribute(attributes, "http-equiv");
@@ -691,8 +700,13 @@ public final class WebLoader implements WebConstants {
             for (Tuple2<String, String> pair : attributes) {
                 if (pair.first.equals("href"))
                     link = new Link(pair.second.trim());
-                else if (pair.first.equals("name"))
-                    addRef(pair.second, offset);
+                else if (pair.first.equals("name")) {
+                    if (currentTable != null)
+                        // Its offset is known once the table is laid out.
+                        cellAnchors.add(new Table.Anchor(pair.second, getCurrentOffset()));
+                    else
+                        addRef(pair.second, offset);
+                }
             }
         }
     }
@@ -745,14 +759,11 @@ public final class WebLoader implements WebConstants {
         if (imageLink != null) {
             imageLink.setSize(w, h);
             imageLink.setAnchor(link);
-            if (showImages
-                    && currentTable != null
-                    && currentTable.getColumnIndex() >= 0
-                    && Display.getCharWidth() > 0) {
-                // Room for the image in the column, so the cells after it
+            if (showImages && currentTable != null && Display.getCharWidth() > 0) {
+                // Room for the image in its column, so the columns after it
                 // start past it and the image's caption lines up under it.
                 final double px = w * UIScale.getScale();
-                currentTable.setColumnWidth((int) Math.ceil(px / Display.getCharWidth()) + 2);
+                currentTable.widen((int) Math.ceil(px / Display.getCharWidth()));
             }
             StringBuilder sb = new StringBuilder("[IMAGE");
             if (width != null && height != null) {
@@ -1348,12 +1359,8 @@ public final class WebLoader implements WebConstants {
                     break;
                 case '\n':
                     flushSegment();
-                    if (segments != null) {
-                        lines.appendLine(new WebLine(segments, sourceOffset));
-                        segments = null;
-                    } else
-                        lines.appendLine(new WebLine(sourceOffset));
-                    ++offset; // Line separator always counts as 1.
+                    appendLine(segments);
+                    segments = null;
                     break;
                 default:
                     textBuffer.append(c);
@@ -1425,7 +1432,7 @@ public final class WebLoader implements WebConstants {
     }
 
     private void maybeIndent() {
-        if (indentLevel > 0) {
+        if (getIndent() > 0) {
             if (segments == null && textBuffer.length() == 0) {
                 textBuffer.append(Utilities.spaces(getIndent()));
                 flushSegment(null, FORMAT_WHITESPACE);
@@ -1433,8 +1440,10 @@ public final class WebLoader implements WebConstants {
         }
     }
 
+    // The indent of the list or quote the text is in; in a table cell, of
+    // those inside the cell.
     private final int getIndent() {
-        return indentLevel * 4;
+        return Math.max(0, indentLevel - baseIndentLevel) * 4;
     }
 
     private int getCurrentOffset() {
@@ -1458,7 +1467,7 @@ public final class WebLoader implements WebConstants {
             int format = 0;
             if (link != null)
                 format |= FORMAT_LINK;
-            if (bold || strong || heading)
+            if (bold || strong || heading || headerCell)
                 format |= FORMAT_BOLD;
             if (italic || emphasis)
                 format |= FORMAT_ITALIC;
@@ -1485,13 +1494,11 @@ public final class WebLoader implements WebConstants {
     }
 
     private void maybeWrap() {
-        if (preformatted)
+        // A table cell is wrapped to its column when the table is laid out.
+        if (preformatted || currentTable != null)
             return;
         int currentOffset = getCurrentOffset();
-        // A row of images can run past maxChars; don't wrap its cells.
         int limit = maxChars();
-        if (currentTable != null && currentTable.getColumnIndex() >= 0)
-            limit = Math.max(limit, currentTable.getMinimumOffset() + currentTable.getColumnWidth());
         if (currentOffset > limit) {
             int length = textBuffer.length();
 
@@ -1583,9 +1590,10 @@ public final class WebLoader implements WebConstants {
                 }
             }
         }
-        if (segments != null) {
-            lines.appendLine(new WebLine(segments, sourceOffset));
-            ++offset; // Line separator always counts as 1.
+        // In a table, refs with no text after them end a line too, so that
+        // they stay in their cell.
+        if (segments != null || (currentTable != null && !cellAnchors.isEmpty())) {
+            appendLine(segments);
             segments = null;
             return true;
         } else
@@ -1594,11 +1602,86 @@ public final class WebLoader implements WebConstants {
 
     private void newLine() {
         flushLine();
+        if (currentTable != null) {
+            if (currentTable.needsBlankLine())
+                currentTable.addBlankLine(sourceOffset);
+            return;
+        }
         Line lastLine = lines.getLastLine();
         if (lastLine != null && lastLine.length() > 0 && !lastLine.isBlank()) {
             lines.appendLine(new WebLine(sourceOffset));
             ++offset;
         }
+    }
+
+    // Ends a line: onto the page, or into the table cell being gathered.
+    private void appendLine(LineSegmentList list) {
+        if (currentTable != null) {
+            currentTable.addLine(list, List.copyOf(cellAnchors), sourceOffset, preformatted);
+            cellAnchors.clear();
+        } else {
+            lines.appendLine(list != null ? new WebLine(list, sourceOffset) : new WebLine(sourceOffset));
+            ++offset; // Line separator always counts as 1.
+        }
+    }
+
+    // Ends the table being gathered: into the cell of the table around it,
+    // or laid out onto the page.
+    private void endTable() {
+        flushLine();
+        final Table table = currentTable;
+        final Enclosing enclosing = tableStack.pop();
+        final int indent = Math.max(0, baseIndentLevel - enclosing.baseIndentLevel()) * 4;
+        currentTable = enclosing.table();
+        baseIndentLevel = enclosing.baseIndentLevel();
+        headerCell = enclosing.headerCell();
+        if (currentTable != null)
+            currentTable.addTable(table, indent);
+        else
+            emit(table, indent);
+    }
+
+    // Lays out a table onto the page, indent columns in.
+    private void emit(Table table, int indent) {
+        // Gathering the table's text moved offset on; it is counted again
+        // as laid out.
+        offset = tableOffset;
+        for (Table.Rendered rendered : table.render(maxChars() - indent)) {
+            final LineSegmentList list = rendered.segments();
+            final int shift = list.size() > 0 ? indent : 0;
+            if (shift > 0)
+                list.addSegment(0, new HtmlLineSegment(Utilities.spaces(shift), FORMAT_WHITESPACE, null));
+            for (Table.Anchor anchor : rendered.anchors())
+                addRef(anchor.name(), offset + shift + anchor.col());
+            final WebLine line =
+                    list.size() > 0 ? new WebLine(list, rendered.sourceOffset()) : new WebLine(rendered.sourceOffset());
+            lines.appendLine(line);
+            offset += line.length() + 1; // Line separator always counts as 1.
+        }
+    }
+
+    // How many columns a cell spans.
+    private static int colspan(String s) {
+        if (s != null) {
+            try {
+                return Math.clamp(Integer.parseInt(s.trim()), 1, 100);
+            }
+            catch (NumberFormatException ignored) {}
+        }
+        return 1;
+    }
+
+    // A width="N%" as N. A width in pixels says nothing about text, and is 0.
+    private static int percent(String s) {
+        if (s != null && (s = s.trim()).endsWith("%")) {
+            try {
+                return Math.clamp(Integer.parseInt(s.substring(0, s.length() - 1).trim()), 0, 100);
+            }
+            catch (NumberFormatException e) {
+                Log.error(e);
+            }
+        }
+        return 0;
     }
 
     private final int maxChars() {
