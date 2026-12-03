@@ -982,7 +982,7 @@ public final class Utilities {
             backupDir = File.getInstance(backupDirectory);
         } else {
             // Use default location.
-            backupDir = File.getInstance(Directories.getUserHomeDirectory(), "backup");
+            backupDir = Directories.getBackupDirectory();
         }
         if (backupDir == null)
             return false;

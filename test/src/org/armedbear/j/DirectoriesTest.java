@@ -98,18 +98,30 @@ public class DirectoriesTest {
         initialize();
 
         assertSameFile(path(".cache", "j", "temp"), Directories.getTempDirectory());
-        assertSameFile(
-            path(".local", "share", "j", "mail"),
-            Directories.getMailDirectory()
-        );
-        assertSameFile(
-            path(".local", "share", "j", "mail", "local", "drafts"),
-            Directories.getDraftsFolder()
-        );
-        assertSameFile(
-            path(".local", "share", "j", "registers"),
-            Directories.getRegistersDirectory()
-        );
+        assertSameFile(path(".local", "share", "j", "mail"), Directories.getMailDirectory());
+        assertSameFile(path(".local", "share", "j", "mail", "local", "drafts"), Directories.getDraftsFolder());
+        assertSameFile(path(".local", "share", "j", "registers"), Directories.getRegistersDirectory());
+        assertSameFile(path(".local", "share", "j", "backup"), Directories.getBackupDirectory());
+    }
+
+    @Test
+    public void migrationMovesTheOldBackupDirectory() throws IOException {
+        write("backup/notes.txt", "an old backup");
+
+        initialize(true);
+
+        assertFalse(Files.exists(path("backup")));
+        assertEquals("an old backup", read(".local/share/j/backup/notes.txt"));
+    }
+
+    @Test
+    public void legacyLayoutKeepsBackupsWhereTheyAlwaysWere() throws IOException {
+        write(".j/prefs", "an old configuration");
+        write("backup/notes.txt", "a backup");
+
+        initialize();
+
+        assertSameFile(path("backup"), Directories.getBackupDirectory());
     }
 
     @Test
@@ -118,10 +130,7 @@ public class DirectoriesTest {
         // environment.
         initialize();
 
-        assertSameFile(
-            path(".local", "state", "j"),
-            Directories.getRuntimeDirectory()
-        );
+        assertSameFile(path(".local", "state", "j"), Directories.getRuntimeDirectory());
     }
 
     @Test
@@ -182,8 +191,7 @@ public class DirectoriesTest {
     }
 
     @Test
-    public void migrationLeavesNothingThatLooksLikeALegacyDirectory()
-        throws IOException {
+    public void migrationLeavesNothingThatLooksLikeALegacyDirectory() throws IOException {
         write(".j/prefs", "prefs");
 
         initialize(true);
@@ -255,8 +263,7 @@ public class DirectoriesTest {
     }
 
     @Test
-    public void printsWhereMigrationWouldLeadUnderTheLegacyLayout()
-        throws IOException {
+    public void printsWhereMigrationWouldLeadUnderTheLegacyLayout() throws IOException {
         write(".j/prefs", "an old configuration");
         initialize();
 
@@ -288,9 +295,7 @@ public class DirectoriesTest {
 
     private static int countOccurrences(String haystack, String needle) {
         int count = 0;
-        for (int i = haystack.indexOf(needle);
-            i >= 0;
-            i = haystack.indexOf(needle, i + needle.length()))
+        for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length()))
             ++count;
         return count;
     }
