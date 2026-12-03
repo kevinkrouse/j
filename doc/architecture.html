@@ -1,0 +1,1974 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+<title>J User's Guide - How J Is Implemented</title>
+<LINK REL="stylesheet" HREF="j.css" TYPE="text/css">
+</head>
+
+<body>
+
+<a href="contents.html">Top</a>
+
+<hr>
+
+<h1>J Implementation</h1>
+
+<hr>
+
+<p>
+
+Notes on the design of j for people who want to read or change its
+source.
+
+<p>
+Read the first three sections in order; they introduce the words the
+rest of this document uses. The other sections can be read in any
+order. Class names are in the package <code>org.armedbear.j</code>, and
+paths are relative to <code>src/org/armedbear/j/</code>, unless the text
+says otherwise.
+
+<ul>
+<li><a href="#overview">Overview</a></li>
+<li><a href="#design">High-level design</a></li>
+<li><a href="#classes">Key classes</a></li>
+<li><a href="#editors">Editors, frames and displays</a></li>
+<li><a href="#keystroke">From a key press to the screen</a></li>
+<li><a href="#lines">The line model</a></li>
+<li><a href="#formatting">Formatting and painting</a></li>
+<li><a href="#files">Files</a></li>
+<li><a href="#tags">Tags</a></li>
+<li><a href="#modes">Modes</a></li>
+<li><a href="#newmode">Creating a new mode</a></li>
+<li><a href="#commands">Commands and key maps</a></li>
+<li><a href="#extensions">Extensions</a></li>
+<li><a href="#threads">Threads and locks</a></li>
+<li><a href="#testing">Testing a change</a></li>
+<li><a href="#reading">Where to start reading</a></li>
+<li><a href="#topics">Other topics</a></li>
+</ul>
+
+<a name="overview"></a>
+<h2>Overview</h2>
+
+<p>
+j is a text editor written in Java, with a Swing user interface. The
+program starts in <code>src/j.java</code>, a small launcher that checks
+for Java 25 or later and then calls <code>Startup.main</code> by
+reflection.
+
+<p>
+The source is laid out like this:
+
+<table border="1" cellpadding="4" cellspacing="0">
+<tr>
+    <th align="left">Directory</th>
+    <th align="left">Contents</th>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/</code></td>
+    <td>The core: editors, buffers, the display, files, commands and
+        preferences. Most classes in this document are here.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/mode/</code></td>
+    <td>The built-in modes, one directory each: <code>java</code>,
+        <code>c</code>, <code>lisp</code>, <code>markdown</code>,
+        <code>dir</code> (directory listings), <code>web</code> (the HTML
+        viewer that shows this manual) and others.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/vcs/</code></td>
+    <td>Git and Subversion support.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/vim/</code></td>
+    <td>Vim emulation.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/extension/</code></td>
+    <td>The extension API.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/jdb/</code></td>
+    <td>The Java debugger.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/transients/</code></td>
+    <td>Transient panels.</td>
+</tr>
+<tr>
+    <td><code>src/org/armedbear/j/util/</code></td>
+    <td>Utilities, among them <code>Utilities</code>, <code>Diff</code>
+        and <code>FuzzyMatcher</code>.</td>
+</tr>
+<tr>
+    <td><code>extensions/</code></td>
+    <td>Optional parts, each built separately: <code>abcl</code> (Lisp),
+        <code>games</code>, <code>mail</code>, <code>mermaid</code>,
+        <code>modes-extra</code>, <code>modes-hdl</code>,
+        <code>scheme</code> and <code>vcs-legacy</code> (CVS, darcs and
+        Perforce).</td>
+</tr>
+<tr>
+    <td><code>test/</code></td>
+    <td>Unit tests (<code>test/src</code>), golden files
+        (<code>test/golden</code>), the GUI driver
+        (<code>test/driver</code>), the fuzzer (<code>test/fuzz</code>)
+        and the vim conformance corpus
+        (<code>test/conformance</code>).</td>
+</tr>
+<tr>
+    <td><code>doc/</code>, <code>dev-docs/</code></td>
+    <td>This manual, and design notes on single features.</td>
+</tr>
+</table>
+
+<p>
+<code>Startup.main</code> does this, in order:
+
+<ol>
+<li>Reads the command line.</li>
+<li>Calls <code>Directories.initialize()</code>, which decides where
+    configuration, state and cache files live.</li>
+<li>Looks for a j that is already running. If it finds one, it sends it
+    the file names with <code>Server.send()</code> and exits; the running
+    j opens the files.</li>
+<li>Loads preferences (<code>Editor.loadPreferences()</code>) and
+    extensions (<code>Extensions.load()</code>), then runs your
+    <code>init.lisp</code> unless you gave <code>-q</code>.</li>
+<li>Offers to recover files from autosave after a crash
+    (<code>Autosave.recover()</code>) and starts the thread that builds
+    tag files (<code>TagFileManager</code>).</li>
+<li>On the Swing event thread, <code>openFirstFrame()</code> creates the
+    first <code>Editor</code>, which creates its window. It restores the
+    previous session, opens the files named on the command line (or a
+    listing of the current directory) and shows the window.</li>
+<li>Starts <code>Server</code>, which listens on a local socket so that
+    later <code>j</code> commands open their files in this j.</li>
+</ol>
+
+<p>
+Almost everything runs on the Swing event dispatch thread: key handling,
+commands and painting. A few background threads parse buffers, autosave
+and build tag files. <a href="#threads">Threads and locks</a> explains how
+they share buffers safely.
+
+<a name="design"></a>
+<h2>High-level design</h2>
+
+<p>
+Five classes explain most of j.
+
+<dl>
+<dt><code>Frame</code></dt>
+<dd>A top-level window (a <code>JFrame</code>). It holds a status bar, an
+    optional sidebar, a toolbar, and an <code>EditorPane</code> that
+    arranges one or more editors.</dd>
+
+<dt><code>Editor</code></dt>
+<dd>One pane inside a frame, showing one buffer. Despite its name, it is
+    not the application: there is one <code>Editor</code> for each pane,
+    and splitting a window adds another. Commands with "window" in their
+    names, such as <code>splitWindow</code> and <code>otherWindow</code>,
+    work on editors.</dd>
+
+<dt><code>Display</code></dt>
+<dd>The Swing component that paints an editor's text, gutter and caret.
+    Each editor has exactly one.</dd>
+
+<dt><code>Buffer</code></dt>
+<dd>The text of one file, or of something shown like a file: a directory
+    listing, a man page, a git status. A buffer does not belong to an
+    editor. Several editors can show the same buffer, each with its own
+    caret and scroll position.</dd>
+
+<dt><code>Mode</code></dt>
+<dd>What a buffer does because of its language: colors, indentation, key
+    bindings, comments, tags. There is one object for each mode, shared by
+    every buffer in that mode.</dd>
+</dl>
+
+<p>
+How they fit together:
+
+<pre>
+Frame                one top-level window
+ ├── StatusBar, Sidebar, toolbar
+ ╰── EditorPane      the split layout
+      ├── Editor     one pane
+      │    ├── Display      paints the text
+      │    ├── Dispatcher   turns keys and clicks into commands
+      │    ╰── its buffer, dot and mark, and a View for each buffer
+      ╰── Editor ...
+
+Buffer               one open file
+ ├── Line &lt;-&gt; Line &lt;-&gt; Line ...   a doubly linked list
+ ├── Mode            shared by all buffers in that mode
+ ├── Formatter       made by the mode, one for each buffer
+ ╰── File            the file's name and encoding
+</pre>
+
+<p>
+At run time, work flows in one direction:
+
+<pre>
+key press -&gt; Dispatcher -&gt; Editor.handleJEvent() -&gt; KeyMap -&gt; Command
+          -&gt; the command changes Lines in a Buffer
+          -&gt; the changed lines are marked dirty in each Editor showing it
+          -&gt; each Display repaints its dirty lines, colored by the Formatter
+</pre>
+
+<p>
+Terms used in the code with a specific meaning:
+
+<dl>
+<dt><b>dot</b></dt>
+<dd>The caret position. <code>Editor.getDot()</code> returns it.</dd>
+
+<dt><b>mark</b></dt>
+<dd>The other end of the selection. When the mark is null, nothing is
+    selected.</dd>
+
+<dt><code>Position</code></dt>
+<dd>A place in a buffer: a <code>Line</code> and an offset into that
+    line's text. The offset counts characters. A column is different: it
+    is where a character appears once tabs are expanded.
+    <code>Editor.moveDotToCol()</code> moves the dot to a column.</dd>
+
+<dt><code>Region</code></dt>
+<dd>The text between two positions.</dd>
+
+<dt><code>View</code></dt>
+<dd>What an editor remembers about a buffer: the dot, the mark, the top
+    line and the horizontal scroll. When you switch back to a buffer, its
+    view puts you where you were.</dd>
+
+<dt><b>current editor</b></dt>
+<dd>The editor you are typing in. <code>Editor.currentEditor()</code>
+    returns it.</dd>
+
+<dt><b>paired editor</b></dt>
+<dd>TBD</code>
+
+<dt><code>WindowLayout</code></dt>
+<dd>TBD</code>
+</dl>
+
+<a name="classes"></a>
+<h2>Key classes</h2>
+
+<table border="1" cellpadding="4" cellspacing="0">
+<tr>
+    <th align="left">Class</th>
+    <th align="left">Purpose</th>
+</tr>
+<tr>
+    <td><code>Startup</code></td>
+    <td>Starts j: the command line, preferences, extensions, the first
+        window.</td>
+</tr>
+<tr>
+    <td><code>Editor</code></td>
+    <td>One pane: its buffer, dot and mark, and running commands. Its
+        static methods hold global state: <code>currentEditor()</code>,
+        <code>getBufferList()</code> and <code>preferences()</code>.</td>
+</tr>
+<tr>
+    <td><code>Frame</code>, <code>EditorPane</code></td>
+    <td>A top-level window, and the split layout of its editors.</td>
+</tr>
+<tr>
+    <td><code>Display</code></td>
+    <td>Paints text, gutter and caret, and scrolls.</td>
+</tr>
+<tr>
+    <td><code>Dispatcher</code>, <code>JEvent</code></td>
+    <td>Receives an editor's key and mouse events and passes them to the
+        editor as <code>JEvent</code>s.</td>
+</tr>
+<tr>
+    <td><code>View</code></td>
+    <td>The saved dot, mark and scroll position of a buffer in an
+        editor.</td>
+</tr>
+<tr>
+    <td><code>Buffer</code>, <code>SystemBuffer</code></td>
+    <td>An open file: its lines, mode, undo history and locks.
+        <code>Buffer</code> extends <code>SystemBuffer</code>, which turns
+        bytes into lines and back.</td>
+</tr>
+<tr>
+    <td><code>BufferList</code></td>
+    <td>All open buffers.</td>
+</tr>
+<tr>
+    <td><code>Line</code>, <code>AbstractLine</code>,
+        <code>TextLine</code></td>
+    <td>One line of a buffer.</td>
+</tr>
+<tr>
+    <td><code>Position</code>, <code>Region</code></td>
+    <td>A place in a buffer, and the text between two places.</td>
+</tr>
+<tr>
+    <td><code>Mode</code>, <code>AbstractMode</code></td>
+    <td>The mode interface, and the base class most modes extend.</td>
+</tr>
+<tr>
+    <td><code>ModeList</code>, <code>BuiltinModes</code></td>
+    <td>Every known mode, and the descriptions of the built-in ones.</td>
+</tr>
+<tr>
+    <td><code>Formatter</code>, <code>LineSegmentList</code>,
+        <code>FormatTable</code></td>
+    <td>Split a line into colored segments, and turn format numbers into
+        colors.</td>
+</tr>
+<tr>
+    <td><code>SyntaxIterator</code></td>
+    <td>Walks text with comments and strings hidden, for bracket
+        matching.</td>
+</tr>
+<tr>
+    <td><code>Tagger</code>, <code>Tag</code>,
+        <code>TagFileManager</code></td>
+    <td>Find definitions in a buffer, and keep tag files for
+        directories.</td>
+</tr>
+<tr>
+    <td><code>File</code></td>
+    <td>A file name, local or remote (FTP, HTTP, SSH), and its encoding.
+        Not <code>java.io.File</code>.</td>
+</tr>
+<tr>
+    <td><code>FileHistory</code></td>
+    <td>Remembers each file's encoding, mode and buffer properties.</td>
+</tr>
+<tr>
+    <td><code>EncodingDetector</code></td>
+    <td>Guesses the encoding of a file.</td>
+</tr>
+<tr>
+    <td><code>Preferences</code>, <code>Property</code></td>
+    <td>The <code>prefs</code> file, and every setting with its
+        default.</td>
+</tr>
+<tr>
+    <td><code>CommandTable</code>, <code>Command</code></td>
+    <td>Command names, and the code they run.</td>
+</tr>
+<tr>
+    <td><code>KeyMap</code></td>
+    <td>Key bindings, global or for one mode.</td>
+</tr>
+<tr>
+    <td><code>InputHandler</code></td>
+    <td>Modal input. <code>vim/VimInputHandler</code> implements it.</td>
+</tr>
+<tr>
+    <td><code>IdleThread</code></td>
+    <td>Work done when you stop typing: parsing, autosave, saving the
+        session.</td>
+</tr>
+<tr>
+    <td><code>Autosave</code></td>
+    <td>Autosave files and recovery after a crash.</td>
+</tr>
+<tr>
+    <td><code>Session</code></td>
+    <td>Saves and restores the set of open buffers.</td>
+</tr>
+<tr>
+    <td><code>Directories</code></td>
+    <td>Where configuration, state and cache files live.</td>
+</tr>
+<tr>
+    <td><code>extension/Extensions</code></td>
+    <td>Loads extensions.</td>
+</tr>
+<tr>
+    <td><code>util/Utilities</code></td>
+    <td>Helpers used everywhere, such as <code>detab()</code> and
+        <code>makeBackup()</code>.</td>
+</tr>
+</table>
+
+<a name="editors"></a>
+<h2>Editors, frames and displays</h2>
+
+<h3>Creating and splitting</h3>
+
+<p>
+<code>new Editor(frame)</code> creates the editor's <code>Display</code>
+and <code>Dispatcher</code>. If <code>frame</code> is null, the editor
+also creates a new <code>Frame</code> to live in; that is how the first
+window is made at startup.
+
+<p>
+A frame's <code>EditorPane</code>, a SwingX
+<code>JXMultiSplitPane</code>, holds its editors.
+<code>splitWindow</code> runs <code>Frame.splitWindow()</code>, which
+saves the current editor's view, creates a second <code>Editor</code> in
+the same frame, and calls <code>EditorPane.split()</code>.
+<code>vsplitWindow</code> splits side by side. <code>unsplitWindow</code>,
+<code>otherWindow</code> and <code>killWindow</code> are the other
+commands that work on panes.
+
+<p>
+The frame also owns the <code>StatusBar</code> along the bottom and an
+optional <code>Sidebar</code>. The sidebar shows the buffer list at the
+top and, at the bottom, a navigation panel supplied by the mode, such as
+the list of tags.
+
+<h3>What an editor holds</h3>
+
+<p>
+An editor's state is its current <code>buffer</code>, the
+<code>dot</code> and <code>mark</code>, and the selection. When you
+switch to another buffer, <code>Editor.activate()</code>:
+
+<ol>
+<li>calls <code>initialize()</code> on the new buffer if it has not been
+    initialized; this picks its mode;</li>
+<li>calls <code>deactivate()</code>, which autosaves the old buffer and
+    saves its view;</li>
+<li>calls <code>load()</code> if the new buffer's text has not been read
+    yet;</li>
+<li>calls <code>bufferActivated()</code>, which restores the new buffer's
+    view and asks the display to reframe and repaint.</li>
+</ol>
+
+<p>
+Each editor keeps a map of views, one for each buffer it has shown. When
+an editor shows a buffer for the first time, it uses the view that the
+buffer saved last, from any editor, so a buffer opened in a second pane
+starts where the first pane left it. A view also stores line numbers, so
+it still works after the buffer is reloaded and all of its
+<code>Line</code> objects are replaced (<code>View.invalidate()</code> and
+<code>View.resolve()</code>).
+
+<h3>The current editor</h3>
+
+<p>
+<code>Editor.currentEditor()</code> reads a static field.
+<code>Dispatcher</code> sets it, with <code>Editor.setCurrentEditor()</code>,
+when an editor receives a key press or a click. Commands receive the
+editor they run in as an argument; use that argument rather than
+<code>currentEditor()</code> when you can. <code>setCurrentEditor()</code>
+synchronizes only the change of the field and runs its hooks outside the
+lock, so Lisp code can call it from another thread.
+
+<h3>The display</h3>
+
+<p>
+<code>Display</code> keeps the viewport: <code>topLine</code> (the first
+line shown), <code>pixelsAboveTopLine</code> (j scrolls by pixels, so the
+top line can be partly hidden), <code>shift</code> (how many columns the
+text is scrolled to the left) and <code>caretCol</code>.
+
+<p>
+The display does not repaint everything after each change. Code that
+changes a line tells the editors about it: <code>editor.update(line)</code>
+marks the line dirty in one editor, and
+<code>Editor.updateInAllEditors(buffer, line)</code> marks it in every
+editor showing the buffer (without the <code>buffer</code> argument, the
+current editor's buffer). Dirty lines collect in the display's
+<code>changedLines</code>. Changing a line's text does not mark it dirty
+by itself.
+
+<p>
+Two flags, set with <code>display.setUpdateFlag()</code>, ask for more:
+<code>REFRAME</code> scrolls so that the dot is visible, and
+<code>REPAINT</code> repaints the whole display.
+
+<p>
+After every command, <code>Editor.updateDisplay()</code> calls
+<code>reframe()</code>, then <code>display.endCommand()</code>, then
+<code>display.repaintChangedLines()</code>, then updates the scroll bars
+and the status bar. <code>repaintChangedLines()</code> paints only the
+dirty lines, unless <code>REPAINT</code> is set; then it asks Swing to
+repaint the whole component.
+
+<p>
+With <code>smoothScrolling</code> on (the default), scrolling is
+animated. Before a key command runs, <code>Dispatcher</code> calls
+<code>display.beginCommand()</code>, which records the buffer, its
+modification count and the top line. <code>endCommand()</code> compares
+them with their values after the command. If the command moved the view
+in the same buffer without changing the text, <code>SmoothScroller</code>
+animates the move with an 8 ms timer. Moves shorter than two lines are not
+animated.
+
+<a name="keystroke"></a>
+<h2>From a key press to the screen</h2>
+
+<p>
+This is what happens when you type a letter.
+
+<ol>
+<li>Swing sends a <code>KeyEvent</code> to the <code>Display</code>, whose
+    key listener is the editor's <code>Dispatcher</code>.
+    <code>Dispatcher.keyPressed()</code> makes this editor the current
+    editor and calls <code>dispatch()</code>.</li>
+
+<li><code>dispatchKeyPressed()</code> ignores keys that are only
+    modifiers, such as Shift, calls <code>display.beginCommand()</code>,
+    and wraps the key in a <code>JEvent</code>: an event type
+    (<code>KEY_PRESSED</code>), a key code, a character and modifiers. The
+    character typed arrives separately, as a <code>KEY_TYPED</code>
+    event.</li>
+
+<li><code>Editor.handleJEvent()</code> offers the event to these, in order,
+    and stops at the first that takes it:
+    <ol>
+    <li>the <code>insertKeyText</code> command, if it is waiting for a key
+        (it inserts the key's name);</li>
+    <li>a popup at the caret (<code>CaretPopup</code>), if one is
+        showing;</li>
+    <li>the modal <code>InputHandler</code>, if there is one. With
+        <code>editMode=vim</code> it is a <code>VimInputHandler</code>. It
+        can consume the key, pass it on to the key maps, or defer it;</li>
+    <li>the key maps.</li>
+    </ol></li>
+
+<li>If a prefix key is pending (a key bound to another key map), j looks in
+    that key map. Otherwise it looks in the buffer's mode key map, then in
+    the global key map. If the binding is itself a <code>KeyMap</code>, the
+    key is a prefix: <code>beginSequence()</code> remembers it and shows it
+    in the status bar, and the next key is looked up in that map.</li>
+
+<li>If the binding is a command name, <code>Editor.execute()</code> finds
+    the <code>Command</code> in <code>CommandTable</code> and calls
+    <code>Command.run(editor, argument)</code>.</li>
+
+<li>If nothing is bound and the key typed a printable character,
+    <code>Dispatcher.dispatchKeyTyped()</code> inserts it. Tab goes to
+    <code>IndentCommands.insertTab()</code>. Other characters go to
+    <code>EditCommands.insertNormalChar()</code>, which deals with
+    replacing a selection, electric characters and wrapping, and then
+    calls <code>Editor.insertChar()</code>.</li>
+
+<li><code>Editor.insertChar()</code> takes the buffer's write lock,
+    records undo, builds the line's new text, calls <code>setText()</code>
+    on the line, moves the dot, and calls <code>buffer.modified()</code>.
+    Then it calls <code>updateInAllEditors()</code>, which marks the line
+    dirty in every editor showing the buffer.</li>
+
+<li><code>Dispatcher.eventHandled()</code> calls
+    <code>updateDisplay()</code> on this editor, which repaints the dirty
+    line, and repaints dirty lines in the other editors that show the same
+    buffer. Then it runs the hooks that follow a command.</li>
+</ol>
+
+<p>
+Mouse clicks go the same way. <code>Dispatcher.mousePressed()</code>
+turns the button into a pseudo-key such as <code>VK_MOUSE_1</code> and
+passes it to <code>handleJEvent()</code>, so mouse buttons are bound in
+key maps like keys. The global key map binds <code>VK_MOUSE_1</code>
+to <code>mouseMoveDotToPoint</code>, which calls
+<code>Display.moveCaretToPoint()</code>: <code>lineFromY()</code> finds
+the line under the pointer, and the x coordinate gives the column.
+
+<a name="lines"></a>
+<h2>The line model</h2>
+
+<p>
+A buffer's text is a doubly linked list of <code>Line</code> objects. Get
+the first one with <code>buffer.getFirstLine()</code>, and move with
+<code>line.next()</code> and <code>line.previous()</code>. Each line holds
+its own text as a <code>String</code>, without the line separator.
+
+<p>
+<code>Line</code> is an interface. <code>AbstractLine</code> implements the
+links, the line numbers and hiding; <code>TextLine</code> adds the text. A
+<code>TextLine</code> has these fields:
+
+<dl>
+<dt><code>text</code></dt>
+<dd>The current text.</dd>
+
+<dt><code>originalText</code></dt>
+<dd>The text the line had when the file was loaded, kept from the first
+    change on; null if the line has not changed. If you edit a line back to
+    its original text, <code>setText()</code> clears it again.</dd>
+
+<dt><code>bits</code></dt>
+<dd><code>NEW</code> for a line inserted since the file was loaded, and
+    <code>SAVED</code> for a changed line that has been saved since its
+    last change. The change marks in the gutter come from these bits and
+    from <code>originalText</code>.</dd>
+
+<dt><code>flags</code></dt>
+<dd>Belongs to the formatter: the state the line starts in, such as
+    "inside a block comment". See <a href="#formatting">Formatting and
+    painting</a>.</dd>
+</dl>
+
+<p>
+Each line caches its line number. Inserting or deleting lines makes the
+numbers stale; <code>Buffer.renumber()</code> recomputes them, and
+<code>Dispatcher</code> calls it after a command when needed. Each line
+also remembers its line number as of the last load or save
+(<code>renumberOriginal()</code>).
+
+<p>
+Folding hides lines. <code>hide()</code> and <code>unhide()</code> count,
+so nested folds work: a line is hidden while its count is above zero.
+<code>nextVisible()</code> and <code>previousVisible()</code> skip hidden
+lines, and the display walks the buffer with <code>nextVisible()</code>.
+
+<p>
+Buffers that are not plain files use other kinds of lines:
+
+<table border="1" cellpadding="4" cellspacing="0">
+<tr>
+    <th align="left">Class</th>
+    <th align="left">Purpose</th>
+</tr>
+<tr>
+    <td><code>mode/binary/BinaryLine</code></td>
+    <td>Binary files: 16 bytes per line, shown as an offset, hex and
+        ASCII.</td>
+</tr>
+<tr>
+    <td><code>mode/image/ImageLine</code></td>
+    <td>A strip of an image, with its own height.</td>
+</tr>
+<tr>
+    <td><code>mode/man/ManLine</code></td>
+    <td>Man pages; backspace overstrikes are removed for display.</td>
+</tr>
+<tr>
+    <td><code>mode/web/WebLine</code></td>
+    <td>The HTML viewer; holds the segments of the rendered line.</td>
+</tr>
+<tr>
+    <td><code>mode/dir/DirectoryLine</code></td>
+    <td>An entry in a directory listing.</td>
+</tr>
+<tr>
+    <td><code>vcs/status/StatusLine</code>,
+        <code>vcs/log/LogLine</code></td>
+    <td>Rows of the version control status and log buffers.</td>
+</tr>
+<tr>
+    <td><code>OccurrenceLine</code>, <code>TagLine</code></td>
+    <td>Rows of lists of occurrences and tags.</td>
+</tr>
+</table>
+
+<p>
+The first four implement <code>Line</code> through
+<code>AbstractLine</code>. The rest are subclasses of
+<code>TextLine</code> that carry the object behind the row:
+<code>DirectoryLine</code> holds a <code>DirectoryEntry</code>,
+<code>TagLine</code> a <code>Tag</code>, and <code>OccurrenceLine</code>
+the <code>Line</code> it was found on.
+
+<h3>Changing text</h3>
+
+<p>
+Text changes at two levels.
+
+<ul>
+<li><code>Buffer.insertString(pos, s)</code>,
+    <code>Buffer.insertLineSeparator(pos)</code> and
+    <code>Region.delete()</code> work at a <code>Position</code> and call
+    <code>modified()</code>. <code>insertString()</code> and
+    <code>Region.delete()</code> take the buffer's write lock themselves;
+    <code>insertLineSeparator()</code> expects its caller to hold it, as
+    <code>EditCommands.insertLineSeparator()</code> does.</li>
+<li><code>Editor.insertChar(c)</code> and
+    <code>Editor.insertString(s)</code> work at the dot. They also record
+    undo, move the dot, and mark the changed lines dirty.</li>
+</ul>
+
+<p>
+<code>Line.setText()</code> on its own does none of this. If you call it
+directly, do what <code>Editor.insertChar()</code> does: take the write
+lock, add an undo record, call <code>buffer.modified()</code>, and call
+<code>updateInAllEditors()</code> for the line.
+
+<p>
+<code>Buffer.modified()</code> increments the buffer's modification count
+(a buffer is modified when the count differs from the count at the last
+save), marks the buffer as needing to be parsed again, and records the
+dot in <code>ChangeList</code>, which implements vim's change list
+(<code>g;</code> and <code>g,</code>).
+
+<h3>Undo</h3>
+
+<p>
+Before changing text, editing code adds an undo record holding a copy of
+what will change: <code>UndoInsertString</code>, <code>UndoLineEdit</code>,
+<code>UndoDeleteRegion</code>, <code>UndoInsertLineSeparator</code> and
+others. They are Swing <code>UndoableEdit</code>s, kept in the buffer's
+<code>UndoManager</code>, a subclass of Swing's. A command that makes
+several changes groups them with <code>beginCompoundEdit()</code> and
+<code>endCompoundEdit()</code>, so that one undo reverses the whole
+command. Successive <code>UndoLineEdit</code>s on the same line are merged
+into one.
+
+<a name="formatting"></a>
+<h2>Formatting and painting</h2>
+
+<p>
+Every buffer has a <code>Formatter</code>, which its mode creates with
+<code>mode.getFormatter(buffer)</code>. A formatter has two jobs.
+
+<dl>
+<dt><code>parseBuffer()</code></dt>
+<dd>Walks the whole buffer and stores in each line's <code>flags</code>
+    the state that line starts in: inside a block comment, inside a
+    string, or neither. This lets a single line be colored correctly on
+    its own. It returns true if any flags changed, which means lines need
+    repainting.</dd>
+
+<dt><code>formatLine(line)</code></dt>
+<dd>Splits one line into a <code>LineSegmentList</code>: a list of
+    segments, each with some text and a format number, such as the number
+    for comments or for keywords. It starts in the state stored in the
+    line's flags.</dd>
+</dl>
+
+<p>
+<code>parseBuffer()</code> runs right after a buffer is loaded, after
+<code>Editor.insertString()</code>, and before indenting, including the
+indenting of pasted text. Otherwise, <code>IdleThread</code> runs it once
+you have stopped typing for half a second. A buffer knows it needs parsing
+because <code>modified()</code> sets its <code>needsParsing</code> flag.
+
+<p>
+Two details matter when you write a formatter:
+
+<ul>
+<li><code>formatLine()</code> usually returns the same
+    <code>LineSegmentList</code> object every time, refilled. The display
+    copies from it at once; if you keep a result, copy it before the next
+    call.</li>
+<li>Formatters expand tabs before they split the line
+    (<code>Formatter.getDetabbedText()</code>), so the segments together
+    spell the line as it appears on the screen.</li>
+</ul>
+
+<h3>From format numbers to colors</h3>
+
+<p>
+A format number means nothing until the formatter's
+<code>FormatTable</code> gives it a name. This is Scheme's:
+
+<pre>
+@Override
+public FormatTable getFormatTable() {
+    if (formatTable == null) {
+        formatTable = new FormatTable("SchemeMode");
+        formatTable.addEntryFromPrefs(SCHEME_FORMAT_TEXT, "text");
+        formatTable.addEntryFromPrefs(SCHEME_FORMAT_COMMENT, "comment");
+        formatTable.addEntryFromPrefs(SCHEME_FORMAT_STRING, "string");
+        formatTable.addEntryFromPrefs(SCHEME_FORMAT_KEYWORD, "keyword");
+        formatTable.addEntryFromPrefs(SCHEME_FORMAT_FUNCTION, "function");
+        formatTable.addEntryFromPrefs(SCHEME_FORMAT_NUMBER, "number");
+    }
+    return formatTable;
+}
+</pre>
+
+<p>
+The color for a name is looked up in the preferences, most specific
+first: <code>SchemeMode.color.keyword</code>, then
+<code>color.keyword</code>, then the built-in default. A name with no color
+of its own, set or built in, can be linked to another name
+(<code>SchemeMode.link.keyword</code> or <code>link.keyword</code>), and
+then takes that name's color.
+
+<p>
+A theme is a properties file of such settings. <code>Preferences</code>
+reads the <code>theme</code> setting from the <code>prefs</code> file,
+loads that theme, and lays the rest of <code>prefs</code> on top, so your
+own settings win. <code>DefaultTheme</code> holds the built-in colors, in
+light and dark variants. Extensions can supply colors for their modes with
+a <code>ThemeProvider</code>.
+
+<h3>Strings and comments</h3>
+
+<p>
+Electric pairs need to know whether a position is in a string or a
+comment. Ask the mode:
+<code>mode.lexicalContext(buffer, pos)</code> returns a
+<code>LexicalContext</code>: <code>NEUTRAL</code> for ordinary code,
+<code>STRING</code>, <code>COMMENT</code>, or <code>OPAQUE</code> for text
+that is neither but where brackets should not pair, such as a Markdown
+code span or inactive C code. Electric pairs work only in
+<code>NEUTRAL</code> text. The mode passes the question on to the
+formatter's <code>lexicalContextAt(line, offset)</code>, which answers it
+with a cursor: see <a href="#cursor">Parsing lines with a cursor</a>.
+<code>isInQuote()</code> and <code>isInComment()</code> ask the same
+question with a yes or no answer.
+
+<p>
+<code>SyntaxIterator</code> walks text one character at a time
+(<code>nextChar()</code>, <code>prevChar()</code>) with comments and
+strings masked out (<code>hideSyntacticWhitespace()</code>), so that
+bracket matching ignores the brackets inside them.
+
+<a name="cursor"></a>
+<h3>Parsing lines with a cursor</h3>
+
+<p>
+A formatter has to know where its language's strings and comments are in
+four places:
+
+<ul>
+<li><code>parseBuffer()</code> needs the state at the end of each line, to
+    store in the next line's flags;</li>
+<li><code>lexicalContextAt(line, offset)</code> needs the context at one
+    offset, usually the caret's;</li>
+<li><code>lexicalContexts(line, end)</code> needs the context at every
+    offset of a line, for callers such as electric pairs that look at many
+    offsets on one line;</li>
+<li>the mode's <code>SyntaxIterator</code> needs to know which characters
+    to hide from bracket matching.</li>
+</ul>
+
+<p>
+Four separate scanners could disagree, so the formatter keeps one
+<em>cursor</em>: a class that knows the language's rules for strings,
+comments and escapes, and walks a single line. In Scheme, all four use it.
+<code>CSSFormatter</code>, <code>JavaFormatter</code>,
+<code>LispFormatter</code>, <code>MarkdownFormatter</code>,
+<code>PropertiesFormatter</code>, <code>PythonFormatter</code>,
+<code>ShellScriptFormatter</code> and <code>XmlFormatter</code> each have
+one too, a nested class named <code>Cursor</code>.
+
+<p>
+The walking machinery is in <code>LexicalCursor</code>. It holds the
+line's <code>text</code>, its length (<code>limit</code>), the offset to
+stop at (<code>upto</code>), an optional array to fill (<code>out</code>)
+and the position (<code>i</code>). A subclass adds the language's state and
+a <code>run()</code> method. The same <code>run()</code> answers two kinds
+of question:
+
+<dl>
+<dt>A point query</dt>
+<dd><code>out</code> is null. The walk stops at <code>upto</code> and
+    returns the context there.</dd>
+
+<dt>A bulk query</dt>
+<dd><code>out</code> has a slot for every offset from 0 to
+    <code>upto</code>, and the walk records the context at each one.</dd>
+</dl>
+
+<p>
+The context at an offset is the state after reading the line up to that
+offset, starting from the state the line begins in
+(<code>line.flags()</code>). It describes the gap before the character at
+that offset, not the character itself. Offset 0 is the line's entering
+state, and once a closing quote has been read, the context is
+<code>NEUTRAL</code> again. A caret between the characters of a token two
+or more characters long keeps the context from before the token: between
+the characters of an opening <code>#|</code> it is still outside the
+comment, and between those of a closing <code>|#</code> it is still inside.
+<code>inside(len, ctx)</code> implements that rule. Called where a token
+starts, it reports whether a point query's offset falls inside the token;
+in a bulk query it fills those offsets with <code>ctx</code> instead.
+
+<p>
+This is Scheme's cursor, less its class comment:
+
+<pre>
+static final class Cursor extends LexicalCursor {
+    private int state;
+    int endState;
+    long steps;
+
+    Cursor(Line line, int enteringState, int upto, LexicalContext[] out) {
+        super(line, upto, out);
+        this.state = enteringState;
+    }
+
+    LexicalContext run() {
+        while (i &lt;= upto) {
+            final LexicalContext ctx = toContext(state);
+            if (out != null)
+                out[i] = ctx;
+            if (i == upto) {
+                endState = state;
+                return ctx;
+            }
+            steps++;
+            final char c = text.charAt(i);
+            // Comment first: no escapes inside a block comment, so a
+            // backslash can't hide the |# closer (#| \|# closes at |#).
+            if (state == STATE_COMMENT) {
+                if (c == '|' &amp;&amp; i &lt; limit - 1 &amp;&amp; text.charAt(i + 1) == '#') {
+                    if (inside(2, ctx)) {
+                        endState = state;
+                        return ctx;
+                    }
+                    i += 2;
+                    state = STATE_NEUTRAL;
+                } else
+                    ++i;
+                continue;
+            }
+            // Outside a comment, \ escapes the next char: \" doesn't
+            // open a string, \; doesn't start a comment.
+            if (c == '\\' &amp;&amp; i &lt; limit - 1) {
+                if (inside(2, ctx)) {
+                    endState = state;
+                    return ctx;
+                }
+                i += 2;
+                continue;
+            }
+            if (state == STATE_QUOTE) {
+                if (c == '"')
+                    state = STATE_NEUTRAL;
+                ++i;
+                continue;
+            }
+            // Neutral.
+            if (c == '"') {
+                state = STATE_QUOTE;
+                ++i;
+                continue;
+            }
+            if (c == ';') {
+                // The caret on the ';' is before the comment; after it,
+                // COMMENT. It doesn't carry, so endState stays NEUTRAL.
+                if (out != null)
+                    for (int j = i + 1; j &lt;= upto; j++)
+                        out[j] = LexicalContext.COMMENT;
+                endState = STATE_NEUTRAL;
+                return LexicalContext.COMMENT;
+            }
+            if (c == '#' &amp;&amp; i &lt; limit - 1 &amp;&amp; text.charAt(i + 1) == '|') {
+                if (inside(2, ctx)) {
+                    endState = state;
+                    return ctx;
+                }
+                state = STATE_COMMENT;
+                i += 2;
+                continue;
+            }
+            ++i;
+        }
+        endState = state;
+        return toContext(state);
+    }
+}
+
+private static LexicalContext toContext(int state) {
+    if (state == STATE_COMMENT)
+        return LexicalContext.COMMENT;
+    if (state == STATE_QUOTE)
+        return LexicalContext.STRING;
+    return LexicalContext.NEUTRAL;
+}
+</pre>
+
+<p>
+How it works:
+
+<ul>
+<li>At each position the loop first records the context
+    (<code>out[i] = ctx</code>), then stops if it has reached
+    <code>upto</code>. That is how one loop serves both kinds of
+    query.</li>
+<li>The order of the tests carries the language's rules. Inside a block
+    comment only <code>|#</code> matters, so a backslash there can't hide
+    the end of the comment. Outside one, a backslash escapes the next
+    character, so <code>\"</code> doesn't start a string.</li>
+<li>Before stepping over a two-character token (<code>#|</code>,
+    <code>|#</code> or an escape), the loop calls
+    <code>inside(2, ctx)</code>, which answers a point query that lands
+    between the two characters.</li>
+<li>A line comment ends the walk, and a bulk query fills the rest of the
+    line with <code>COMMENT</code>. <code>endState</code> stays
+    <code>NEUTRAL</code>, because a line comment ends with its line, while
+    a block comment or a string carries on to the next.</li>
+<li><code>endState</code> is the state after the walk.
+    <code>parseBuffer()</code> stores it in the next line's flags.</li>
+<li><code>steps</code> counts the walk's advances, so that a test can check
+    that a bulk query reads the line once and that a point query stops at
+    its offset.</li>
+</ul>
+
+<p>
+<code>parseBuffer()</code> walks the buffer from the top. It runs the
+cursor over each line, starting from the state the line before ended in,
+stores that state in the line's flags, and reports whether any flags
+changed:
+
+<pre>
+@Override
+public boolean parseBuffer() {
+    int state = STATE_NEUTRAL;
+    Line line = buffer.getFirstLine();
+    boolean changed = false;
+    while (line != null) {
+        int oldflags = line.flags();
+        if (state != oldflags) {
+            line.setFlags(state);
+            changed = true;
+        }
+        // The cursor is the single source of transitions; parseBuffer
+        // takes the carried comment/quote bits from endState instead of
+        // a second copy of the rules. Both a string and a block comment
+        // carry across lines, so neither bit is cleared between lines.
+        Cursor cursor = new Cursor(line, state, line.length(), null);
+        cursor.run();
+        state = cursor.endState;
+        line = line.next();
+    }
+    buffer.setNeedsParsing(false);
+    return changed;
+}
+</pre>
+
+<p>
+The two lexical queries start the cursor in the state that
+<code>parseBuffer()</code> stored for the line. <code>scanSteps</code>
+adds up the cursor's steps for <code>SchemeLexicalCursorTest</code>:
+
+<pre>
+@Override
+public Optional&lt;LexicalContext&gt; lexicalContextAt(Line line, int offset) {
+    final int upto = Math.min(offset, line.length());
+    Cursor cursor = new Cursor(line, line.flags(), upto, null);
+    LexicalContext ctx = cursor.run();
+    scanSteps += cursor.steps;
+    return Optional.of(ctx);
+}
+
+@Override
+public Optional&lt;LexicalContext[]&gt; lexicalContexts(Line line, int end) {
+    final int upto = Math.min(end, line.length());
+    final LexicalContext[] out = new LexicalContext[upto + 1];
+    Cursor cursor = new Cursor(line, line.flags(), upto, out);
+    cursor.run();
+    scanSteps += cursor.steps;
+    return Optional.of(out);
+}
+</pre>
+
+<p>
+Some rules for these queries:
+
+<ul>
+<li>The offset is a character offset into the line's text, not a screen
+    column. The cursor reads <code>line.getText()</code>, tabs and all,
+    while <code>formatLine()</code> works on the text with tabs
+    expanded.</li>
+<li>The flags must be current. <code>Mode.lexicalContext()</code> calls
+    <code>buffer.refreshParse()</code> first, so that an edit just made
+    can't leave a line starting in the wrong state.</li>
+<li>A cursor keeps all its state in itself, and never changes the fields
+    that <code>formatLine()</code> uses.</li>
+<li>Return <code>Optional.empty()</code> only when the formatter can't
+    answer. <code>NEUTRAL</code> is an answer.</li>
+</ul>
+
+<p>
+<code>SchemeSyntaxIterator</code> uses the cursor too. Its
+<code>hideSyntacticWhitespace()</code> runs a bulk query over the whole
+line and blanks what it finds: comment characters become spaces and string
+characters become <code>X</code>, so that bracket matching never sees a
+bracket inside them. When the iterator starts inside a string, as vim's
+<code>%</code> can, it leaves strings as they are.
+
+<p>
+The flags are an <code>int</code>. Their low byte (<code>STATE_MASK</code>)
+holds the state, and a formatter may use the higher bits for anything else
+the next line needs. Python's keeps the prefix of a triple-quoted string
+there (raw, bytes, f-string), so that the string's later lines are read the
+same way. State that matters only within a line stays in the cursor's own
+fields.
+
+<p>
+Scheme's tests show what to check: <code>SchemeCarriedStateTest</code>
+(strings and block comments that span lines, and a line comment that
+doesn't), <code>SchemeLexicalCursorTest</code> (a bulk query reads the line
+once, and a point query stops at its offset) and
+<code>CursorHighlightAgreementTest</code>. The last one matters because the
+cursor and <code>formatLine()</code> are two separate loops over the same
+text. It uses <code>CursorHighlightAgreement</code>, in
+<code>test/src/org/armedbear/j/</code>, to check that the cursor's contexts
+agree with the colors on every comment and string.
+
+<h3>Painting a line</h3>
+
+<p>
+<code>Display.paintComponent()</code> takes the buffer's read lock and
+paints each visible line, starting at <code>topLine</code>.
+<code>repaintChangedLines()</code> paints single lines through
+<code>paintLine()</code>. Either way, a line is painted in this order:
+
+<ol>
+<li>The background: the highlight of the current line, and the change
+    marks in the gutter (or version control signs, when there are
+    any).</li>
+<li><code>formatLine()</code> asks the formatter for the segments and
+    copies them into two arrays: <code>textArray</code>, the characters,
+    and <code>formatArray</code>, a format number for each column. It
+    starts at the horizontal scroll position.</li>
+<li>Backgrounds within the text: search matches, then the selection or,
+    when nothing is selected, the matching bracket.</li>
+<li>The gutter: fold markers, line numbers, and any extra gutter
+    columns.</li>
+<li><code>drawText()</code> draws runs of columns that share a format, as
+    glyph vectors in the run's color and style. A run is split at the
+    caret, so that a ligature never hides it.</li>
+<li>Whitespace marks, end-of-line marks and line rules.</li>
+</ol>
+
+<p>
+After the last line, <code>drawCaret()</code> draws the caret. Control
+characters are drawn as Unicode control pictures: U+2400 plus the
+character's code, and U+2421 for DEL.
+
+<a name="files"></a>
+<h2>Files</h2>
+
+<p>
+j uses its own <code>File</code> class, not <code>java.io.File</code>.
+<code>File.getInstance()</code> returns a local file, or an
+<code>FtpFile</code>, <code>HttpFile</code> or <code>SshFile</code> for a
+URL. SSH goes through the external <code>ssh</code> and <code>scp</code>
+programs (<code>SshSession</code> and <code>Ssh</code>). A
+<code>File</code> also carries the encoding to use for the file.
+
+<h3>Opening a file</h3>
+
+<ol>
+<li><code>Editor.getBuffer(file)</code> returns the existing buffer if the
+    file is already open. Otherwise a directory gets a
+    <code>DirectoryBuffer</code>, and a file goes to
+    <code>Buffer.createBuffer(file)</code>.</li>
+<li><code>createBuffer()</code> handles remote files, lets extensions
+    claim the file (<code>Extensions.createBuffer()</code>), uncompresses
+    gzip files into the cache, makes an <code>ImageBuffer</code> for
+    images, and otherwise calls <code>new Buffer(file)</code>. The
+    constructor adds the buffer to the buffer list before any text is
+    read.</li>
+<li><code>editor.show(buf)</code> leads to <code>activate()</code> (see
+    <a href="#editors">Editors, frames and displays</a>):
+    <code>initialize()</code> picks the mode and formatter and applies
+    <code>FileHistory</code>, <code>load()</code> reads the text and calls
+    <code>parseBuffer()</code>, and <code>bufferActivated()</code> restores
+    the view and paints.</li>
+</ol>
+
+<p>
+The command that opens a file does not call these directly. It opens the
+file finder (<code>ProjectCommands.findFileInProject()</code>), and
+choosing a file calls <code>ProjectCommands.open()</code>, which uses
+<code>Editor.getBuffer()</code> and <code>editor.show()</code>. Files named
+on the command line go through <code>Editor.openFiles()</code>, which also
+handles <code>+linenum</code>.
+
+<h3>Reading text</h3>
+
+<p>
+<code>SystemBuffer.load()</code> decodes the bytes into lines. It chooses
+the encoding like this:
+
+<ol>
+<li>A UTF-16 byte order mark means UTF-16.</li>
+<li>Otherwise, an encoding the user asked for is used.</li>
+<li>Otherwise, if <code>detectEncoding</code> is on (the default),
+    <code>EncodingDetector</code> looks at the first 1024 bytes: a UTF-8
+    byte order mark, then valid UTF-8, then an encoding declared in the
+    text, then windows-1252 if any byte is between 0x80 and 0x9F, and
+    ISO-8859-1 otherwise.</li>
+<li>If those bytes are all ASCII and declare no encoding, the first line
+    that is not ASCII decides. If a later line turns out not to be valid
+    UTF-8, <code>notUtf8()</code> decodes the lines read so far again, in
+    the new encoding.</li>
+</ol>
+
+<p>
+<code>FileHistory</code> remembers the encoding, and whether it was
+guessed or asked for (<code>File.getEncodingGuessed()</code>). A guessed
+encoding is guessed again the next time the file is loaded; one you asked
+for is kept.
+
+<p>
+The first line separator in the file (LF, CRLF or CR) becomes the
+buffer's separator and is used when saving. A file that ends with a
+separator gets an empty last line, so that saving writes the separator
+back.
+
+<h3>Saving</h3>
+
+<p>
+For a local file, <code>Buffer.save()</code> calls
+<code>saveLocal()</code>, which calls
+<code>SystemBuffer.writeBuffer()</code>:
+
+<ul>
+<li>First it keeps a copy of the old file. If <code>patchMode</code> is
+    set to a suffix such as <code>orig</code> and
+    <code>name.orig</code> does not exist yet, it copies the original
+    there. Otherwise <code>Utilities.makeBackup()</code> copies the old
+    version to the backup directory (<code>backupDirectory</code>,
+    <code>~/backup</code> by default).</li>
+<li>On Unix, j writes the file in place, so it keeps its permissions and
+    owner. On Windows, it writes a temporary file and renames it over the
+    original.</li>
+<li>The encoding is the file's encoding if one is set, else the one it was
+    loaded with, else the default. A UTF-8 byte order mark is written back
+    if the file had one.</li>
+</ul>
+
+<p>
+After a successful save, <code>saved()</code> records the modification
+count, gives changed lines the <code>SAVED</code> bit, and deletes the
+autosave file. A plain save does not write to <code>FileHistory</code>;
+an entry is written when you change a file's mode, encoding or buffer
+properties.
+
+<h3>Autosave</h3>
+
+<p>
+When you stop typing for two seconds, <code>IdleThread</code> autosaves
+the current buffer, and switching away from a buffer autosaves it too.
+<code>Buffer.autosave()</code> writes the text, in the background, to the
+<code>autosave</code> directory under the state directory, where a
+<code>catalog</code> file maps each autosave file to its original. At
+startup, <code>Autosave.recover()</code> reads the catalog and offers to
+recover each file.
+
+<p>
+<code>Directories</code> decides where all this lives. By default on
+Linux: configuration in <code>~/.config/j</code>; state such as
+<code>files.xml</code> (the file history), <code>session.xml</code> and the
+autosave files in <code>~/.local/state/j</code>; tag files and temporary
+files in <code>~/.cache/j</code>. The XDG variables change these, and an
+existing <code>~/.j</code> takes precedence over all of them.
+<a href="filelocations.html">Where J Keeps Its Files</a> lists them all.
+
+<a name="tags"></a>
+<h2>Tags</h2>
+
+<p>
+A tag is the name and location of a definition, such as a function. There
+are two kinds:
+
+<dl>
+<dt><code>LocalTag</code></dt>
+<dd>A definition in an open buffer. The mode's <code>Tagger</code> finds
+    them by scanning the buffer, and stores them with
+    <code>buffer.setTags()</code>.</dd>
+
+<dt><code>GlobalTag</code></dt>
+<dd>A definition read from a tag file. A tag file lists the definitions
+    in all the files of one directory.</dd>
+</dl>
+
+<p>
+A <code>Tagger</code> is a <code>Runnable</code>. Its <code>run()</code>
+scans the buffer; <code>SchemeTagger</code>, for example, takes the name
+after each <code>define</code>. <code>writeTags()</code> writes the tags
+out in tag file form.
+
+<p>
+<code>TagFileManager</code> is a background thread with low priority. To
+make the tag file for a directory, <code>makeTagFile()</code> loads each
+file there that the mode accepts into a temporary
+<code>SystemBuffer</code>, runs the mode's tagger, and writes the tags to
+a file in <code>tagfiles/</code> under the cache directory. A
+<code>catalog</code> there records which tag file belongs to which
+directory and mode. A tag file is UTF-8. Its first line is the format
+version, <code>1</code>, and each further line is one tag, with fields
+separated by NUL characters. Tag files are made again when they are out
+of date, ones more than five days old are deleted, and the five tag files
+used most recently are kept in memory.
+
+<p>
+<code>findTagAtDot</code> asks the mode for the name at the dot
+(<code>getExpressionAtDot()</code>) and calls
+<code>TagCommands.findMatchingTags()</code>, which looks in these places
+in order:
+
+<ol>
+<li>the current buffer's local tags, running the tagger first if
+    needed;</li>
+<li>the tag file for the buffer's directory;</li>
+<li>the tag files for the directories in the <code>tagPath</code>
+    setting.</li>
+</ol>
+
+<p>
+To go to a global tag, j opens its file and searches for the tag's
+signature, the text of the line that defines it, rather than using a line
+number, so tags keep working after the file is edited. Taggable modes
+also get a list of the buffer's tags in the sidebar
+(<code>SidebarTagList</code>).
+
+<a name="modes"></a>
+<h2>Modes</h2>
+
+<p>
+A mode is a single object that implements <code>Mode</code>, nearly
+always by extending <code>AbstractMode</code>. Every Java buffer shares
+the one <code>JavaMode</code>, so a mode keeps no state about a particular
+buffer; that state belongs in the formatter or the buffer.
+
+<p>
+These are the main things a mode supplies. <code>AbstractMode</code> has a
+default for each.
+
+<table border="1" cellpadding="4" cellspacing="0">
+<tr>
+    <th align="left">Method</th>
+    <th align="left">Purpose</th>
+</tr>
+<tr>
+    <td><code>getFormatter(buffer)</code></td>
+    <td>Colors; see <a href="#formatting">Formatting and painting</a>.</td>
+</tr>
+<tr>
+    <td><code>setKeyMapDefaults(km)</code></td>
+    <td>The mode's key bindings. A key map supplied by an extension, or a
+        file named by a preference such as <code>JavaMode.keyMap</code>,
+        replaces them.</td>
+</tr>
+<tr>
+    <td><code>canIndent()</code>,
+        <code>getCorrectIndentation(line, buffer)</code></td>
+    <td>Automatic indentation.</td>
+</tr>
+<tr>
+    <td><code>getCommentStart()</code>, <code>getCommentEnd()</code></td>
+    <td>Commenting lines out and back in.</td>
+</tr>
+<tr>
+    <td><code>isIdentifierStart(c)</code>,
+        <code>isIdentifierPart(c)</code></td>
+    <td>Which characters make up an identifier.</td>
+</tr>
+<tr>
+    <td><code>isKeyword(s)</code></td>
+    <td>Keywords, usually read from a <code>.keywords</code> file by
+        <code>Keywords</code>.</td>
+</tr>
+<tr>
+    <td><code>isTaggable()</code>, <code>getTagger(buffer)</code></td>
+    <td>Finding definitions; see <a href="#tags">Tags</a>.</td>
+</tr>
+<tr>
+    <td><code>getSyntaxIterator(pos)</code></td>
+    <td>Bracket matching that skips strings and comments.</td>
+</tr>
+<tr>
+    <td><code>getPairs()</code></td>
+    <td>Electric pairs: typing an opening character inserts its
+        closer.</td>
+</tr>
+<tr>
+    <td><code>electricBraces()</code></td>
+    <td>Whether typing <code>{</code> or <code>}</code> reindents the line.
+        With <code>autoNewline</code> on (it is off by default), a brace
+        typed on a blank line also opens a new line. Java and similar
+        modes, Perl and Tcl turn this on.</td>
+</tr>
+</table>
+
+<p>
+A mode also sets default values for settings. Settings are
+<code>Property</code> objects, such as <code>Property.TAB_WIDTH</code>.
+When code asks a buffer for one, for example with
+<code>buffer.getIntegerProperty(Property.TAB_WIDTH)</code>, the answer
+comes from the first of these that has a value:
+
+<ol>
+<li>the buffer itself (set by a command, or remembered by
+    <code>FileHistory</code>);</li>
+<li>a mode setting in <code>prefs</code>, such as
+    <code>JavaMode.tabWidth</code>;</li>
+<li>the mode's own default, set with <code>setProperty()</code> in its
+    constructor;</li>
+<li>a global setting in <code>prefs</code>, such as
+    <code>tabWidth</code>;</li>
+<li>the default in <code>Property</code>.</li>
+</ol>
+
+<p>
+The mode's own default comes before the global setting.
+<code>DirectoryMode</code> calls
+<code>setProperty(Property.WHITESPACE_STYLE, "none")</code>, so directory
+listings show no whitespace marks whatever the global
+<code>whitespaceStyle</code> says, but a
+<code>DirectoryMode.whitespaceStyle</code> line in <code>prefs</code>
+still overrides it.
+
+<h3>How modes are registered</h3>
+
+<p>
+Every mode, built in or not, is described by a <code>ModeDescriptor</code>
+and registered in the <code>ModeList</code>. The built-in modes are listed
+in <code>BuiltinModes.modes()</code>; extensions add theirs through a
+<code>ModeProvider</code>. A mode object is not created until it is first
+needed. A descriptor has these fields:
+
+<table border="1" cellpadding="4" cellspacing="0">
+<tr>
+    <th align="left">Field</th>
+    <th align="left">Meaning</th>
+</tr>
+<tr>
+    <td><code>id</code></td>
+    <td>A number from <code>Constants</code> for a built-in mode.
+        Extensions pass 0 and are given a number from 1000 up.</td>
+</tr>
+<tr>
+    <td><code>name</code></td>
+    <td>The name users see and type, such as <code>Scheme</code>.</td>
+</tr>
+<tr>
+    <td><code>modeClass</code></td>
+    <td>The mode's class. Its simple name is the prefix of the mode's
+        settings, as in <code>SchemeMode.tabWidth</code>.</td>
+</tr>
+<tr>
+    <td><code>factory</code></td>
+    <td>Creates the mode the first time it is needed, given its id.</td>
+</tr>
+<tr>
+    <td><code>selectable</code></td>
+    <td>Whether users can choose the mode for a buffer.</td>
+</tr>
+<tr>
+    <td><code>files</code></td>
+    <td>A regular expression for the file names the mode handles, or
+        null.</td>
+</tr>
+<tr>
+    <td><code>aliases</code></td>
+    <td>Other names for the mode.</td>
+</tr>
+<tr>
+    <td><code>fenceNames</code></td>
+    <td>Languages of Markdown code fences that this mode colors.</td>
+</tr>
+</table>
+
+<h3>How a buffer gets its mode</h3>
+
+<p>
+<code>Buffer.initialize()</code> calls <code>getDefaultMode()</code>,
+which tries these in order:
+
+<ol>
+<li>The file's type, guessed from its first 4 KB by
+    <code>Utilities.getFileType()</code>. XML, shell scripts, Perl, PHP,
+    zip, binary and JPEG files get their mode this way. Gzipped files are
+    uncompressed first.</li>
+<li>An Emacs-style mode line (<code>-*- mode -*-</code>) in the first
+    line, or in the second line after a <code>#!</code> line.</li>
+<li>The file name, matched against each mode's <code>files</code>
+    expression. The match ignores case and must cover the whole name. The
+    last mode registered that matches wins, so an extension can take over
+    a file name from a built-in mode. A preference such as
+    <code>JavaMode.files</code> replaces a mode's expression.</li>
+<li>Plain text. (There are also special cases for theme files and web
+    pages.)</li>
+</ol>
+
+<p>
+Then, if <code>FileHistory</code> has an entry for the file, the mode it
+remembers replaces the guess.
+
+<a name="newmode"></a>
+<h2>Creating a new mode</h2>
+
+<p>
+You can add a mode in an extension or in core. An extension needs no
+change to core, and it is how the Scheme mode is built, so this section
+follows Scheme. The steps for core come at the end.
+
+<h3>The files</h3>
+
+<pre>
+extensions/scheme/
+    deps.edn
+    src/META-INF/services/org.armedbear.j.extension.ModeProvider
+    src/org/armedbear/j/mode/scheme/
+        SchemeModes.java            registers the mode
+        SchemeMode.java             the mode
+        SchemeMode.keywords         keywords, one per line
+        SchemeFormatter.java        colors, and where strings and comments are
+        SchemeSyntaxIterator.java   bracket matching
+        SchemeTagger.java           finds definitions
+    test/golden/sample.scm          a sample file
+    test/golden/sample.scm.golden   what j should make of it
+    test/src/org/armedbear/j/mode/scheme/   unit tests
+</pre>
+
+<h3>1. Make the directory</h3>
+
+<p>
+Create a directory under <code>extensions/</code> with a
+<code>deps.edn</code>. Scheme needs nothing beyond core, so its file only
+adds JUnit for the tests:
+
+<pre>
+;; The scheme extension: Scheme mode.
+;; It needs nothing beyond core (see ../../build.clj).
+{:paths []
+
+ :mvn/repos
+ {"central" {:url "https://repo1.maven.org/maven2/"}}
+
+ :deps {}
+
+ :aliases
+ {:test
+  {:extra-deps {org.junit.platform/junit-platform-console-standalone {:mvn/version "6.1.3"}}}}}
+</pre>
+
+<h3>2. Write the mode</h3>
+
+<p>
+The mode is a singleton with a static factory that takes the id the mode
+list assigns. This is most of <code>SchemeMode</code>:
+
+<pre>
+public final class SchemeMode extends AbstractMode implements Mode {
+    public static final String NAME = "Scheme";
+
+    private static volatile SchemeMode mode;
+
+    private SchemeMode(int id) {
+        super(id, NAME);
+        keywords = new Keywords(this);
+        setProperty(Property.INDENT_SIZE, 2);
+        setProperty(Property.HIGHLIGHT_BRACKETS, true);
+    }
+
+    /** Made once, by the mode list, which assigns its id. */
+    public static synchronized SchemeMode create(int id) {
+        if (mode == null)
+            mode = new SchemeMode(id);
+        return mode;
+    }
+
+    @Override
+    public final String getCommentStart() {
+        return "; ";
+    }
+
+    @Override
+    public final Formatter getFormatter(Buffer buffer) {
+        return new SchemeFormatter(buffer);
+    }
+
+    @Override
+    protected void setKeyMapDefaults(KeyMap km) {
+        km.mapKey(KeyEvent.VK_ENTER, 0, "newlineAndIndent");
+        km.mapKey(KeyEvent.VK_PERIOD, ALT_MASK, "findTagAtDot");
+        km.mapKey(KeyEvent.VK_L, CTRL_MASK | SHIFT_MASK, "listTags");
+    }
+
+    @Override
+    public boolean isTaggable() {
+        return true;
+    }
+
+    @Override
+    public Tagger getTagger(SystemBuffer buffer) {
+        return new SchemeTagger(buffer);
+    }
+
+    @Override
+    public SyntaxIterator getSyntaxIterator(Position pos) {
+        return new SchemeSyntaxIterator(pos);
+    }
+
+    // Not shown: validChars, getMode(), isIdentifierStart(),
+    // isIdentifierPart(), isInQuote() and isInComment().
+}
+</pre>
+
+<p>
+<code>new Keywords(this)</code> reads <code>SchemeMode.keywords</code>,
+which sits next to the class: UTF-8, one keyword per line. A line such as
+<code>#include mode/c/CMode.keywords</code> includes another file, and a
+preference with the same name, <code>SchemeMode.keywords</code>, can point
+to a file of your own instead. Scheme does no indentation, so it keeps
+<code>AbstractMode</code>'s <code>canIndent()</code>, which returns false.
+A mode that indents overrides <code>canIndent()</code> and
+<code>getCorrectIndentation()</code>.
+
+<h3>3. Write the formatter</h3>
+
+<p>
+A formatter extends <code>Formatter</code> and must implement
+<code>formatLine()</code> and <code>getFormatTable()</code>. Then give it a
+cursor, as described in <a href="#cursor">Parsing lines with a cursor</a>,
+and build the rest on that: <code>parseBuffer()</code>, if a line's colors
+can depend on earlier lines (block comments, strings that span lines);
+<code>lexicalContextAt()</code> and <code>lexicalContexts()</code>, so that
+electric pairs know where strings and comments are; and a
+<code>SyntaxIterator</code>, so that bracket matching skips them.
+
+<p>
+Inside <code>formatLine()</code>, <code>addSegment(text, format)</code>
+appends to the reusable <code>segmentList</code>, and
+<code>isKeyword()</code> checks a word against the mode's keywords. Scheme
+scans the line into segments, then colors each word as a keyword, as a
+function name (when it follows <code>define</code>), or as plain text.
+
+<h3>4. Register the mode</h3>
+
+<p>
+A <code>ModeProvider</code> returns the mode's descriptor:
+
+<pre>
+public final class SchemeModes implements ModeProvider {
+    @Override
+    public List&lt;ModeDescriptor&gt; modes() {
+        return List.of(
+            new ModeDescriptor(
+                0,
+                SchemeMode.NAME,
+                SchemeMode.class,
+                SchemeMode::create,
+                true,
+                ".+\\.sc[ehm]?|.+\\.ss",
+                List.of(),
+                List.of("scheme", "scm", "racket")
+            )
+        );
+    }
+}
+</pre>
+
+<p>
+The id is 0, so the mode list assigns one. The expression matches
+<code>.sc</code>, <code>.sce</code>, <code>.sch</code>, <code>.scm</code>
+and <code>.ss</code> files. There are no aliases, and Markdown code fences
+marked <code>scheme</code>, <code>scm</code> or <code>racket</code> are
+colored as Scheme.
+
+<p>
+Java's <code>ServiceLoader</code> finds the provider through a file named
+after the interface,
+<code>src/META-INF/services/org.armedbear.j.extension.ModeProvider</code>,
+which holds the provider's class name:
+
+<pre>
+org.armedbear.j.mode.scheme.SchemeModes
+</pre>
+
+<h3>5. Build and try it</h3>
+
+<pre>
+    $ bb extensions
+    $ bb run
+</pre>
+
+<p>
+<code>bb extensions</code> builds each directory under
+<code>extensions/</code> into <code>build/lib/extensions/</code>, where
+<code>bb run</code> finds them. Then open a file that your expression
+matches.
+
+<h3>6. Test it</h3>
+
+<p>
+Start with a golden test. Put a sample file in <code>test/golden/</code>
+under your extension, and copy <code>SchemeGoldenTest</code>, which runs
+the shared golden test code over that directory. For each sample, the test
+records the colors of each line, the indentation j would give each line,
+the tags, and the result of commenting everything out and back in, and
+compares that with the <code>.golden</code> file. Run the tests once with
+<code>GOLDEN_UPDATE=1</code> set to write the <code>.golden</code> file,
+and read it to check that it is right:
+
+<pre>
+    $ GOLDEN_UPDATE=1 bb test-extensions
+    $ bb test-extensions
+</pre>
+
+<p>
+Scheme's other tests are models for the harder parts:
+<code>SchemeCarriedStateTest</code> (strings and comments that span
+lines), <code>SchemeLexicalCursorTest</code> (the cursor reads a line
+once), <code>SchemeElectricTest</code> (electric pairs),
+<code>SchemeMatchTest</code> (bracket matching, including vim's
+<code>%</code>) and <code>CursorHighlightAgreementTest</code> (the lexical
+context agrees with the colors).
+
+<h3>A mode in core</h3>
+
+<p>
+A built-in mode uses the same descriptor with a fixed id. The Properties
+mode is the smallest complete example: four classes in
+<code>mode/properties/</code> (<code>PropertiesMode</code>,
+<code>PropertiesFormatter</code>, <code>PropertiesLexicon</code> and
+<code>PropertiesSyntaxIterator</code>).
+
+<p>
+First, add an id and a name to <code>Constants</code>, using a number no
+other mode has:
+
+<pre>
+int PROPERTIES_MODE = 34;
+String PROPERTIES_MODE_NAME = "Properties";
+</pre>
+
+<p>
+Put the classes in a new directory under <code>mode/</code>, and add a
+descriptor to <code>BuiltinModes.modes()</code>:
+
+<pre>
+new ModeDescriptor(PROPERTIES_MODE,
+        PROPERTIES_MODE_NAME,
+        PropertiesMode.class,
+        id -&gt; PropertiesMode.getMode(),
+        true,
+        "(.+\\.config)|(.+\\.co?nf)|(.+\\.cfg)|(.+\\.ini)|(.+\\.properties)|prefs",
+        List.of(),
+        List.of("properties", "ini", "conf", "cfg", "toml")),
+</pre>
+
+<p>
+Finally, add a sample and its <code>.golden</code> file to
+<code>test/golden/</code>. <code>GoldenTest</code> picks up every sample
+file there, so <code>GOLDEN_UPDATE=1 bb test GoldenTest</code> writes the
+expected output.
+
+<a name="commands"></a>
+<h2>Commands and key maps</h2>
+
+<p>
+A command is a named piece of code that runs in an editor.
+<code>CommandTable</code> maps each name, ignoring case, to a
+<code>Command</code>, and registers the core commands like this:
+
+<pre>
+add("mouseMoveDotToPoint", Editor::mouseMoveDotToPoint);
+add("splitWindow", WindowCommands::splitWindow, (e, s) -&gt; WindowCommands.splitWindow(e, s));
+</pre>
+
+<p>
+The first form takes the editor. The second also gives a version that
+takes a string argument, used when the command is run with one. Most
+commands live in classes grouped by subject: <code>EditCommands</code>,
+<code>FileCommands</code>, <code>WindowCommands</code>,
+<code>IndentCommands</code>, <code>TagCommands</code> and others.
+
+<p>
+To add a command:
+
+<ol>
+<li>Write a static method that takes an <code>Editor</code>, in the
+    commands class it belongs to.</li>
+<li>Register it in <code>CommandTable</code>.</li>
+<li>Describe it in <code>doc/commands.html</code>, then run
+    <code>bb command-summaries</code>, which writes the one-line summary
+    of each command from that page into
+    <code>command-summaries.properties</code>, where
+    <code>CommandTable</code> reads it.</li>
+<li>If it needs a key, bind it in the defaults in <code>KeyMap</code> or in
+    a mode's <code>setKeyMapDefaults()</code>.</li>
+</ol>
+
+<p>
+A <code>KeyMap</code> maps keys to commands. A key is a key code with
+modifiers, or a typed character. A binding is a command name, a
+<code>Command</code>, or another <code>KeyMap</code>, which makes the key a
+prefix. The global key map comes from an extension if one supplies it,
+otherwise from your <code>globalKeyMap</code> file, otherwise from the
+defaults in <code>KeyMap</code>. A mode's key map is chosen the same way:
+an extension's, then a file named by a preference such as
+<code>JavaMode.keyMap</code>, then the mode's
+<code>setKeyMapDefaults()</code>.
+
+<p>
+With <code>editMode=vim</code>, the editor creates a
+<code>VimInputHandler</code>. It sees keys before the key maps and has a
+key map of its own (<code>VimKeyMap</code>): the built-in table from
+<code>default-keymap.conf</code>, or instead the file named by
+<code>vimKeyMap</code>, with your vimrc applied on top. Keys it does not
+handle go on to j's key maps.
+<code>dev-docs/VIM-EDITING.md</code> has the details.
+
+<a name="extensions"></a>
+<h2>Extensions</h2>
+
+<p>
+<code>bb extensions</code> builds each directory under
+<code>extensions/</code> separately. At startup, <code>Extensions.load()</code>
+loads extensions from the directory named by the
+<code>j.extensions.dir</code> system property if it is set; otherwise from
+<code>lib/extensions</code> beside <code>j.jar</code> (or
+<code>build/lib/extensions</code> when j runs from
+<code>build/classes</code>) and from <code>extensions/</code> under your
+configuration directory. Each extension gets its own class loader, and
+Java's <code>ServiceLoader</code> finds what it provides:
+
+<ul>
+<li>a <code>ModeProvider</code> adds modes;</li>
+<li>a <code>ThemeProvider</code> supplies colors for a mode;</li>
+<li>an <code>Extension</code> is called with
+    <code>initialize(ExtensionContext)</code>, where it can register
+    commands, hooks, key maps, buffer openers, Markdown fence handlers and
+    a language client.</li>
+</ul>
+
+<p>
+Lisp is itself an extension. The <code>abcl</code> extension registers
+<code>AbclClient</code> as the <code>LanguageClient</code>. Core reaches it
+through <code>Extensions.languageClient()</code>, which returns
+<code>LanguageClient.NONE</code> until an extension registers one, and
+<code>bb check-core</code> checks that core does not depend on ABCL.
+Extensions need not be written in Java: <code>games</code> is written in
+Clojure. <code>j --no-extensions</code>, or <code>bb run-core</code>,
+starts j without any. <a href="extensions.html">Extending J</a> describes
+extensions from the user's side.
+
+<a name="threads"></a>
+<h2>Threads and locks</h2>
+
+<p>
+Swing code must run on the event dispatch thread, and in j almost
+everything does: input, commands and painting. Other threads include:
+
+<ul>
+<li><code>IdleThread</code>, which wakes every 500 ms and does work once
+    you have been idle long enough: parsing (after 500 ms), the sidebar
+    (500 ms), autosave (2 s) and saving the session (5 s);</li>
+<li><code>TagFileManager</code>, which builds tag files;</li>
+<li>the <code>Server</code>, which listens for files sent by later
+    <code>j</code> commands.</li>
+</ul>
+
+<p>
+Because these threads read buffers, each <code>Buffer</code> has a
+<code>ReentrantReadWriteLock</code>. Code that changes text holds the write
+lock, usually through <code>buffer.withWriteLock(...)</code>. Code that
+reads text off the event thread, and the display while it paints, holds
+the read lock (<code>withReadLock(...)</code>). Separately,
+<code>buffer.lock()</code> and <code>unlock()</code> take a semaphore that
+marks the buffer as in use, for long operations such as saving over
+FTP.
+
+<p>
+Some state is static, and so global: <code>Editor.currentEditor()</code>,
+<code>Editor.getBufferList()</code> and <code>Editor.preferences()</code>.
+Code on another thread that needs to change the user interface should hand
+the work to the event thread with
+<code>SwingUtilities.invokeLater()</code>.
+
+<a name="testing"></a>
+<h2>Testing a change</h2>
+
+<pre>
+    $ bb test                                  all unit tests (several minutes)
+    $ bb test EncodingDetectionTest            one class
+    $ bb test EncodingDetectionTest#method     one method
+    $ bb test --changed                        test files you changed or added
+    $ bb test-extensions                       the extensions' tests
+</pre>
+
+<p>
+Test classes live in <code>test/src/org/armedbear/j/</code>, and their
+names must end in <code>Test</code>. They run headless, so a unit test
+must not open a window. Many tests need an editor but no window;
+<code>EditorHarness</code> provides one, and sends keys through the real
+<code>Dispatcher</code> and <code>Editor.handleJEvent()</code>. The golden
+tests (<code>GoldenTest</code>, over <code>test/golden/</code>) check the
+colors, indentation, tags and commenting of sample files against saved
+output; see <a href="#newmode">Creating a new mode</a>.
+
+<p>
+For the user interface, <code>bb drive</code> runs j under Xvfb from a
+script of steps (keys, typing, commands, clicks, waits,
+<code>expect</code> checks and screenshots):
+
+<pre>
+    $ bb drive script.txt file.txt --home /tmp/home --out /tmp/shots
+</pre>
+
+<p>
+<code>bb fuzz-windows</code> drives windows and buffers with random
+operations under Xvfb, <code>bb lint</code> compiles with extra checks,
+and <code>bb fmt</code> formats changed code.
+<a href="building.html">Building the Source</a> covers building and
+running.
+
+<a name="reading"></a>
+<h2>Where to start reading</h2>
+
+<ol>
+<li><code>Startup.main()</code> and <code>openFirstFrame()</code>: how j
+    starts.</li>
+<li><code>Dispatcher.dispatchKeyPressed()</code>,
+    <code>Editor.handleJEvent()</code> and
+    <code>Editor.insertChar()</code>: a key press.</li>
+<li><code>Display.paintComponent()</code>, <code>formatLine()</code> and
+    <code>drawText()</code>: painting.</li>
+<li><code>Buffer.load()</code> and <code>SystemBuffer.load()</code>:
+    reading a file.</li>
+<li><code>mode/properties/</code>, then <code>extensions/scheme/</code>:
+    small, complete modes.</li>
+<li><code>CommandTable</code>: every command, and the method it runs.</li>
+</ol>
+
+<p>
+To watch any of these run, start j under a debugger. <code>build.clj</code>
+has a JDWP option for port 5005 in <code>debug-opts</code>, commented out
+with <code>#_</code>; remove the <code>#_</code>, and <code>bb run</code>
+listens for a debugger.
+
+<a name="topics"></a>
+<h2>Other topics</h2>
+
+<p>
+This document does not cover these parts of j yet. Each would make a
+useful section:
+
+<ul>
+<li>Sessions: <code>Session</code>, <code>session.xml</code> and named
+    sessions. Buffers are restored lazily, and window sizes are restored
+    but splits are not.</li>
+<li>Version control: <code>vcs/</code>, where <code>VcsBackend</code>
+    describes what a system can do and <code>Repositories</code> maps a
+    directory to its <code>VcsRepository</code>.</li>
+<li>Completion (<code>CompletionPopup</code>), which has no design notes
+    yet.</li>
+<li>The HTML viewer that shows this manual: <code>mode/web/</code>, with
+    <code>WebLoader</code> and <code>WebLine</code>.</li>
+<li>Buffers that run other programs: shell, SSH and compilation buffers,
+    and <code>jpty</code>.</li>
+<li>The Java debugger in <code>jdb/</code>.</li>
+<li>The sidebar.</li>
+<li>Lisp: <code>LanguageClient</code> and the <code>abcl</code>
+    extension.</li>
+</ul>
+
+<p>
+Some features have design notes in <code>dev-docs/</code>: folding
+(<code>FOLDING.md</code>), virtual text (<code>VIRTUAL-TEXT.md</code>),
+visible whitespace (<code>VISUAL-WHITESPACE.md</code>), vim editing
+(<code>VIM-EDITING.md</code>), git (<code>GIT-TOOLING.md</code> and
+<code>VCS-SELECTIONS.md</code>), transient panels
+(<code>TRANSIENT.md</code>), the fuzzy finder
+(<code>FUZZY-FINDER.md</code>), electric pairs
+(<code>ELECTRIC-PAIRS.md</code>), theme providers
+(<code>THEME-PROVIDER.md</code>), the Java and Markdown modes
+(<code>JAVA-MODE.md</code> and <code>MARKDOWN-MODE.md</code>), and state
+files (<code>ATOMIC-STATE.md</code>).
+
+<hr>
+
+<p>
+<a href="contents.html">Top</a>
+
+</body>
+</html>
