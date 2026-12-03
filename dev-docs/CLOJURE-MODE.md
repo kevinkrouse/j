@@ -27,7 +27,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
-| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — completion, docs, eldoc and popup UX delivered | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, and pausing in a call shows its signature. Next: definition lookup. |
+| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — completion, docs, eldoc, popup UX and definition lookup delivered | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Next: macroexpansion and inspection. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
 | 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
@@ -1050,6 +1050,32 @@ merely narrate the code, restate names or duplicate nearby documentation.
   description, maps online URLs of nested classes to their local pages, and
   sends links to pages the local copy lacks (`docs/specs`, left-out modules)
   to Oracle's page for the same release.
+- **5b slice 4 — definition lookup:** `Mode.findDefinitionAtDot` makes
+  `findDefinitionAtDot`, Vim `gd` and followed definition links mode-dispatched
+  (default: the tags). Clojure source and REPL code ask the tooling session's
+  info/lookup op for the var's `file`/`line` (read-only, the documentation
+  path's namespace probe and route), then follow `path#L42`; a `jar:file:`
+  location opens the archive entry read-only through the new `jar:` followLink
+  target and `ArchiveMode.entryBuffer` (which also repaired archive entry
+  opening, broken by `Buffer.createBuffer(null)`). Unplaced or unknown names
+  fall back to the tags. `getLinkAt` stays synchronous: it returns runtime links
+  cached per buffer text revision and still-current route, else the tags', and
+  on a miss starts one background lookup per symbol (negative answers expire
+  after 10 s, as an eval can define a name without editing the buffer).
+  Following a link always asks the runtime again, so reloads never send it to a
+  stale line. Ctrl+click in Clojure buffers (`cljFollowLink`) resolves symbols
+  not hovered yet; `cljGoToDefinition` is the explicit command. Verification: fake-server tests for non-blocking hover,
+  pending dedupe, stale-revision rejection, runtime precedence, dropped
+  navigation after an edit, tag fallback and disconnected use; protocol tests
+  for top-level and nested locations; a real nREPL test for jar and loaded-file
+  vars; core tests for jar targets, shared entry buffers and mode dispatch; an
+  Xvfb drive opened `clojure.core/map` from the Clojure jar at its `defn`.
+  Paired review repaired Ctrl+click off a symbol (no tag picker or nearby
+  name), a caret just after a symbol, `!` in archive paths, the REPL
+  transcript's missing tags and the command docs; the re-review found none
+  left. Suites: core 3,471; Clojure extension 1,863 plus the new tests; the
+  games extension's pure Clojure tests fail on origin/master too (core
+  classes are not on their classpath).
 
 
 ### Phase 1 work slices

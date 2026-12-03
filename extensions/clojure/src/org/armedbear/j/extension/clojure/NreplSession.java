@@ -108,6 +108,7 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private static final List<String> DOCUMENTATION_FIELDS = List.of("ns", "name", "arglists-str", "forms-str", "doc");
+    private static final int LOCATION_TEXT_LIMIT = 4096;
 
     private static final List<String> SIGNATURE_FIELDS = List.of("name", "ns", "member", "arglists-str", "forms-str");
     private static final int SIGNATURE_TEXT_LIMIT = 1024;
@@ -657,6 +658,39 @@ public final class NreplSession implements AutoCloseable {
                 markdown.append("\n\n").append(DocMarkdown.docstring(doc));
             return new Documentation(name.contains("/") ? name : null, markdown.toString());
         });
+    }
+
+    /** Where a var is defined, as the server reports it: a path, file: or jar: URL, and its line and column. */
+    public record Definition(String name, String file, int line, int column) {}
+
+    /**
+     * The definition of symbol in namespace, from existing var metadata by the
+     * same read-only operation as documentation. Fails with Unavailable when
+     * the server knows nothing of the symbol or where it is defined.
+     */
+    public CompletionStage<Definition> definition(String expectedToolingId, String namespace, String symbol,
+            CancellationToken token) {
+        return scopedQuery(Operation.DOCUMENTATION, expectedToolingId, namespace, symbol, token).thenApply(reply -> {
+            if (reply == null)
+                throw new CancellationException();
+            Map<String, Object> data = reply.data();
+            String name = (String) data.getOrDefault("name", symbol);
+            if (data.get("ns") instanceof String ns && !ns.isBlank() && !name.contains("/"))
+                name = ns + "/" + name;
+            if (!(data.get("file") instanceof String file) || file.isBlank())
+                throw new CompletionCommands.Unavailable(data.containsKey("name")
+                        ? "No source location for " + name : "No definition found for " + symbol);
+            return new Definition(name, file, data.get("line") instanceof Integer line ? line : 0,
+                    data.get("column") instanceof Integer column ? column : 0);
+        });
+    }
+
+    // A positive line or column, as an integer or its digits; 0 for anything else.
+    private static int positive(Object value) {
+        long number = value instanceof Number n ? n.longValue() : -1;
+        if (value instanceof String text && !text.isEmpty() && text.length() <= 9 && text.chars().allMatch(Character::isDigit))
+            number = Long.parseLong(text);
+        return number > 0 && number <= Integer.MAX_VALUE ? (int) number : 0;
     }
 
     /** A Java class named in a namespace, and the Java version of the JVM it lives in. */
@@ -1355,6 +1389,13 @@ public final class NreplSession implements AutoCloseable {
                     for (String key : DOCUMENTATION_FIELDS)
                         if (info.get(key) instanceof String text)
                             item.control(key, text.length() > 65536 ? text.substring(0, 65536) + "…" : text);
+                    if (info.get("file") instanceof String file && file.length() <= LOCATION_TEXT_LIMIT)
+                        item.control("file", file);
+                    for (String key : List.of("line", "column")) {
+                        int number = positive(info.get(key));
+                        if (number > 0)
+                            item.control(key, number);
+                    }
                 } else if (item.operation == Operation.ELDOC) {
                     Map<?, ?> info = fields.get("info") instanceof Map<?, ?> nested ? nested : fields;
                     for (String key : SIGNATURE_FIELDS)

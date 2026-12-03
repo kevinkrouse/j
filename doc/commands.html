@@ -53,6 +53,8 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljEvalDefn">cljEvalDefn</a></li>
     <li><a href="commands.html#cljEvalLastExpression">cljEvalLastExpression</a></li>
     <li><a href="commands.html#cljEvalRegion">cljEvalRegion</a></li>
+    <li><a href="commands.html#cljFollowLink">cljFollowLink</a></li>
+    <li><a href="commands.html#cljGoToDefinition">cljGoToDefinition</a></li>
     <li><a href="commands.html#cljInitializeNamespace">cljInitializeNamespace</a></li>
     <li><a href="commands.html#cljInterrupt">cljInterrupt</a></li>
     <li><a href="commands.html#cljLoadFile">cljLoadFile</a></li>
@@ -931,6 +933,27 @@ Evaluates the reader form immediately before the caret.
 <a name="cljEvalRegion">cljEvalRegion</a><dl><dd>
 Evaluates the selected source exactly.
 <br><br></dl><!--<hr>-->
+
+<a name="cljFollowLink">cljFollowLink</a><dl><dd>
+Ctrl+click in Clojure buffers: follows a link under the mouse as
+<a href="#followLink">followLink</a> does, else goes to the definition of the
+symbol clicked, as <a href="#cljGoToDefinition">cljGoToDefinition</a> finds
+it, whether or not a hover has shown it as a link yet. Anywhere else it is
+no link.
+<p>
+<b>Default key mapping:</b> Ctrl+click in Clojure source and the Clojure REPL
+</dd></dl>
+
+<a name="cljGoToDefinition">cljGoToDefinition</a><dl><dd>
+Goes to the definition of the Clojure symbol under the caret, or just before
+it: where the connected runtime says its var is defined (a jar entry opens
+read-only), else where the tags say. In Clojure buffers
+<a href="#findDefinitionAtDot">findDefinitionAtDot</a> (Alt ., Vim
+<code>gd</code>) and Ctrl+click run it. See
+<a href="mode-clojure.html#definitions">Go to Definition</a>.
+<p>
+<b>Default key mapping:</b> None of its own
+</dd></dl>
 
 <a name="cljInitializeNamespace">cljInitializeNamespace</a><dl><dd>
 Initializes or retries the namespace at the caret in a Clojure source file.
@@ -2277,9 +2300,11 @@ each with its file, line and text. Typing narrows the list.
 <a name="findDefinitionAtDot">findDefinitionAtDot</a><dl><dd>
 <p>
 Goes to the definition of the name at the caret. It reads the name exactly as the mode
-does, from the buffer's tags and tag files.
+does, from the buffer's tags and tag files; a mode with a runtime of its own,
+as Clojure's, asks it first (see <a href="#cljGoToDefinition">cljGoToDefinition</a>).
 <p>
-<b>Default key mapping:</b> <code>gd</code> in vim edit mode
+<b>Default key mapping:</b> <code>gd</code> in vim edit mode; Alt . in Clojure
+source and the Clojure REPL
 <p>
 <b>See also:</b> <a href="commands.html#findTagAtDot">findTagAtDot</a>,
 <a href="commands.html#findTag">findTag</a>
@@ -2669,13 +2694,17 @@ to the class's source, found through the imports, the package and
 those parameter types; in a mode with tags, as Java, C, Lisp and Perl
 are, an identifier whose definition the tags know, as
 <a href="#findTagAtDot">findTagAtDot</a> finds it, but not a declaration's
-own name; in web buffers, the page's links. A target is:
+own name, followed as <a href="#findDefinitionAtDot">findDefinitionAtDot</a>
+goes there (in Clojure, the connected runtime first); in web buffers, the
+page's links. A target is:
 <ul>
 <li><code>#heading</code>: the heading in this file whose GitHub-style
     anchor it is (lower case, punctuation dropped, spaces as hyphens;
     <code>-1</code>, <code>-2</code> for repeats);
 <li>a path, relative to the file's directory or absolute: that file, at
     its <code>#heading</code> or <code>#L42</code> line if it has one;
+<li><code>jar:file:</code><i>archive</i><code>!/</code><i>entry</i>: that
+    entry of a zip or jar archive, read-only, at its line if it has one;
 <li>a URL, <code>https:</code>, <code>mailto:</code> and so on: opened in
     the <a href="preferences.html#browser">browser</a> if one is set, else
     the desktop's.

@@ -134,6 +134,27 @@ public class RealNreplTest {
     }
 
     @Test
+    void definitionsPlaceJarAndLoadedFileVars(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        String tooling = session.sessionId(Role.TOOLING).orElseThrow();
+        var map = value(session.definition(tooling, "user", "map", active));
+        assertEquals("clojure.core/map", map.name());
+        assertTrue(map.file().startsWith("jar:file:") && map.file().endsWith("!/clojure/core.clj"), map.file());
+        assertTrue(map.line() > 0);
+        String target = ClojureDefinitions.target(map.file(), map.line());
+        assertTrue(target.startsWith("jar:file:") && target.endsWith("!/clojure/core.clj#L" + map.line()), target);
+
+        java.nio.file.Path source = java.nio.file.Files.writeString(dir.resolve("defs.clj"),
+                "(ns app.defs)\n\n(defn here [] 1)\n");
+        assertFalse(value(eval(Role.USER, "(load-file \"" + source.toString().replace("\\", "\\\\") + "\")", null)).error());
+        var here = value(session.definition(tooling, "user", "app.defs/here", active));
+        assertEquals("app.defs/here", here.name());
+        assertEquals(3, here.line());
+        assertEquals(org.armedbear.j.FollowLink.fileTarget(org.armedbear.j.File.getInstance(source.toString()), "L3"),
+                ClojureDefinitions.target(here.file(), here.line()));
+        assertThrows(ExecutionException.class, () -> value(session.definition(tooling, "user", "absent-var", active)));
+    }
+
+    @Test
     void qualifiedPrefixesListAliasPublicsAndOnlyPublicClassStatics() throws Exception {
         String tooling = session.sessionId(Role.TOOLING).orElseThrow();
         assertFalse(value(eval(Role.USER, "(require '[clojure.string :as str])", "user")).error());

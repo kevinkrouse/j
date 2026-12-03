@@ -360,7 +360,7 @@ public class Buffer extends SystemBuffer {
             } else
                 fileType = FILETYPE_BINARY; // Something went wrong.
         }
-        if (fileType == FILETYPE_JPEG || Editor.getModeList().modeAccepts(IMAGE_MODE, file.getName())) {
+        if (fileType == FILETYPE_JPEG || file != null && Editor.getModeList().modeAccepts(IMAGE_MODE, file.getName())) {
             Buffer buffer = ImageBuffer.createImageBuffer(file, cache, listing);
             if (buffer != null) {
                 buffer.setFileType(fileType);
@@ -374,7 +374,7 @@ public class Buffer extends SystemBuffer {
         buffer.setCache(cache);
         buffer.setListing(listing);
         buffer.setCompression(compression);
-        if (file.isLocal() && !file.isFile())
+        if (file != null && file.isLocal() && !file.isFile())
             buffer.setNewFile(true);
         return buffer;
     }

@@ -96,76 +96,62 @@ public final class ArchiveMode extends AbstractMode implements Mode {
             if (compression != null && compression.getType() == COMPRESSION_ZIP)
                 source = "[from " + compression.getEntryName() + " " + compression.getSource() + "]";
         }
+        if (name.endsWith("/")) {
+            editor.status(name + " is a directory");
+            return;
+        }
+        File toBeLoaded = buffer.getCache() != null ? buffer.getCache() : buffer.getFile();
+        Buffer buf = entryBuffer(toBeLoaded, name, source);
+        if (buf != null) {
+            editor.makeNext(buf);
+            editor.activate(buf);
+        }
+    }
+
+    /**
+     * The buffer showing entry name of a zip or jar archive, read-only: the
+     * one there is, else a new one. Null when the archive has no such file.
+     */
+    public static Buffer entryBuffer(File archive, String name) {
+        return entryBuffer(archive, name, "[from " + archive.netPath() + "]");
+    }
+
+    private static Buffer entryBuffer(File archive, String name, String source) {
         String title = name + " " + source;
         for (Buffer maybe : Editor.getBufferList()) {
-            if (title.equals(maybe.getTitle())) {
-                editor.makeNext(maybe);
-                editor.activate(maybe);
-                return;
-            }
+            if (title.equals(maybe.getTitle()))
+                return maybe;
         }
-        File toBeLoaded = null;
-        if (buffer.getCache() != null)
-            toBeLoaded = buffer.getCache();
-        else
-            toBeLoaded = buffer.getFile();
-        ZipInputStream in = null;
-        try {
-            in = new ZipInputStream(toBeLoaded.getInputStream());
+        try (ZipInputStream in = new ZipInputStream(archive.getInputStream())) {
             ZipEntry zipEntry;
             while ((zipEntry = in.getNextEntry()) != null) {
-                if (zipEntry.getName().equals(name)) {
-                    if (zipEntry.isDirectory()) {
-                        editor.status(name + " is a directory");
-                    } else {
-                        Buffer buf = null;
-                        File cache = cacheEntry(in);
-                        // First see if it's an image...
-                        if (Editor.getModeList().modeAccepts(IMAGE_MODE, name))
-                            buf = ImageBuffer.createImageBuffer(null, cache, null);
-                        if (buf != null) {
-                            buf.setCompression(
-                                new Compression(
-                                    COMPRESSION_ZIP,
-                                    zipEntry,
-                                    source
-                                )
-                            );
-                            buf.setTitle(title);
-                        } else {
-                            buf = Buffer.createBuffer(null);
-                            //buf = new Buffer();
-                            //buf.type = Buffer.TYPE_NORMAL; // Default (may be changed later).
-                            //buf.initializeUndo();
-                            buf.setCache(cache);
-                            buf.setCompression(
-                                new Compression(
-                                    COMPRESSION_ZIP,
-                                    zipEntry,
-                                    source
-                                )
-                            );
-                            buf.initialize(); // May change buffer type.
-                            buf.setTitle(title);
-                            buf.setForceReadOnly(true);
-                        }
-                        editor.makeNext(buf);
-                        editor.activate(buf);
-                    }
-                    break;
+                if (!zipEntry.getName().equals(name))
+                    continue;
+                if (zipEntry.isDirectory())
+                    return null;
+                Buffer buf = null;
+                File cache = cacheEntry(in);
+                // First see if it's an image...
+                if (Editor.getModeList().modeAccepts(IMAGE_MODE, name))
+                    buf = ImageBuffer.createImageBuffer(null, cache, null);
+                if (buf != null) {
+                    buf.setCompression(new Compression(COMPRESSION_ZIP, zipEntry, source));
+                    buf.setTitle(title);
+                } else {
+                    buf = Buffer.createBuffer(null);
+                    buf.setCache(cache);
+                    buf.setCompression(new Compression(COMPRESSION_ZIP, zipEntry, source));
+                    buf.initialize(); // May change buffer type.
+                    buf.setTitle(title);
+                    buf.setForceReadOnly(true);
                 }
+                return buf;
             }
         }
         catch (IOException | RuntimeException e) {
             Log.error(e);
         }
-        try {
-            if (in != null)
-                in.close();
-        }
-        catch (IOException e) {
-            Log.error(e);
-        }
+        return null;
     }
 
     private static File cacheEntry(ZipInputStream in) {

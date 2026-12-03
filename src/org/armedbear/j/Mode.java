@@ -49,6 +49,15 @@ public interface Mode extends Folds {
         editor.status("No symbol documentation provider for " + getDisplayName());
     }
 
+    /**
+     * Goes to the definition of the name at the caret: findDefinitionAtDot,
+     * gd and a followed definition link. By default where the tags say; a
+     * mode with a runtime of its own may ask it first.
+     */
+    default void findDefinitionAtDot(Editor editor) {
+        TagCommands.findDefinitionAtDot(editor);
+    }
+
     /** Whether this mode advertises in-buffer completion in its menu. */
     default boolean supportsCompletions() {
         return false;

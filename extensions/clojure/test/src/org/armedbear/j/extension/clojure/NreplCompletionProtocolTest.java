@@ -115,6 +115,40 @@ public class NreplCompletionProtocolTest {
     }
 
     @Test
+    void definitionsReadTopLevelAndNestedLocationsAndRefuseUnplacedVars() throws Exception {
+        for (String op : List.of("cider/info", "info", "lookup")) {
+            try (FakeNreplServer server = new FakeNreplServer()) {
+                var ops = new java.util.HashSet<>(server.operations);
+                ops.add(op);
+                server.operations = Set.copyOf(ops);
+                server.answerEvals = true;
+                try (var session = connected(server, null)) {
+                    var found = session.definition(TOOLING, "user", "m/map", ACTIVE);
+                    var request = server.next(op);
+                    assertEquals(TOOLING, request.get("session"));
+                    Map<String, Object> location = Map.of("name", "map", "ns", "clojure.core",
+                            "file", "jar:file:/m2/clojure.jar!/clojure/core.clj", "line", 2770L, "column", 1L);
+                    // Bare lookup nests the metadata under info; the others stream it at the top level.
+                    server.send(FakeNreplServer.reply(request, op.equals("lookup") ? Map.of("info", location) : location));
+                    server.send(FakeNreplServer.reply(request, Map.of("status", List.of("done"))));
+                    assertEquals(new NreplSession.Definition("clojure.core/map",
+                                    "jar:file:/m2/clojure.jar!/clojure/core.clj", 2770, 1),
+                            found.toCompletableFuture().get(5, TimeUnit.SECONDS));
+
+                    var unplaced = session.definition(TOOLING, "user", "defined-at-the-repl", ACTIVE);
+                    var second = server.next(op);
+                    server.send(FakeNreplServer.reply(second, Map.of("name", "defined-at-the-repl", "ns", "user",
+                            "line", "nope", "status", List.of("done"))));
+                    var error = assertThrows(ExecutionException.class,
+                            () -> unplaced.toCompletableFuture().get(5, TimeUnit.SECONDS));
+                    assertInstanceOf(CompletionCommands.Unavailable.class, error.getCause());
+                    assertEquals("No source location for user/defined-at-the-repl", error.getCause().getMessage());
+                }
+            }
+        }
+    }
+
+    @Test
     void signaturesUseTheAdvertisedEldocSchemaAndToolingSession() throws Exception {
         for (String op : List.of("cider/eldoc", "eldoc")) {
             try (FakeNreplServer server = new FakeNreplServer()) {

@@ -37,6 +37,7 @@ public final class ClojureMenus {
             menu.add(editor, "Newline", 'N', "replNewline",
                     editor.getBuffer() instanceof ClojureReplBuffer repl && repl.hasLiveInput());
         }
+        menu.add(editor, "Go to Definition", 'G', "cljGoToDefinition", source || connected);
         menu.add(editor, "Interrupt", 'I', "cljInterrupt", connected);
         menu.addSeparator();
         menu.add(editor, "Show REPL", 'P', "cljShowRepl", attached);

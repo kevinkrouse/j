@@ -28,6 +28,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.armedbear.j.mode.archive.ArchiveMode;
 import org.armedbear.j.mode.web.WebBuffer;
 import org.armedbear.j.util.Utilities;
 
@@ -41,6 +42,8 @@ import org.armedbear.j.util.Utilities;
  * <li>a path, relative to the buffer's directory or absolute, with an
  *     anchor or not: opened, and at the anchor;
  * <li>"file#L42": opened at line 42;
+ * <li>"jar:file:ARCHIVE!/ENTRY", with an anchor or not: the entry of a
+ *     zip or jar archive, read-only, at the anchor;
  * <li>http:, https:, mailto: and the like: in the browser preference's
  *     browser, the desktop's if it is unset (BrowseFile.openUrl).
  * </ul>
@@ -116,6 +119,18 @@ public final class FollowLink {
     }
 
     /**
+     * A target for followLink that is an entry of a zip or jar archive, at an
+     * anchor or not, its paths escaped as fileTarget escapes one, and '!' in
+     * the archive's too, so the first "!/" ends it.
+     */
+    public static String jarTarget(File archive, String entry, String anchor) {
+        final String target = "jar:file:"
+            + archive.canonicalPath().replace("%", "%25").replace("#", "%23").replace("!", "%21")
+            + "!/" + entry.replace("%", "%25").replace("#", "%23");
+        return anchor != null ? target + "#" + anchor : target;
+    }
+
+    /**
      * The identifier at pos as a link to its definition, if the buffer's
      * mode is taggable and a tag for it is somewhere other than here: in
      * the buffer, or the tag files of its directory and tag path. Not the
@@ -175,7 +190,7 @@ public final class FollowLink {
         else if (link.getTarget() == null)
             editor.status(link.getProblem());
         else if (link.isDefinition())
-            TagCommands.findDefinitionAtDot(editor);
+            editor.getMode().findDefinitionAtDot(editor);
         else
             follow(editor, link.getTarget());
     }
@@ -185,6 +200,10 @@ public final class FollowLink {
         target = target.trim();
         if (editor.getBuffer().follow(editor, target))
             return;
+        if (target.startsWith("jar:")) {
+            followEntry(editor, target);
+            return;
+        }
         if (SCHEME.matcher(target).find() && !target.startsWith("file:")) {
             browser.accept(target);
             editor.status("Opening " + target);
@@ -209,6 +228,36 @@ public final class FollowLink {
                 return;
             }
         }
+        go(editor, buffer, anchor);
+    }
+
+    // "jar:file:ARCHIVE!/ENTRY#anchor", as jarTarget writes it: the entry, read-only.
+    private static void followEntry(Editor editor, String target) {
+        final int hash = target.indexOf('#');
+        final String location = hash < 0 ? target : target.substring(0, hash);
+        final String anchor = hash < 0 ? null : decode(target.substring(hash + 1));
+        final int bang = location.indexOf("!/");
+        if (!location.startsWith("jar:file:") || bang < 0) {
+            editor.status("Can't open " + target);
+            return;
+        }
+        final String path = decode(location.substring("jar:file:".length(), bang));
+        final String entry = decode(location.substring(bang + 2));
+        final File archive = File.getInstance(path);
+        if (archive == null || !archive.isFile()) {
+            editor.status("No such file: " + path);
+            return;
+        }
+        final Buffer buffer = ArchiveMode.entryBuffer(archive, entry);
+        if (buffer == null) {
+            editor.status("No " + entry + " in " + path);
+            return;
+        }
+        go(editor, buffer, anchor);
+    }
+
+    // A jump to buffer, at its anchor if there is one.
+    private static void go(Editor editor, Buffer buffer, String anchor) {
         editor.recordJump();
         if (buffer != editor.getBuffer()) {
             // Activating it loads it, and only then does it have a mode to

@@ -42,6 +42,15 @@ final class ClojureIdentifiers {
         return span == null ? null : new Position(line, span.start());
     }
 
+    /** The start of the symbol at offset, which the runtime can resolve: not a keyword or %arg. */
+    static Position symbolStart(Line line, int offset) {
+        if (line == null)
+            return null;
+        ClojureLineScanner.Span span = spanAt(line.getText(), line.flags(), offset);
+        return span == null || span.role() != ClojureTokenRole.SYMBOL && span.role() != ClojureTokenRole.QUALIFIED_SYMBOL
+                ? null : new Position(line, span.start());
+    }
+
     static String nearbyIdentifier(Line line, int offset) {
         if (line == null)
             return null;

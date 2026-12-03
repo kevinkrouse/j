@@ -230,7 +230,7 @@ public class CommandTable {
             add("findCharInLineBackward", null, (e, s) -> CaretCommands.findCharInLineBackward(s));
             add("findAction", ProjectCommands::findAction);
             add("findBookmark", Finders::findBookmark);
-            add("findDefinitionAtDot", TagCommands::findDefinitionAtDot);
+            add("findDefinitionAtDot", e -> e.getMode().findDefinitionAtDot(e));
             add("findFileInProject", ProjectCommands::findFileInProject);
             add("findFirstOccurrence", SearchCommands::findFirstOccurrence);
             add("findMatchingChar", CaretCommands::findMatchingPair);

@@ -27,6 +27,7 @@ import org.armedbear.j.CompletionCandidate;
 import org.armedbear.j.CompletionRequest;
 import org.armedbear.j.CancellationToken;
 import org.armedbear.j.Editor;
+import org.armedbear.j.FollowLink;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Line;
@@ -38,6 +39,7 @@ import org.armedbear.j.Property;
 import org.armedbear.j.ReadlineCommands;
 import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SyntaxIterator;
+import org.armedbear.j.TextLink;
 import org.armedbear.j.extension.clojure.ClojureCommands;
 import org.armedbear.j.extension.clojure.ClojureCompletionContext;
 import org.armedbear.j.extension.clojure.ClojureCompletions;
@@ -89,6 +91,18 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     @Override
     public void showDocumentationAtPoint(Editor editor) {
         org.armedbear.j.extension.clojure.ClojureDocumentation.show(editor);
+    }
+
+    @Override
+    public void findDefinitionAtDot(Editor editor) {
+        org.armedbear.j.extension.clojure.ClojureDefinitions.goTo(editor);
+    }
+
+    /** A URL, else where the runtime placed the symbol in live input. */
+    @Override
+    public TextLink getLinkAt(Editor editor, Position pos) {
+        TextLink url = FollowLink.urlAt(pos.getLine().getText(), pos.getOffset());
+        return url != null ? url : ClojureMode.runtimeLinkAt(editor, pos);
     }
 
     @Override
@@ -180,6 +194,8 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         km.mapKey(java.awt.event.KeyEvent.VK_C, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
                 "replInterrupt");
         km.mapKey(java.awt.event.KeyEvent.VK_ESCAPE, 0, "shellEscape");
+        km.mapKey(java.awt.event.KeyEvent.VK_PERIOD, java.awt.event.KeyEvent.ALT_MASK, "findDefinitionAtDot");
+        km.mapKey(org.armedbear.j.Constants.VK_MOUSE_1, java.awt.event.KeyEvent.CTRL_MASK, "cljFollowLink");
     }
 
     @Override

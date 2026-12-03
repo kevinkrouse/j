@@ -28,8 +28,9 @@ Clojure mode recognizes <code>.clj</code>, <code>.cljs</code> and
 <code>.cljc</code> files without a runtime connection. Tab at the beginning of a
 line and Enter use reader-aware indentation; Indent Region prepares one model
 for the selection. Indentation preserves the contents of multiline strings and
-regular expressions. Alt Period finds local or project tags; Ctrl T opens the
-tag picker, and Ctrl Shift L lists local tags. Generate project tags with
+regular expressions. Alt Period goes to a symbol's definition (the connected
+runtime first, else the tags; see <a href="#definitions">Go to Definition</a>);
+Ctrl T opens the tag picker, and Ctrl Shift L lists local tags. Generate project tags with
 <code>makeTagFile</code>. Multimethod entries include their dispatch values.
 Files ending in <code>.edn</code> use a separate
 <a href="mode-edn.html">EDN mode</a> with data-only highlighting and indentation.
@@ -126,6 +127,27 @@ In connected Clojure source and live REPL code, pause inside a call to see
 its argument lists in the status bar. The hint follows the innermost call
 and does not replace command messages. If the namespace or signature is
 unavailable, no hint is shown; moving the caret never initializes a namespace.
+
+<h3><a name="definitions">Go to Definition</a></h3>
+<p>
+With the caret on a symbol, press <b>Alt .</b>, <code>gd</code> in Vim
+normal mode, or run
+<a href="commands.html#cljGoToDefinition">cljGoToDefinition</a> (also on the
+Clojure menu). In connected Clojure source and live REPL code the tooling
+session says where the symbol's var is defined, in its namespace, and j opens
+that file at the line. A definition inside a jar, as
+<code>clojure.core/map</code> is, opens the jar's entry read-only. When the
+runtime cannot place the symbol, or there is no connection, the
+<a href="commands.html#findTagAtDot">tags</a> are used instead. Looking up a
+definition never loads a file or initializes a namespace.
+<p>
+Hold Ctrl over a symbol to see it as a link once the runtime has placed it:
+the first hover asks in the background, and the link shows after that while
+the buffer's text and the session stay the same. Ctrl+click
+(<a href="commands.html#cljFollowLink">cljFollowLink</a>) goes to any
+symbol's definition, shown as a link yet or not, and always looks it up
+again, so a definition a reload has moved is found where it is now.
+<a href="commands.html#jumpBack">jumpBack</a> returns.
 
 <h3><a name="expressions">Expression Motions</a></h3>
 <p>

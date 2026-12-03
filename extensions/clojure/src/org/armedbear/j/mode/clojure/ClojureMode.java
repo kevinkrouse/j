@@ -32,6 +32,7 @@ import org.armedbear.j.CompletionCandidate;
 import org.armedbear.j.CompletionRequest;
 import org.armedbear.j.Editor;
 import org.armedbear.j.Expression;
+import org.armedbear.j.FollowLink;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.GlobalTag;
 import org.armedbear.j.KeyMap;
@@ -48,6 +49,7 @@ import org.armedbear.j.SyntaxIterator;
 import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SystemBuffer;
 import org.armedbear.j.Tagger;
+import org.armedbear.j.TextLink;
 import org.armedbear.j.View;
 import org.armedbear.j.extension.clojure.ClojureDocumentation;
 
@@ -245,6 +247,35 @@ public final class ClojureMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public void findDefinitionAtDot(Editor editor) {
+        org.armedbear.j.extension.clojure.ClojureDefinitions.goTo(editor);
+    }
+
+    /** A URL, else where the runtime placed the symbol, else where the tags do. */
+    @Override
+    public TextLink getLinkAt(Editor editor, Position pos) {
+        TextLink url = FollowLink.urlAt(pos.getLine().getText(), pos.getOffset());
+        if (url != null)
+            return url;
+        TextLink runtime = runtimeLinkAt(editor, pos);
+        return runtime != null ? runtime : FollowLink.definitionAt(editor, pos);
+    }
+
+    /** The runtime's cached link for the symbol at pos; asks in the background when there is none. */
+    static TextLink runtimeLinkAt(Editor editor, Position pos) {
+        Position start = ClojureIdentifiers.symbolStart(pos.getLine(), pos.getOffset());
+        if (start == null)
+            return null;
+        String name = ClojureIdentifiers.identifier(pos.getLine(), pos.getOffset());
+        return org.armedbear.j.extension.clojure.ClojureDefinitions.cachedLink(editor, start, name);
+    }
+
+    /** Whether a symbol the runtime could resolve is at pos: not a keyword, %arg or literal. */
+    public static boolean isSymbolAt(Position pos) {
+        return pos != null && ClojureIdentifiers.symbolStart(pos.getLine(), pos.getOffset()) != null;
+    }
+
+    @Override
     public boolean supportsCompletions() {
         return true;
     }
@@ -297,7 +328,8 @@ public final class ClojureMode extends AbstractMode implements Mode {
         km.mapKey(KeyEvent.VK_TAB, 0, "tab");
         km.mapKey(KeyEvent.VK_TAB, CTRL_MASK, "insertTab");
         km.mapKey(KeyEvent.VK_ENTER, 0, "newlineAndIndent");
-        km.mapKey(KeyEvent.VK_PERIOD, ALT_MASK, "findTagAtDot");
+        km.mapKey(KeyEvent.VK_PERIOD, ALT_MASK, "findDefinitionAtDot");
+        km.mapKey(VK_MOUSE_1, CTRL_MASK, "cljFollowLink");
         km.mapKey(KeyEvent.VK_L, CTRL_MASK | SHIFT_MASK, "listTags");
     }
 
