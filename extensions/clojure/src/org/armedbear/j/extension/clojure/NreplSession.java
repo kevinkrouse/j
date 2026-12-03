@@ -848,24 +848,35 @@ public final class NreplSession implements AutoCloseable {
             return List.of();
         LinkedHashMap<String, CompletionCandidate> unique = new LinkedHashMap<>();
         for (Object item : items) {
-            String text = null, type = null, from = null;
+            String text = null, type = null;
             if (item instanceof Map<?, ?> candidate) {
                 if (candidate.get("candidate") instanceof String name)
                     text = name;
                 if (candidate.get("type") instanceof String kind)
                     type = kind;
-                if (candidate.get("ns") instanceof String namespace)
-                    from = namespace;
             } else if (item instanceof String name)
                 text = name;
             if (text == null || text.isEmpty() || text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0)
                 continue;
             if (unique.size() >= COMPLETION_ITEMS_LIMIT)
                 break;
-            String detail = type != null && !type.isEmpty() ? type : from == null ? "" : from;
-            unique.putIfAbsent(text, new CompletionCandidate(text, detail));
+            unique.putIfAbsent(text, new CompletionCandidate(text, kind(type), "nrepl"));
         }
         return List.copyOf(unique.values());
+    }
+
+    /** The sidebar's icon for nREPL's and CIDER's completion types. */
+    private static CompletionCandidate.Kind kind(String type) {
+        return switch (type == null ? "" : type) {
+            case "function", "macro", "special-form", "method", "protocol-function" -> CompletionCandidate.Kind.METHOD;
+            case "static-method" -> CompletionCandidate.Kind.STATIC_METHOD;
+            case "var", "field", "local" -> CompletionCandidate.Kind.FIELD;
+            case "static-field" -> CompletionCandidate.Kind.STATIC_FIELD;
+            case "class", "record", "type" -> CompletionCandidate.Kind.CLASS;
+            case "protocol" -> CompletionCandidate.Kind.INTERFACE;
+            case "namespace" -> CompletionCandidate.Kind.NAMESPACE;
+            default -> CompletionCandidate.Kind.NONE;
+        };
     }
 
     private static void failQuery(CompletableFuture<Reply> stage, AutoCloseable unsubscribe, Throwable failure) {

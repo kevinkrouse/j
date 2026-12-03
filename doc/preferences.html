@@ -661,6 +661,32 @@ is shown. See <a href="git.html#compare">Compare</a>.
 <b>Default value:</b> false
 </dl>
 
+<code><a name="completeAsYouType">completeAsYouType</a></code>
+<dl>
+<dd>
+If true, the <a href="commands.html#completeAtPoint">completion popup</a>
+opens by itself shortly after you type or delete a symbol character, in a
+mode that provides completion; otherwise only Ctrl Space or
+<code>completeAtPoint</code> opens it. May be set for one mode, as
+<code>ClojureMode.completeAsYouType=true</code>; the Clojure REPL follows
+Clojure mode's setting.
+<p>
+<b>Default value:</b> false
+<p>
+<b>See also:</b> <a href="#completeAsYouTypeDelay">completeAsYouTypeDelay</a>
+</dl>
+
+<code><a name="completeAsYouTypeDelay">completeAsYouTypeDelay</a></code>
+<dl>
+<dd>
+How many milliseconds after the last symbol edit
+<a href="#completeAsYouType">completeAsYouType</a> waits before asking for
+candidates. Typing again within the delay restarts it. May be set for one
+mode, as <code>ClojureMode.completeAsYouTypeDelay=400</code>.
+<p>
+<b>Default value:</b> 200
+</dl>
+
 <code><a name="conceal">conceal</a></code>
 <dl>
 <dd>

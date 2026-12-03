@@ -44,7 +44,7 @@ final class JavaCompletions {
         if (!member)
             for (String keyword : KEYWORDS)
                 if (keyword.startsWith(prefix) && !keyword.equals(prefix))
-                    found.put(keyword, new CompletionCandidate(keyword, "keyword"));
+                    found.put(keyword, new CompletionCandidate(keyword, CompletionCandidate.Kind.NONE, "keyword"));
         String source = request.source();
         int state = STATE_NEUTRAL;
         int base = 0;
@@ -84,7 +84,8 @@ final class JavaCompletions {
                 if (base + start == prefixStart)
                     continue;
                 if (identifier.startsWith(prefix) && !identifier.equals(prefix) && !KEYWORDS.contains(identifier))
-                    found.putIfAbsent(identifier, new CompletionCandidate(identifier, "buffer identifier"));
+                    found.putIfAbsent(identifier,
+                            new CompletionCandidate(identifier, CompletionCandidate.Kind.NONE, "buffer"));
             }
             base = end + 1;
         }

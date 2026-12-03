@@ -74,9 +74,17 @@ public interface Mode extends Folds {
         return CompletableFuture.completedFuture(List.of());
     }
 
-    /** Allow the completion popup to open after an ordinary prefix edit. */
+    /**
+     * Whether the completion popup opens after an ordinary prefix edit:
+     * the completeAsYouType preference, which a mode may set for itself.
+     */
     default boolean completesAsYouType() {
-        return false;
+        return supportsCompletions() && getBooleanProperty(Property.COMPLETE_AS_YOU_TYPE);
+    }
+
+    /** Milliseconds from that edit to the request: completeAsYouTypeDelay. */
+    default int completeAsYouTypeDelay() {
+        return Math.max(0, getIntegerProperty(Property.COMPLETE_AS_YOU_TYPE_DELAY));
     }
 
     /** Optional documentation for a highlighted completion, resolved off the EDT. */

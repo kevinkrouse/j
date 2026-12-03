@@ -203,6 +203,10 @@ public class CompletionTest {
         assertEquals(-1, CompletionCommands.matchRank("str/j", "str/join/other"));
         assertEquals(1, CompletionCommands.matchRank("clojure.core/", "clojure.core//"));
         assertEquals(-1, CompletionCommands.matchRank("str/jn", "str/other/join"));
+        assertArrayEquals(new int[] { 0, 1, 2, 3, 4, 7 }, CompletionCommands.matchPositions("str/jn", "str/join"));
+        assertArrayEquals(new int[] { 0, 1 }, CompletionCommands.matchPositions("fo", "format"));
+        assertArrayEquals(new int[] { 0, 3 }, CompletionCommands.matchPositions("fm", "format"));
+        assertNull(CompletionCommands.matchPositions("str/jn", "other/join"));
     }
 
     @Test

@@ -1112,11 +1112,16 @@ using the current language mode's completion provider.
 Run it from the command finder or the Mode menu. While the popup is open,
 Tab or Enter accepts, Ctrl-N and Ctrl-P select candidates, and Escape
 dismisses it. Typing or deleting prefix characters refreshes the results.
-Exact and prefix matches are listed before fuzzy (in-order) matches, and
-modes that provide documentation show it for the highlighted candidate.
 These keys keep their ordinary bindings after dismissal. Modes without a
 provider report no completions. Raw REPL input and protected transcript
 positions do not offer language completion.
+<p>
+Exact and prefix matches are listed before fuzzy (in-order) matches, with
+the matched characters marked. Each row shows the sidebar's icon for what
+the candidate names and, dimmed at the right, where it came from; modes
+that provide documentation show it for the highlighted candidate. See
+<a href="preferences.html#completeAsYouType">completeAsYouType</a> to open
+the popup while typing.
 <p>
 Java mode initially offers keywords and identifiers from the current buffer,
 excluding comments and literals. Completion is unavailable in Java comments

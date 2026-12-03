@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.armedbear.j.CancellationToken;
 import org.armedbear.j.CompletionCandidate;
+import org.armedbear.j.CompletionCandidate.Kind;
 import org.armedbear.j.CompletionCommands;
 import org.junit.jupiter.api.Test;
 
@@ -154,7 +155,8 @@ public class NreplCompletionProtocolTest {
             server.completionCandidates = List.of(candidate("my-var", "function", "clojure.core"), "my-other");
             NreplSession session = connected(server, null);
             try {
-                assertEquals(List.of(new CompletionCandidate("my-var", "function"), new CompletionCandidate("my-other")),
+                assertEquals(List.of(new CompletionCandidate("my-var", Kind.METHOD, "nrepl"),
+                        new CompletionCandidate("my-other", Kind.NONE, "nrepl")),
                         value(session.complete(TOOLING, "app.core", "my-", ACTIVE)));
                 List<Map<String, Object>> requests = drain(server);
                 assertEquals(List.of("eval", "cider/complete"), requests.stream().map(r -> r.get("op")).toList());
@@ -204,7 +206,7 @@ public class NreplCompletionProtocolTest {
             server.completionCandidates = List.of("my-var");
             NreplSession session = connected(server, null);
             try {
-                assertEquals(List.of(new CompletionCandidate("my-var")),
+                assertEquals(List.of(new CompletionCandidate("my-var", Kind.NONE, "nrepl")),
                         value(session.complete(TOOLING, "app.core", "my-", ACTIVE)));
                 List<Map<String, Object>> requests = drain(server);
                 assertEquals(List.of("eval", "completions"), requests.stream().map(r -> r.get("op")).toList());
@@ -514,7 +516,8 @@ public class NreplCompletionProtocolTest {
             NreplSession session = connected(server, null);
             try {
                 List<CompletionCandidate> found = value(session.complete(TOOLING, "app.core", "", ACTIVE));
-                assertEquals(List.of(new CompletionCandidate("b"), new CompletionCandidate("a", "function")), found,
+                assertEquals(List.of(new CompletionCandidate("b", Kind.NONE, "nrepl"),
+                        new CompletionCandidate("a", Kind.METHOD, "nrepl")), found,
                         "first-seen wins, later duplicates drop");
                 List<Object> flood = new ArrayList<>();
                 for (int i = 0; i < COMPLETION_ITEMS_LIMIT + 999; ++i)

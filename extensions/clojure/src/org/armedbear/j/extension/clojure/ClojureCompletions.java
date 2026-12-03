@@ -137,7 +137,8 @@ public final class ClojureCompletions {
                 case SYMBOL, QUALIFIED_SYMBOL, KEYWORD -> {
                     String text = item.text();
                     if (CompletionCommands.matchRank(prefix, text) >= 0)
-                        found.computeIfAbsent(text, value -> new CompletionCandidate(value, "buffer"));
+                        found.computeIfAbsent(text,
+                                value -> new CompletionCandidate(value, CompletionCandidate.Kind.NONE, "buffer"));
                 }
                 default -> { }
             }

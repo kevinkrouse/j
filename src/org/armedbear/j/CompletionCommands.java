@@ -11,6 +11,7 @@ import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -23,6 +24,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
+import javax.swing.Icon;
 import javax.swing.JLayeredPane;
 import javax.swing.JList;
 import javax.swing.JPanel;
@@ -33,6 +35,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.CancellationToken.Source;
+import org.armedbear.j.util.Icons;
 
 /** Asynchronous completion shared by language modes. */
 public final class CompletionCommands {
@@ -204,6 +207,41 @@ public final class CompletionCommands {
         return -1;
     }
 
+    /** The characters of candidate that matchRank matched, ascending; null when it doesn't match. */
+    public static int[] matchPositions(String prefix, String candidate) {
+        int rank = matchRank(prefix, candidate);
+        if (rank < 0)
+            return null;
+        int[] positions = new int[prefix.length()];
+        int i = rank == 2 ? qualifierEnd(prefix) : prefix.length();
+        for (int k = 0; k < i; k++)
+            positions[k] = k;
+        // The same greedy walk as matchRank's.
+        for (int j = i; i < prefix.length(); ) {
+            int cp = candidate.codePointAt(j);
+            int n = Character.charCount(cp);
+            if (cp == prefix.codePointAt(i))
+                for (int k = 0; k < n; k++)
+                    positions[i++] = j + k;
+            j += n;
+        }
+        return positions;
+    }
+
+    // Only drawn, by the finders' renderer: never accepted as a finder item.
+    private record Shown(CompletionCandidate candidate) implements FinderItem {
+        @Override public String matchText() { return candidate.text(); }
+        @Override public String label() { return candidate.text(); }
+        @Override public int labelOffset() { return 0; }
+        @Override public String keyText() { return candidate.source(); }
+        @Override public Icon icon() { return candidate.kind().icon(); }
+
+        @Override
+        public void accept(Editor editor, boolean otherWindow) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     private static int qualifierEnd(String symbol) {
         int slash = symbol.lastIndexOf('/');
         // A Clojure qualified symbol ending in // names the member /.
@@ -260,7 +298,7 @@ public final class CompletionCommands {
                 if (!current())
                     cancelAutomatic(editor);
             };
-            timer = new Timer(200, ignored -> open());
+            timer = new Timer(mode.completeAsYouTypeDelay(), ignored -> open());
             timer.setRepeats(false);
         }
 
@@ -374,8 +412,12 @@ public final class CompletionCommands {
                 pendingKeys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", this::dismiss);
             list.setFocusable(false);
             list.setFont(Display.getPlainFont());
-            list.setFixedCellHeight(
-                Math.max(Display.getCharHeight(), list.getFontMetrics(list.getFont()).getHeight()) + UIScale.scale(4));
+            list.setFixedCellHeight(Math.max(Display.getCharHeight(),
+                Math.max(list.getFontMetrics(list.getFont()).getHeight(), UIScale.scale(Icons.ICON_SIZE)))
+                + UIScale.scale(4));
+            FinderCellRenderer renderer = new FinderCellRenderer();
+            list.setCellRenderer((l, candidate, index, selected, focused) -> renderer.render(l,
+                new FinderItem.Row(new Shown(candidate), matchPositions(context.prefix(), candidate.text())), selected));
             list.setBackground(editor.getFormatter().getBackgroundColor());
             list.setForeground(editor.getFormatter().getColor(0));
             JScrollPane scroll = new JScrollPane(list);

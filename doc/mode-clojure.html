@@ -61,18 +61,23 @@ restrict <code>:require</code> candidates to namespaces, or infer receiver
 types. The popup refreshes as you type after Ctrl Space.
 <p>
 Matching is fuzzy: exact and prefix matches come first, then candidates
-containing the typed characters in order. Inside a qualifier only the
-member part is fuzzy, so <code>str/jn</code> finds <code>str/join</code> but
-not another namespace's <code>join</code>. While a candidate is highlighted,
-its argument lists and docstring appear beside the list; the preview never
-takes focus or changes the buffer.
+containing the typed characters in order, which are highlighted. Inside a
+qualifier only the member part is fuzzy, so <code>str/jn</code> finds
+<code>str/join</code> but not another namespace's <code>join</code>. Each
+candidate shows the sidebar's structure icon for what it names (a namespace
+uses the class icon, as in the sidebar) and, dimmed at the right, where it
+came from: <code>buffer</code> or <code>nrepl</code>. While a candidate is
+highlighted, its argument lists and docstring appear beside the list; the
+preview never takes focus or changes the buffer.
 <p>
 To open the popup without Ctrl Space, set
-<code>ClojureMode.completeAsYouType</code> to <code>true</code> in your
-preferences (default <code>false</code>). The popup then opens shortly after
-you type or delete a symbol character in source or live REPL code. It does
-not open from Vim normal-mode commands, comments, strings, raw stdin or the
-transcript, and Escape keeps it closed until the prefix changes.
+<a href="preferences.html#completeAsYouType">completeAsYouType</a> (or
+<code>ClojureMode.completeAsYouType</code>) to <code>true</code>; the REPL
+follows Clojure mode's setting.
+<a href="preferences.html#completeAsYouTypeDelay">completeAsYouTypeDelay</a>
+sets how long it waits after an edit (default 200 milliseconds). The popup
+does not open from Vim normal-mode commands, comments, strings, raw stdin or
+the transcript, and Escape keeps it closed until the prefix changes.
 
 <h3><a name="documentation">Documentation at point</a></h3>
 <p>

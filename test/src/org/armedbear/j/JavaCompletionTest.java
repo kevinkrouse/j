@@ -73,8 +73,8 @@ public class JavaCompletionTest {
         assertEquals(
             List.of("startArg", "startTask", "stateCount", "static"),
             candidates.stream().map(CompletionCandidate::text).toList());
-        assertEquals("keyword", candidates.getLast().detail());
-        assertEquals("buffer identifier", candidates.getFirst().detail());
+        assertEquals("keyword", candidates.getLast().source());
+        assertEquals("buffer", candidates.getFirst().source());
     }
 
     @Test
@@ -124,7 +124,7 @@ public class JavaCompletionTest {
             assertEquals(
                 List.of("number"),
                 candidates.stream()
-                        .filter(c -> c.detail().equals("buffer identifier"))
+                        .filter(c -> c.source().equals("buffer"))
                         .map(CompletionCandidate::text)
                         .toList(),
                 number);

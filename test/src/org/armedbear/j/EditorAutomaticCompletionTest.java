@@ -29,6 +29,7 @@ public class EditorAutomaticCompletionTest {
         final BlockingQueue<String> prefixes = new LinkedBlockingQueue<>();
         boolean enabled = true;
         boolean hold;
+        int delay = 200;
 
         TestMode() {
             super(-712, "Automatic Completion Test");
@@ -44,6 +45,11 @@ public class EditorAutomaticCompletionTest {
         @Override
         public boolean completesAsYouType() {
             return enabled;
+        }
+
+        @Override
+        public int completeAsYouTypeDelay() {
+            return delay;
         }
 
         @Override
@@ -123,6 +129,17 @@ public class EditorAutomaticCompletionTest {
             assertNull(h.editor().getCaretPopup());
             h.assertText("fo\n");
         });
+    }
+
+    @Test
+    public void requestWaitsForTheModesDelay() throws Exception {
+        mode.delay = 900;
+        SwingUtilities.invokeAndWait(() -> {
+            open(false);
+            h.keys("fo");
+        });
+        assertNull(mode.prefixes.poll(500, TimeUnit.MILLISECONDS), "opened before the delay");
+        expectRequest("fo");
     }
 
     @ParameterizedTest

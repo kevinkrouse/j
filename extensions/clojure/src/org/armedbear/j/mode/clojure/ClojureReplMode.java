@@ -94,9 +94,15 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         return true;
     }
 
+    // The REPL's code is Clojure source: it follows ClojureMode's settings.
     @Override
     public boolean completesAsYouType() {
-        return ClojureMode.completionAsYouTypeEnabled();
+        return ClojureMode.getMode().completesAsYouType();
+    }
+
+    @Override
+    public int completeAsYouTypeDelay() {
+        return ClojureMode.getMode().completeAsYouTypeDelay();
     }
 
     @Override

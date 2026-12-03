@@ -44,6 +44,8 @@ public final class Property implements Comparable<Property> {
     public static final Property CHECK_IDLE_BACKGROUND = createProperty("checkIdleBackground", 10);
     public static final Property CHECK_IDLE_FOREGROUND = createProperty("checkIdleForeground", 60);
     public static final Property CHECK_INTERVAL = createProperty("checkInterval", 60);
+    // Milliseconds after a symbol edit before completeAsYouType opens the popup.
+    public static final Property COMPLETE_AS_YOU_TYPE_DELAY = createProperty("completeAsYouTypeDelay", 200);
     public static final Property DIALOG_FONT_SIZE = createProperty("dialogFontSize", 11);
     // The most files the project finder lists.
     public static final Property FINDER_MAX_FILES = createProperty("finderMaxFiles", 100000);
@@ -99,6 +101,7 @@ public final class Property implements Comparable<Property> {
     // A comparison's sides kept level by blank rows, scrolled row for row,
     // as nvim's diff mode; else scrolled together through the changes.
     public static final Property COMPARE_ALIGN = createProperty("compareAlign", false);
+    public static final Property COMPLETE_AS_YOU_TYPE = createProperty("completeAsYouType", false);
     // What diffs ignore of whitespace to begin with: none, trailing, amount or all.
     public static final Property DIFF_IGNORE_WHITESPACE = createProperty("diffIgnoreWhitespace", "none");
     public static final Property BLINK_CARET = createProperty("blinkCaret", true);
