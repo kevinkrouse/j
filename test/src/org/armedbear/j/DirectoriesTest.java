@@ -115,6 +115,30 @@ public class DirectoriesTest {
     }
 
     @Test
+    public void migrationMovesTheOldBackupDirectoryAfterANormalRun() throws IOException {
+        // A normal run creates the new backup directory empty; that must not
+        // strand the old one when the user migrates afterwards.
+        write("backup/notes.txt", "an old backup");
+        initialize();
+
+        initialize(true);
+
+        assertFalse(Files.exists(path("backup")));
+        assertEquals("an old backup", read(".local/share/j/backup/notes.txt"));
+    }
+
+    @Test
+    public void migrationDoesNotOverwriteANonEmptyBackupDirectory() throws IOException {
+        write("backup/notes.txt", "an old backup");
+        write(".local/share/j/backup/keep.txt", "a new backup");
+
+        initialize(true);
+
+        assertEquals("a new backup", read(".local/share/j/backup/keep.txt"));
+        assertEquals("an old backup", read("backup/notes.txt"));
+    }
+
+    @Test
     public void legacyLayoutKeepsBackupsWhereTheyAlwaysWere() throws IOException {
         write(".j/prefs", "an old configuration");
         write("backup/notes.txt", "a backup");

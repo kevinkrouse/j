@@ -48,7 +48,9 @@ directory (i.e. <code>~/.local/share/j/backup</code>; see
 <p>
 
 If you are still using a <code>~/.j</code> directory, backups go to
-<code>~/backup</code>, where they always went; starting j once with
+<code>~/backup</code>, where they always went (on Windows, where the home
+directory is normally the first writable drive, that is normally
+<code>C:\backup</code>); starting j once with
 <code>--migrate-to-xdg</code> moves them along with everything else.
 
 <p>
@@ -76,8 +78,14 @@ The backup file (in the backup directory) always has the same name as the origin
 
 <p>
 
-It's a good idea to visit your backup directory occasionally and clean it out;
-there is no mechanism in j to do this automatically.
+j prunes the backup directory automatically: once an hour, while you are
+idle, it deletes backup files older than 30 days. Set the
+<code>backupExpirationDays</code> property in your
+<a href="preferences.html">preferences</a> file to change the age limit, or
+set it to 0 to keep backups forever:
+<pre>
+    backupExpirationDays=90
+</pre>
 
 </body>
 
