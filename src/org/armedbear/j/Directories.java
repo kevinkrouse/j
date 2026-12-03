@@ -32,7 +32,7 @@ import java.util.List;
  *
  * <pre>
  *   $XDG_CONFIG_HOME/j   prefs, aliases, init.lisp, extension classes
- *   $XDG_DATA_HOME/j     mail, registers, addresses, news
+ *   $XDG_DATA_HOME/j     mail, registers, addresses, news, backups
  *   $XDG_STATE_HOME/j    sessions, props, recent, files.xml, autosave, log
  *   $XDG_CACHE_HOME/j    cache, tagfiles, temp
  *   $XDG_RUNTIME_DIR/j   port, swank
@@ -65,6 +65,7 @@ public final class Directories {
     private static File mailDirectory; // ~/.local/share/j/mail
     private static File draftsFolder; // ~/.local/share/j/mail/local/drafts
     private static File registersDirectory; // ~/.local/share/j/registers
+    private static File backupDirectory; // ~/.local/share/j/backup
 
     // True when an existing ~/.j was found and every root points at it.
     private static boolean legacyLayout;
@@ -89,8 +90,7 @@ public final class Directories {
                     sb.setCharAt(0, c);
                     File dir = File.getInstance(sb.toString());
                     if (dir != null && dir.isDirectory() && dir.canWrite()) {
-                        File subdir =
-                            File.getInstance(dir, LEGACY_DIRECTORY_NAME);
+                        File subdir = File.getInstance(dir, LEGACY_DIRECTORY_NAME);
                         if (subdir != null && subdir.isDirectory())
                             userHomeDirectory = dir;
                         break;
@@ -101,15 +101,18 @@ public final class Directories {
                     userHomeDirectory = File.getInstance(System.getenv("APPDATA"));
             } else {
                 // Not Windows.
-                userHomeDirectory =
-                    File.getInstance(System.getProperty("user.home"));
+                userHomeDirectory = File.getInstance(System.getProperty("user.home"));
             }
             if (userHomeDirectory == null)
                 Startup.fatal("Use \"--home\" option to specify home directory.");
         }
         File legacy = File.getInstance(userHomeDirectory, LEGACY_DIRECTORY_NAME);
-        if (migrate && legacy != null && legacy.isDirectory())
-            migrateLegacyDirectory(legacy);
+        if (migrate) {
+            if (legacy != null && legacy.isDirectory())
+                migrateLegacyDirectory(legacy);
+            else
+                move(userHomeDirectory, HOME_ENTRIES, appDirectory(dataHome()));
+        }
         if (legacy != null && legacy.isDirectory()) {
             // An existing ~/.j takes precedence over the XDG layout, so that
             // upgrading J never moves anybody's mail or preferences. Every
@@ -121,6 +124,9 @@ public final class Directories {
             stateDirectory = configDirectory;
             cacheDirectory = configDirectory;
             runtimeDirectory = configDirectory;
+            // Backups have always gone to ~/backup, outside ~/.j; they stay
+            // there until --migrate-to-xdg moves them.
+            backupDirectory = File.getInstance(userHomeDirectory, "backup");
         } else {
             legacyLayout = false;
             configDirectory = provideDirectory(appDirectory(configHome()), true);
@@ -131,19 +137,15 @@ public final class Directories {
             // fall back on a replacement with a similar lifetime, and the
             // state directory is the closest thing J has.
             File runtimeHome = fromEnvironment("XDG_RUNTIME_DIR");
-            runtimeDirectory = runtimeHome != null
-                ? provideDirectory(appDirectory(runtimeHome))
-                : stateDirectory;
+            runtimeDirectory = runtimeHome != null ? provideDirectory(appDirectory(runtimeHome)) : stateDirectory;
         }
         // Make sure the required subdirectories exist and are writable.
-        tempDirectory =
-            provideDirectory(File.getInstance(cacheDirectory, "temp"));
-        mailDirectory =
-            provideDirectory(File.getInstance(dataDirectory, "mail"));
-        draftsFolder =
-            provideDirectory(File.getInstance(mailDirectory, "local/drafts"));
-        registersDirectory =
-            provideDirectory(File.getInstance(dataDirectory, "registers"));
+        tempDirectory = provideDirectory(File.getInstance(cacheDirectory, "temp"));
+        mailDirectory = provideDirectory(File.getInstance(dataDirectory, "mail"));
+        draftsFolder = provideDirectory(File.getInstance(mailDirectory, "local/drafts"));
+        registersDirectory = provideDirectory(File.getInstance(dataDirectory, "registers"));
+        if (!legacyLayout)
+            backupDirectory = provideDirectory(File.getInstance(dataDirectory, "backup"));
     }
 
     private static File appDirectory(File home) {
@@ -169,10 +171,7 @@ public final class Directories {
         if (dir == null && Platform.isPlatformWindows())
             dir = fromEnvironment("APPDATA");
         if (dir == null && Platform.isPlatformMacOSX())
-            dir = File.getInstance(
-                userHomeDirectory,
-                "Library/Application Support"
-            );
+            dir = File.getInstance(userHomeDirectory, "Library/Application Support");
         if (dir == null)
             dir = File.getInstance(userHomeDirectory, ".config");
         return dir;
@@ -183,10 +182,7 @@ public final class Directories {
         if (dir == null && Platform.isPlatformWindows())
             dir = fromEnvironment("APPDATA");
         if (dir == null && Platform.isPlatformMacOSX())
-            dir = File.getInstance(
-                userHomeDirectory,
-                "Library/Application Support"
-            );
+            dir = File.getInstance(userHomeDirectory, "Library/Application Support");
         if (dir == null)
             dir = File.getInstance(userHomeDirectory, ".local/share");
         return dir;
@@ -197,10 +193,7 @@ public final class Directories {
         if (dir == null && Platform.isPlatformWindows())
             dir = fromEnvironment("LOCALAPPDATA");
         if (dir == null && Platform.isPlatformMacOSX())
-            dir = File.getInstance(
-                userHomeDirectory,
-                "Library/Application Support"
-            );
+            dir = File.getInstance(userHomeDirectory, "Library/Application Support");
         if (dir == null)
             dir = File.getInstance(userHomeDirectory, ".local/state");
         return dir;
@@ -221,22 +214,18 @@ public final class Directories {
     }
 
     // What --migrate-to-xdg moves, and where to.
-    private static final String[] CONFIG_ENTRIES = {
-        "prefs", "aliases", "init.lisp"
-    };
+    private static final String[] CONFIG_ENTRIES = { "prefs", "aliases", "init.lisp" };
 
-    private static final String[] DATA_ENTRIES = {
-        "mail", "registers", "addresses", "addresses~", "news"
-    };
+    private static final String[] DATA_ENTRIES = { "mail", "registers", "addresses", "addresses~", "news" };
 
-    private static final String[] STATE_ENTRIES = {
-        "session.xml", "sessions", "props", "props~", "recent", "files.xml",
-        "autosave", "recover", "jdb"
-    };
+    // What --migrate-to-xdg moves from ~ itself: backups used to go to
+    // ~/backup, whether or not there was a ~/.j.
+    private static final String[] HOME_ENTRIES = { "backup" };
 
-    private static final String[] CACHE_ENTRIES = {
-        "cache", "tagfiles", "temp"
-    };
+    private static final String[] STATE_ENTRIES =
+            { "session.xml", "sessions", "props", "props~", "recent", "files.xml", "autosave", "recover", "jdb" };
+
+    private static final String[] CACHE_ENTRIES = { "cache", "tagfiles", "temp" };
 
     /**
      * Move ~/.j into the XDG layout. Leaves nothing behind that would be
@@ -244,27 +233,18 @@ public final class Directories {
      * moved is renamed aside rather than deleted.
      */
     private static void migrateLegacyDirectory(File legacy) {
-        System.out.println(
-            "Migrating " + legacy.canonicalPath() +
-                " to the XDG layout..."
-        );
+        System.out.println("Migrating " + legacy.canonicalPath() + " to the XDG layout...");
         int moved = 0;
         moved += move(legacy, CONFIG_ENTRIES, appDirectory(configHome()));
-        moved += move(
-            legacy,
-            extensionEntries(legacy),
-            appDirectory(configHome())
-        );
+        moved += move(legacy, extensionEntries(legacy), appDirectory(configHome()));
         moved += move(legacy, DATA_ENTRIES, appDirectory(dataHome()));
         moved += move(legacy, STATE_ENTRIES, appDirectory(stateHome()));
         moved += move(legacy, CACHE_ENTRIES, appDirectory(cacheHome()));
+        moved += move(userHomeDirectory, HOME_ENTRIES, appDirectory(dataHome()));
         // The port, swank and log files are recreated every run; there is
         // nothing worth carrying over.
         int discarded = discardTransientEntries(legacy);
-        System.out.println(
-            "Moved " + moved + " entries, discarded " +
-                discarded + "."
-        );
+        System.out.println("Moved " + moved + " entries, discarded " + discarded + ".");
         String[] remaining = legacy.list();
         if (remaining == null || remaining.length == 0) {
             legacy.delete();
@@ -272,23 +252,13 @@ public final class Directories {
         }
         // Something is left. Rename the directory so that it is not picked up
         // as a legacy layout again, and say where it went.
-        File aside = File.getInstance(
-            userHomeDirectory,
-            LEGACY_DIRECTORY_NAME.concat(".migrated")
-        );
+        File aside = File.getInstance(userHomeDirectory, LEGACY_DIRECTORY_NAME.concat(".migrated"));
         if (aside != null && !aside.exists() && legacy.renameTo(aside))
-            System.out.println(
-                remaining.length +
-                    " unrecognized entries were left in " +
-                    aside.canonicalPath()
-            );
+            System.out.println(remaining.length + " unrecognized entries were left in " + aside.canonicalPath());
         else
             System.out.println(
-                "Unable to move " + remaining.length +
-                    " remaining entries out of " +
-                    legacy.canonicalPath() +
-                    "; J will keep using it."
-            );
+                "Unable to move " + remaining.length + " remaining entries out of " + legacy.canonicalPath()
+                        + "; J will keep using it.");
     }
 
     private static int move(File from, String[] names, File to) {
@@ -301,26 +271,16 @@ public final class Directories {
             if (destination == null)
                 continue;
             if (destination.exists()) {
-                System.out.println(
-                    "  " + names[i] + ": " +
-                        destination.canonicalPath() +
-                        " already exists, not moved"
-                );
+                System.out.println("  " + names[i] + ": " + destination.canonicalPath() + " already exists, not moved");
                 continue;
             }
             provideDirectory(to);
             if (source.renameTo(destination)) {
-                System.out.println(
-                    "  " + names[i] + " -> " +
-                        destination.canonicalPath()
-                );
+                System.out.println("  " + names[i] + " -> " + destination.canonicalPath());
                 ++count;
             } else {
                 // Most likely the two roots are on different filesystems.
-                System.out.println(
-                    "  unable to move " + source.canonicalPath() +
-                        " to " + destination.canonicalPath()
-                );
+                System.out.println("  unable to move " + source.canonicalPath() + " to " + destination.canonicalPath());
             }
         }
         return count;
@@ -346,13 +306,7 @@ public final class Directories {
         int count = 0;
         for (int i = 0; i < names.length; i++) {
             String name = names[i];
-            if (
-                name.equals("port")
-                    || name.equals("swank")
-                    ||
-                    name.equals("log")
-                    || name.startsWith("log.")
-            ) {
+            if (name.equals("port") || name.equals("swank") || name.equals("log") || name.startsWith("log.")) {
                 if (File.getInstance(dir, name).delete())
                     ++count;
             }
@@ -418,10 +372,8 @@ public final class Directories {
         if (legacyLayout) {
             System.out.println();
             System.out.println(
-                "j is using the legacy " +
-                    LEGACY_DIRECTORY_NAME +
-                    " directory. Start j with --migrate-to-xdg to move to:"
-            );
+                "j is using the legacy " + LEGACY_DIRECTORY_NAME
+                        + " directory. Start j with --migrate-to-xdg to move to:");
             print(xdgDirectories(), "  ");
         }
     }
@@ -432,8 +384,7 @@ public final class Directories {
             { "data", pathOf(dataDirectory) },
             { "state", pathOf(stateDirectory) },
             { "cache", pathOf(cacheDirectory) },
-            { "runtime", pathOf(runtimeDirectory) }
-        };
+            { "runtime", pathOf(runtimeDirectory) } };
     }
 
     /**
@@ -449,23 +400,12 @@ public final class Directories {
             { "data", pathOf(appDirectory(dataHome())) },
             { "state", pathOf(state) },
             { "cache", pathOf(appDirectory(cacheHome())) },
-            { "runtime", pathOf(
-                runtimeHome != null
-                    ? appDirectory(runtimeHome)
-                    : state
-            ) }
-        };
+            { "runtime", pathOf(runtimeHome != null ? appDirectory(runtimeHome) : state) } };
     }
 
     private static void print(String[][] entries, String indent) {
         for (int i = 0; i < entries.length; i++)
-            System.out.println(
-                indent + String.format(
-                    "%-9s%s",
-                    entries[i][0],
-                    entries[i][1]
-                )
-            );
+            System.out.println(indent + String.format("%-9s%s", entries[i][0], entries[i][1]));
     }
 
     private static String pathOf(File dir) {
@@ -491,6 +431,11 @@ public final class Directories {
 
     public static final File getRegistersDirectory() {
         return registersDirectory;
+    }
+
+    /** Where <code>Utilities.makeBackup</code> puts its copies. */
+    public static final File getBackupDirectory() {
+        return backupDirectory;
     }
 
     public static final void cleanTempDirectory() {

@@ -41,16 +41,15 @@ disposition at your leisure.
 <p>
 
 Whenever you explicitly save a file, a backup of the file is written to the
-backup directory, which by default is a directory called <code>backup</code>
-located in the home directory of the current user (i.e. <code>~/backup</code>
-on Unix).
+backup directory, which by default is <code>backup</code> below j's data
+directory (i.e. <code>~/.local/share/j/backup</code>; see
+<a href="filelocations.html">Where J Keeps Its Files</a>).
 
 <p>
 
-On Windows, the home directory of the current user normally defaults to   
-<code>C:\</code> (the default is actually the root directory of the first
-writable drive, excluding <code>A:</code> and <code>B:</code>), so the default
-backup directory on Windows is normally <code>C:\backup</code>.
+If you are still using a <code>~/.j</code> directory, backups go to
+<code>~/backup</code>, where they always went; starting j once with
+<code>--migrate-to-xdg</code> moves them along with everything else.
 
 <p>
 
@@ -62,7 +61,7 @@ You can specify a different home directory by starting j with the
 In this case j ignores the <code>$XDG_*</code> variables and puts everything
 below <code>C:\ArmedBear</code>: autosave files will be stored in
 <code>C:\ArmedBear\.local\state\j\autosave</code>, and the default backup
-directory will be <code>C:\ArmedBear\backup</code>.
+directory will be <code>C:\ArmedBear\.local\share\j\backup</code>.
 
 <p>
 
