@@ -92,6 +92,60 @@ public final class JDKHelp {
         }
     }
 
+    /**
+     * Markdown for the JDK class or member named at the caret, for quickDoc:
+     * the dotted name up to the end of the identifier the caret is in, so
+     * Integer in Integer.parseInt is the class and parseInt its method.
+     * Null when no name is there.
+     */
+    public static java.util.concurrent.CompletionStage<String> documentationAt(Editor editor) {
+        final String name = nameThroughCaret(editor.getDot());
+        if (name == null || name.isEmpty())
+            return null;
+        final String[] imports = JavaSource.getImports(editor.getBuffer());
+        final List<File> dirs = JdkDocs.directories(JdkDocs.version(JdkDocs.defaultJdkHome()));
+        return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            String className = name;
+            String member = null;
+            while (true) {
+                for (final File dir : dirs) {
+                    final File file = JavaSource.findImport(className, imports, dir, ".html");
+                    if (file != null && file.isFile()) {
+                        final String markdown = member == null ? null : JdkDocs.markdown(file, member);
+                        return markdown != null ? markdown : JdkDocs.markdown(file, null);
+                    }
+                }
+                final int dot = className.lastIndexOf('.');
+                if (dot < 0 || member != null)
+                    break;
+                member = className.substring(dot + 1);
+                className = className.substring(0, dot);
+            }
+            throw new CompletionCommands.Unavailable(dirs.isEmpty()
+                    ? "No JDK documentation: set jdkDocPath or run generateJdkDocs"
+                    : "No JDK documentation for " + name);
+        });
+    }
+
+    // The dotted name before the caret through the end of the identifier the
+    // caret is in, as java.util.List or Integer.parseInt; null if none.
+    private static String nameThroughCaret(Position pos) {
+        if (pos == null)
+            return null;
+        final String text = pos.getLine().getText();
+        int end = pos.getOffset();
+        if (end >= text.length() || !Character.isJavaIdentifierPart(text.charAt(end)))
+            return null;
+        while (end < text.length() && Character.isJavaIdentifierPart(text.charAt(end)))
+            ++end;
+        int start = pos.getOffset();
+        while (start > 0 && (Character.isJavaIdentifierPart(text.charAt(start - 1)) || text.charAt(start - 1) == '.'))
+            --start;
+        while (start < end && !Character.isJavaIdentifierStart(text.charAt(start)))
+            ++start;
+        return start < end ? text.substring(start, end) : null;
+    }
+
     public static void source() {
         final String className = getClassNameInCurrentEditor();
         if (className != null && className.length() > 0)

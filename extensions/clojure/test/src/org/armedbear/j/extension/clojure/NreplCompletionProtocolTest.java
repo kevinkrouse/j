@@ -106,7 +106,8 @@ public class NreplCompletionProtocolTest {
                     server.send(FakeNreplServer.reply(request, Map.of("name", "map", "ns", "clojure.core")));
                     server.send(FakeNreplServer.reply(request, Map.of("arglists-str", "[f coll]", "doc", "Doc text.")));
                     server.send(FakeNreplServer.reply(request, Map.of("status", List.of("done"))));
-                    assertEquals(new NreplSession.Documentation("clojure.core/map", "clojure.core/map\n[f coll]\n\nDoc text."),
+                    assertEquals(new NreplSession.Documentation("clojure.core/map",
+                                    "# clojure.core/map\n\n```clojure\n[f coll]\n```\n\nDoc text."),
                             doc.toCompletableFuture().get(5, TimeUnit.SECONDS));
                 }
             }

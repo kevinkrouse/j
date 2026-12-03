@@ -1228,7 +1228,17 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         }
         if (rainbowDelimiters)
             colorBrackets(line, begin, limit);
-        return Math.min(totalChars, Math.max(maxCols, 0));
+        if (revealed == null)
+            return Math.min(totalChars, Math.max(maxCols, 0));
+        // Hidden markup is drawn with no width: the window holds maxCols
+        // columns of what shows, however much markup lies between them.
+        int end = 0;
+        for (int visible = 0; end < totalChars && visible < maxCols; end++)
+            if ((fa[end] & HIDDEN) == 0)
+                visible++;
+        while (end < totalChars && (fa[end] & HIDDEN) != 0)
+            end++;
+        return end;
     }
 
     // A format with RAINBOW set is a delimiter formatLine has colored by its
@@ -3814,11 +3824,15 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         final Line line = lineFromY(point.y);
         if (line == null)
             return;
+        // The column under the point as the line shows now: moving the dot
+        // first would show markup the caret is in on that line, and move
+        // the text under the point.
+        final int col = Math.max(getColumn(line, point.x), 0);
         if (line != dot.getLine()) {
             editor.updateDotLine();
             dot.setLine(line);
         }
-        caretCol = Math.max(getColumn(line, point.x), 0);
+        caretCol = col;
         editor.moveDotToCol(caretCol + shift);
     }
 

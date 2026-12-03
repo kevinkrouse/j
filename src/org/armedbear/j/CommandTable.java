@@ -319,6 +319,7 @@ public class CommandTable {
             add("popPosition", Editor::popPosition);
             add("prevBuffer", BufferCommands::prevBuffer, (e, s) -> BufferCommands.prevBuffer(e, s));
             add("pushPosition", Editor::pushPosition);
+            add("quickDoc", QuickDoc::quickDoc);
             add("quit", FileCommands::quit);
             add("redo", EditCommands::redo);
             add("resetDisplay", e -> Editor.resetDisplay());

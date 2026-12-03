@@ -139,34 +139,45 @@ final class ClojureDocs {
         return List.copyOf(bodies);
     }
 
+    /** The clj: link target for symbol in namespace, as Clojure documentation Markdown writes it. */
+    static String symbolLink(String symbol, String namespace) {
+        return DocMarkdown.symbolLink(symbol, namespace);
+    }
+
     /**
-     * text with the entry's see-alsos and examples after it: every example and
-     * note when full, else the first example only.
+     * markdown with the entry's see-alsos, as links to their documentation,
+     * and examples, as Clojure code, after it: every example and note when
+     * full, else the first example only.
      */
-    static String append(String text, Entry entry, boolean full) {
+    static String append(String markdown, Entry entry, boolean full) {
         if (entry == null || entry.seeAlso().isEmpty() && entry.examples().isEmpty() && entry.notes().isEmpty())
-            return text;
-        StringBuilder out = new StringBuilder(text);
-        if (!entry.seeAlso().isEmpty())
-            out.append("\n\nSee also: ").append(String.join(", ", entry.seeAlso()));
+            return markdown;
+        StringBuilder out = new StringBuilder(markdown);
+        if (!entry.seeAlso().isEmpty()) {
+            out.append("\n\n**See also:** ");
+            for (int i = 0; i < entry.seeAlso().size(); i++) {
+                String name = entry.seeAlso().get(i);
+                out.append(i == 0 ? "" : ", ").append(DocMarkdown.link(name, symbolLink(name, null)));
+            }
+        }
         List<String> examples = entry.examples();
         if (!examples.isEmpty()) {
-            out.append("\n\nExamples from clojuredocs.org:");
+            out.append("\n\n## Examples from clojuredocs.org");
             if (full) {
-                for (int i = 0; i < examples.size(); i++)
-                    out.append("\n\n;; ").append(i + 1).append(".\n").append(examples.get(i));
+                for (String example : examples)
+                    out.append("\n\n").append(DocMarkdown.fence(example));
             } else {
                 String first = examples.getFirst();
-                out.append("\n\n").append(first.length() > PREVIEW_EXAMPLE_LIMIT
-                        ? first.substring(0, PREVIEW_EXAMPLE_LIMIT) + "…" : first);
+                out.append("\n\n").append(DocMarkdown.fence(first.length() > PREVIEW_EXAMPLE_LIMIT
+                        ? first.substring(0, PREVIEW_EXAMPLE_LIMIT) + "…" : first));
                 if (examples.size() > 1)
-                    out.append("\n\n;; ").append(examples.size() - 1).append(" more in cljDoc");
+                    out.append("\n\n*").append(examples.size() - 1).append(" more in cljDoc*");
             }
         }
         if (full && !entry.notes().isEmpty()) {
-            out.append("\n\nNotes from clojuredocs.org:");
+            out.append("\n\n## Notes from clojuredocs.org");
             for (String note : entry.notes())
-                out.append("\n\n").append(note);
+                out.append("\n\n").append(DocMarkdown.prose(note));
         }
         return out.toString();
     }

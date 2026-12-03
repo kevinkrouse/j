@@ -351,6 +351,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#priorWindow">priorWindow</a></li>
     <li><a href="commands.html#properties">properties</a></li>
     <li><a href="commands.html#pushPosition">pushPosition</a></li>
+    <li><a href="commands.html#quickDoc">quickDoc</a></li>
     <li><a href="commands.html#quit">quit</a></li>
     <li><a href="commands.html#recentFiles">recentFiles</a></li>
     <li><a href="commands.html#recompile">recompile</a></li>
@@ -2720,7 +2721,9 @@ Builds the JDK API documentation of the project's JDK from that JDK's own
 <code>java.*</code> modules, takes about half a minute and needs about
 200 MB. <a href="#jdkHelp">jdkHelp</a> and Clojure documentation lookups then
 find Java classes there when <a href="preferences.html#jdkDocPath">jdkDocPath</a>
-doesn't. The status bar reports progress.
+doesn't. The status bar reports progress. Javadoc output stays in
+<code>~/.cache/j/jdk-docs/javadoc-</code><i>version</i><code>.log</code>
+after the temporary build directory is removed.
 <p>
 With an argument, it builds the documentation of the JDK installed there:
 <pre>
@@ -4879,12 +4882,25 @@ comes back to it.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="quickDoc">quickDoc</a><dl><dd>
+Shows documentation for the symbol under the caret in a popup, without
+switching buffers. In connected Clojure source and REPL input it uses the
+same lookup as the completion preview; in Java it looks up JDK classes and
+members. Click a link to follow it, or press Escape to dismiss the popup.
+<p>
+<b>Default key mapping:</b> Ctrl Q
+<p>
+<b>See also:</b> <a href="#showDocumentationAtPoint">showDocumentationAtPoint</a>,
+<a href="#generateJdkDocs">generateJdkDocs</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="quit">quit</a><dl><dd>
 <p>
 Shuts down the editor. You will be prompted for confirmation if there are any
 buffers with unsaved changes.
 <br><br>
-<b>Default key mapping:</b> Ctrl Q
+<b>Default key mapping:</b> None
 <br><br>
 <b>See also:</b> <a href="#saveAllExit">saveAllExit</a>
 <br><br>

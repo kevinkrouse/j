@@ -18,8 +18,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.JList;
-import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import org.armedbear.j.mode.markdown.DocPane;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -81,6 +81,12 @@ public class CompletionTest {
         }
 
         BlockingQueue<PreviewCall> previews;
+        final CompletableFuture<String> quickDoc = new CompletableFuture<>();
+
+        @Override
+        public CompletionStage<String> getQuickDocumentation(Editor editor, CancellationToken token) {
+            return quickDoc;
+        }
 
         @Override
         public CompletionStage<String> getCompletionDocumentation(CompletionRequest request,
@@ -157,6 +163,19 @@ public class CompletionTest {
     }
 
     @Test
+    public void escapeWhileDocumentationIsPendingDoesNotReopenPopup() throws Exception {
+        edt(() -> {
+            h = EditorHarness.create("foo").mode(mode);
+            h.buffer().setProperty(Property.EDIT_MODE, "simple");
+            h.keys("<C-q>");
+            assertInstanceOf(QuickDoc.Popup.class, h.editor().getCaretPopup());
+            h.keys("<Esc>");
+        });
+        mode.quickDoc.complete("# late reply");
+        edt(() -> assertNull(h.editor().getCaretPopup()));
+    }
+
+    @Test
     public void previewFollowsHighlightedCandidateAndIgnoresLateReplies() throws Exception {
         mode.previews = new LinkedBlockingQueue<>();
         on(false);
@@ -166,11 +185,11 @@ public class CompletionTest {
         edt(() -> h.keys("<C-n>"));
         PreviewCall second = previewCall("format");
         assertTrue(first.token().isCancelled());
-        second.result().complete("[pattern args]\n\nFormats a string.");
+        second.result().complete("```clojure\n[pattern args]\n```\n\nFormats a string.");
         first.result().complete("Old preview");
         edt(() -> {
             var popup = (Container) h.editor().getCaretPopup();
-            var text = component(popup, JTextArea.class);
+            var text = component(popup, DocPane.class);
             assertEquals("[pattern args]\n\nFormats a string.", text.getText());
             assertFalse(text.isFocusable());
             h.assertText("fo\n");

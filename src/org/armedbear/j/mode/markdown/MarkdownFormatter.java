@@ -120,6 +120,8 @@ public final class MarkdownFormatter extends Formatter {
             Pattern.compile("^ {0,3}\\|?(?:[ \\t]*:?-+:?[ \\t]*\\|)+(?:[ \\t]*:?-+:?[ \\t]*)?$");
     private static final Pattern LINK_DEFINITION = Pattern.compile("^ {0,3}(\\[)([^\\]]+)(\\]:)[ \\t]*(\\S+)");
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("</?[a-zA-Z][a-zA-Z0-9-]*(?:\\s[^<>]*)?/?>");
+    // Pandoc's language for a code span, as `(map inc xs)`{.clojure}.
+    private static final Pattern CODE_LANGUAGE = Pattern.compile("\\{\\.([A-Za-z][A-Za-z0-9_+-]*)\\}");
 
     // The format of each character of the line being formatted, whether it
     // is markup to hide, and the item it is part of.
@@ -348,6 +350,11 @@ public final class MarkdownFormatter extends Formatter {
 
     @Override
     public LineSegmentList formatLine(Line line) {
+        return formatLine(line, conceals("markup"), conceals("headings"));
+    }
+
+    // Documentation previews have no editing caret and always conceal markup.
+    LineSegmentList formatLine(Line line, boolean markup, boolean headings) {
         clearSegmentList();
         final String text = getDetabbedText(line);
         final int length = text.length();
@@ -367,8 +374,8 @@ public final class MarkdownFormatter extends Formatter {
         Arrays.fill(bars, 0, length, false);
         Arrays.fill(items, 0, length, 0);
         itemCount = 0;
-        concealMarkup = conceals("markup");
-        concealHeadings = conceals("headings");
+        concealMarkup = markup;
+        concealHeadings = headings;
         final int flags = line.flags();
         switch (flags & BLOCK_MASK) {
             case IN_FRONT_MATTER:
@@ -377,8 +384,8 @@ public final class MarkdownFormatter extends Formatter {
             case IN_FENCE:
                 if (FENCE_CLOSE.matcher(text).matches() && closesFence(text, flags))
                     fenceLine(length);
-                else
-                    formatCode(line, text, (flags & LANGUAGE_MASK) >> LANGUAGE_SHIFT);
+                else if (!formatEmbedded(line.getText(), 0, length, (flags & LANGUAGE_MASK) >> LANGUAGE_SHIFT, CODE_BLOCK))
+                    set(0, length, CODE_BLOCK);
                 break;
             case IN_COMMENT: {
                 final int end = text.indexOf("-->");
@@ -445,7 +452,7 @@ public final class MarkdownFormatter extends Formatter {
      * The fence line is in, opens or closes: its opening line and its last,
      * the closing line or the buffer's end; or null.
      */
-    static Line[] fenceBlock(Line line) {
+    public static Line[] fenceBlock(Line line) {
         Line open;
         if (opensFence(line)) {
             open = line;
@@ -494,34 +501,6 @@ public final class MarkdownFormatter extends Formatter {
     private int newItem(int begin, int end) {
         item(begin, end, ++itemCount);
         return itemCount;
-    }
-
-    // A fenced line, in its language if j has a mode for it. The language's
-    // formatter gets a copy with no flags: what it would know from the
-    // lines before, inside a comment that began on one, it does not.
-    private void formatCode(Line line, String text, int slot) {
-        final Formatter formatter = language(slot);
-        if (formatter == null) {
-            set(0, text.length(), CODE_BLOCK);
-            return;
-        }
-        final LineSegmentList segments;
-        try {
-            segments = formatter.formatLine(new TextLine(line.getText()));
-        }
-        catch (RuntimeException e) {
-            Log.debug(e);
-            set(0, text.length(), CODE_BLOCK);
-            return;
-        }
-        int pos = 0;
-        for (int i = 0; i < segments.size() && pos < text.length(); i++) {
-            final LineSegment segment = segments.getSegment(i);
-            final int end = Math.min(text.length(), pos + segment.length());
-            set(pos, end, EMBED | slot << EMBED_SLOT_SHIFT | (segment.getFormat() & EMBED_FORMAT));
-            pos = end;
-        }
-        set(pos, text.length(), CODE_BLOCK);
     }
 
     private Formatter language(int slot) {
@@ -1080,19 +1059,53 @@ public final class MarkdownFormatter extends Formatter {
     }
 
     // `code`: a run of backticks to the next run as long. Returns where the
-    // code span ends, or past the backticks if nothing closes them.
+    // code span ends, or past the backticks if nothing closes them. A
+    // language attribute after it, Pandoc's {.lang}, colors the code in that
+    // language and is hidden as the backticks are.
     private int formatCodeSpan(String text, int i, int end) {
         final int run = runLength(text, i, end);
         final int close = findCodeSpanClose(text, i + run, end, run);
         if (close < 0)
             return i + run;
+        int stop = close + run;
         set(i, i + run, CODE_MARKER);
-        set(i + run, close, CODE);
-        set(close, close + run, CODE_MARKER);
-        newItem(i, close + run);
+        set(close, stop, CODE_MARKER);
+        final Matcher language = stop < end && text.charAt(stop) == '{' ? CODE_LANGUAGE.matcher(text).region(stop, end) : null;
+        final int slot = language != null && language.lookingAt() ? FenceLanguages.slotFor(language.group(1)) : 0;
+        if (slot != 0 && formatEmbedded(text.substring(i + run, close), i + run, close, slot, CODE)) {
+            set(stop, language.end(), CODE_MARKER);
+            hide(stop, language.end());
+            stop = language.end();
+        } else {
+            set(i + run, close, CODE);
+        }
+        newItem(i, stop);
         hide(i, i + run);
         hide(close, close + run);
-        return close + run;
+        return stop;
+    }
+
+    // Color raw source in detached language state and map its detabbed runs back into this line.
+    private boolean formatEmbedded(String source, int begin, int end, int slot, int remainder) {
+        final Formatter formatter = language(slot);
+        if (formatter == null)
+            return false;
+        final LineSegmentList segments;
+        try {
+            segments = formatter.formatLine(new TextLine(source));
+        }
+        catch (RuntimeException e) {
+            Log.debug(e);
+            return false;
+        }
+        int pos = begin;
+        for (int i = 0; i < segments.size() && pos < end; i++) {
+            final int stop = Math.min(end, pos + segments.getSegment(i).length());
+            set(pos, stop, EMBED | slot << EMBED_SLOT_SHIFT | (segments.getSegment(i).getFormat() & EMBED_FORMAT));
+            pos = stop;
+        }
+        set(pos, end, remainder);
+        return true;
     }
 
     static int findCodeSpanClose(String text, int from, int end, int run) {

@@ -629,10 +629,14 @@ public final class NreplSession implements AutoCloseable {
                 .thenApply(reply -> reply == null ? List.of() : candidates(reply.data().get("completions")));
     }
 
-    /** A documented symbol: its qualified name when the server gave one, and the text to show. */
-    public record Documentation(String name, String text) {}
+    /** A documented symbol: its qualified name when the server gave one, and its documentation as Markdown. */
+    public record Documentation(String name, String markdown) {}
 
-    /** Plain text from existing namespace metadata. No source, require or documentation forms run. */
+    /**
+     * Markdown from existing namespace metadata: the name as a heading, the
+     * argument lists as Clojure code, then the docstring. No source, require
+     * or documentation forms run.
+     */
     public CompletionStage<Documentation> documentation(String expectedToolingId, String namespace, String symbol,
             CancellationToken token) {
         return scopedQuery(Operation.DOCUMENTATION, expectedToolingId, namespace, symbol, token).thenApply(reply -> {
@@ -646,8 +650,12 @@ public final class NreplSession implements AutoCloseable {
             String name = (String) data.getOrDefault("name", symbol);
             if (data.get("ns") instanceof String ns && !ns.isBlank() && !name.contains("/"))
                 name = ns + "/" + name;
-            return new Documentation(name.contains("/") ? name : null,
-                    name + (args == null ? "" : "\n" + args) + (doc == null ? "" : "\n\n" + doc));
+            StringBuilder markdown = new StringBuilder("# ").append(DocMarkdown.escape(name));
+            if (args != null && !args.isBlank())
+                markdown.append("\n\n").append(DocMarkdown.fence(args));
+            if (doc != null && !doc.isBlank())
+                markdown.append("\n\n").append(DocMarkdown.docstring(doc));
+            return new Documentation(name.contains("/") ? name : null, markdown.toString());
         });
     }
 

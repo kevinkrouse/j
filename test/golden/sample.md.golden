@@ -9,7 +9,7 @@ mode Markdown
 6: listMarker"-" text" " todo"[ ]" text" task"
 7: text""
 8: fence"```java"
-9: #81004"int" #81000" " #81003"x" #81000" " #81006"=" #81000" " #81008"0XFF" #81000";"
+9: embed#4"int" embed#0" " embed#3"x" embed#0" " embed#6"=" embed#0" " embed#8"0XFF" embed#0";"
 10: fence"```"
 11: text""
 12: quoteMarker">" quoteMarker" " quote"quote with a " markup"[" linkText"link" markup"](" url"http://example.com" markup")"

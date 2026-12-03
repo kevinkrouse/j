@@ -71,8 +71,7 @@ public final class MarkdownTasks {
         if (dot == null)
             return;
         if (editor.getMark() == null) {
-            final TextLink link =
-                MarkdownLinks.find(editor.getBuffer(), dot.getLine(), dot.getOffset());
+            final TextLink link = editor.getBuffer().getLinkAt(editor, dot);
             if (link != null) {
                 if (link.getTarget() != null)
                     FollowLink.follow(editor, link.getTarget());

@@ -86,9 +86,15 @@ With the caret on a symbol, press <b>K</b> in Vim normal mode, or run
 <a href="commands.html#showDocumentationAtPoint">showDocumentationAtPoint</a>
 (also available as <code>cljDoc</code>). In connected Clojure source and live
 REPL code, the command looks up the symbol in its namespace and shows the
-result in a read-only buffer. It does not load the source file or initialize
-a missing namespace. The completion popup's preview uses the same lookup for
-the highlighted candidate.
+result in a read-only Markdown buffer. Argument lists, examples and inline
+keywords use Clojure syntax colors. Click a see-also, a linked symbol in
+the docstring, or a symbol in an example to look up its documentation.
+Looking up a symbol never loads the source file or initializes a namespace.
+<p>
+Press <b>Ctrl Q</b> (<a href="commands.html#quickDoc">quickDoc</a>) to see
+the shorter entry at the caret without opening a buffer. The completion
+preview uses the same presentation for the highlighted candidate. Links
+in either popup can be followed without inserting a completion.
 <p>
 Set <code>ClojureMode.clojureDocs</code> to <code>true</code> (default
 <code>false</code>) to add community documentation from clojuredocs.org:
@@ -101,8 +107,8 @@ cached copy is used when the site can't be reached.
 For a Java class or member, such as <code>Integer</code>,
 <code>java.util.ArrayList</code> or <code>Integer/parseInt</code>, the
 connected runtime names the class (without loading it) and the JDK
-documentation supplies the text: the preview shows the signatures and
-description, and <code>cljDoc</code> opens the javadoc page at the member.
+documentation supplies the text: the popup shows Java-colored signatures
+and linked types, and <code>cljDoc</code> opens the page at the member.
 The pages come from <a href="preferences.html#jdkDocPath">jdkDocPath</a>,
 else from documentation that
 <a href="commands.html#generateJdkDocs">generateJdkDocs</a> built for the

@@ -95,6 +95,7 @@ public interface Constants {
     int TAG_VAR = 16;
     int TAG_TEST = 17;
     int TAG_HEADING = 18; // A document's, as Markdown's.
+    int TAG_NAMESPACE = 19; // A Clojure ns.
 
     // Visibility values (stored in LocalTag flags field).
     int TAG_PUBLIC = 0x0001;

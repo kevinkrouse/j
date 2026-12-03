@@ -21,7 +21,6 @@
 
 package org.armedbear.j.mode.markdown;
 
-import org.armedbear.j.Buffer;
 import org.armedbear.j.FollowLink;
 import org.armedbear.j.Line;
 import org.armedbear.j.TextLink;
@@ -47,7 +46,7 @@ final class MarkdownLinks
      * and [text][] whether or not ref is defined, [ref] where it is, a
      * definition's own, an autolink or a bare URL; or null.
      */
-    static TextLink find(Buffer buffer, Line line, int offset)
+    static TextLink find(Line first, Line line, int offset)
     {
         if (MarkdownFormatter.isCode(line))
             return null;
@@ -75,7 +74,7 @@ final class MarkdownLinks
                     String label = text.substring(close + 2, stop);
                     if (label.trim().isEmpty())
                         label = text.substring(open + 1, close);
-                    final String target = definition(buffer, label);
+                    final String target = definition(first, label);
                     return target != null ? new TextLink(target, start, stop + 1)
                         : TextLink.broken("No definition of [" + label + "]",
                                           start, stop + 1);
@@ -83,7 +82,7 @@ final class MarkdownLinks
             } else if (start <= offset && offset <= close) {
                 // A shortcut, [ref], is a link only where ref is defined:
                 // a task's box looks the same.
-                final String target = definition(buffer, text.substring(open + 1, close));
+                final String target = definition(first, text.substring(open + 1, close));
                 if (target != null)
                     return new TextLink(target, start, close + 1);
             }
@@ -128,12 +127,12 @@ final class MarkdownLinks
 
     // The destination a label is defined as, matched as CommonMark does:
     // whatever the case and however the white space runs.
-    private static String definition(Buffer buffer, String label)
+    private static String definition(Line first, String label)
     {
         final String wanted = normalize(label);
         if (wanted.isEmpty())
             return null;
-        for (Line l = buffer.getFirstLine(); l != null; l = l.next()) {
+        for (Line l = first; l != null; l = l.next()) {
             final Matcher m = DEFINITION.matcher(l.getText());
             if (m.lookingAt() && !MarkdownFormatter.isCode(l)
                 && normalize(m.group(1)).equals(wanted))

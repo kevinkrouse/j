@@ -274,6 +274,13 @@ public class JavaMode extends AbstractMode implements Mode {
         return super.getLinkAt(editor, pos);
     }
 
+    /** The JDK documentation of the class or member named at the caret. */
+    @Override
+    public java.util.concurrent.CompletionStage<String> getQuickDocumentation(Editor editor,
+            org.armedbear.j.CancellationToken cancellation) {
+        return getId() == JAVA_MODE ? org.armedbear.j.JDKHelp.documentationAt(editor) : null;
+    }
+
     @Override
     public Tagger getTagger(SystemBuffer buffer) {
         return new JavaTagger(buffer, getId() == JAVASCRIPT_MODE);

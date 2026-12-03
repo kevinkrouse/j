@@ -219,7 +219,7 @@ public final class MarkdownMode extends AbstractMode implements Mode {
     /** The link at pos: inline, reference, autolink or bare URL. */
     @Override
     public TextLink getLinkAt(Editor editor, Position pos) {
-        return MarkdownLinks.find(editor.getBuffer(), pos.getLine(), pos.getOffset());
+        return MarkdownLinks.find(editor.getBuffer().getFirstLine(), pos.getLine(), pos.getOffset());
     }
 
     /** A fence's code, a list item's children, or a heading's section. */

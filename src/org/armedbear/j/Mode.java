@@ -96,7 +96,27 @@ public interface Mode extends Folds {
         return CompletableFuture.completedFuture(JdkDocs.defaultJdkHome());
     }
 
-    /** Optional documentation for a highlighted completion, resolved off the EDT. */
+    /**
+     * Markdown documentation for the symbol at editor's caret, for quickDoc.
+     * Captures what it needs on the EDT and resolves off it; null when the
+     * mode documents nothing there. Fails with CompletionCommands.Unavailable
+     * to say why.
+     */
+    default CompletionStage<String> getQuickDocumentation(Editor editor, CancellationToken cancellation) {
+        return null;
+    }
+
+    /**
+     * Markdown for a link in this mode's documentation that is neither a
+     * URL nor a javadoc: target, as Clojure's clj:map; null when the mode
+     * has no documentation for such links.
+     */
+    default CompletionStage<String> getLinkedDocumentation(Editor editor, String target,
+            CancellationToken cancellation) {
+        return null;
+    }
+
+    /** Markdown documentation for a highlighted completion, resolved off the EDT; empty when there is none. */
     default CompletionStage<String> getCompletionDocumentation(CompletionRequest request,
             CompletionCandidate candidate, CancellationToken cancellation) {
         return CompletableFuture.completedFuture("");

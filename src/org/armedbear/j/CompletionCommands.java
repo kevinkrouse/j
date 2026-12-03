@@ -30,11 +30,11 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.CancellationToken.Source;
+import org.armedbear.j.mode.markdown.DocPane;
 import org.armedbear.j.util.Icons;
 
 /** Asynchronous completion shared by language modes. */
@@ -363,7 +363,7 @@ public final class CompletionCommands {
     }
 
     // Columns of the documentation preview, when the window is wide enough.
-    private static final int PREVIEW_COLUMNS = 80;
+    private static final int PREVIEW_COLUMNS = QuickDoc.COLUMNS;
 
     static final class Popup extends JPanel implements CaretPopup {
         private final Editor editor;
@@ -378,8 +378,8 @@ public final class CompletionCommands {
         private final JList<CompletionCandidate> list = new JList<>(model);
         private final Timer refresh;
         private final Timer previewDelay;
-        private final JTextArea documentation = new JTextArea();
-        private final JScrollPane preview = new JScrollPane(documentation);
+        private final DocPane documentation;
+        private final JScrollPane preview;
         private Source previewCancellation;
         private Future<?> previewWork;
         private boolean filtering;
@@ -429,14 +429,8 @@ public final class CompletionCommands {
             scroll.getHorizontalScrollBar().setFocusable(false);
             add(scroll);
             setBorder(BorderFactory.createLineBorder(list.getForeground()));
-            documentation.setEditable(false);
-            documentation.setFocusable(false);
-            documentation.setLineWrap(true);
-            documentation.setWrapStyleWord(true);
-            documentation.setFont(list.getFont());
-            documentation.setBackground(list.getBackground());
-            documentation.setForeground(list.getForeground());
-            documentation.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+            documentation = new DocPane(buffer, list.getBackground(), list.getForeground(), this::followLink);
+            preview = new JScrollPane(documentation);
             preview.setFocusable(false);
             preview.getVerticalScrollBar().setFocusable(false);
             preview.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -619,7 +613,7 @@ public final class CompletionCommands {
             previewCandidate = selected;
             if (preview.isVisible()) {
                 preview.setVisible(false);
-                documentation.setText("");
+                documentation.setMarkdown("");
                 if (!model.isEmpty())
                     attach();
             }
@@ -645,8 +639,7 @@ public final class CompletionCommands {
                                 if (previewCancellation != token || !current(request)
                                         || !candidate.equals(list.getSelectedValue()))
                                     return;
-                                documentation.setText(text);
-                                documentation.setCaretPosition(0);
+                                documentation.setMarkdown(text);
                                 preview.setVisible(true);
                                 attach();
                             });
@@ -672,6 +665,19 @@ public final class CompletionCommands {
                 previewWork = null;
                 WORKERS.purge();
             }
+        }
+
+        // A link in the preview: its documentation in place, else elsewhere.
+        private void followLink(String target) {
+            cancelPreview();
+            Source token = new Source();
+            previewCancellation = token;
+            DocLinks.follow(editor, target, true, markdown -> {
+                if (previewCancellation == token && editor.getCaretPopup() == this) {
+                    documentation.setMarkdown(markdown);
+                    attach();
+                }
+            }, editor::closeCaretPopup, token);
         }
 
         private void select(int delta) {

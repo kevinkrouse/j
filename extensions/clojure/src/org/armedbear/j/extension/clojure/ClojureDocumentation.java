@@ -11,12 +11,13 @@ import javax.swing.SwingUtilities;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CancellationToken;
 import org.armedbear.j.CompletionCommands;
+import org.armedbear.j.DocLinks;
 import org.armedbear.j.Editor;
 import org.armedbear.j.File;
 import org.armedbear.j.JDKHelp;
 import org.armedbear.j.JdkDocs;
-import org.armedbear.j.OutputBuffer;
 import org.armedbear.j.Position;
+import org.armedbear.j.mode.clojure.ClojureIndex;
 import org.armedbear.j.mode.clojure.ClojureTokenRole;
 
 /** One explicit lookup at a time. Only the invoking editor may display its result. */
@@ -27,8 +28,8 @@ public final class ClojureDocumentation {
 
     private record Result(ClojureCompletionContext.Target target, Described described, Throwable error) {}
 
-    /** Text to show; a JDK page and its member anchor when the symbol names Java. */
-    record Described(String text, File javadoc, String anchor) {}
+    /** Markdown plus its lookup namespace, or the JDK page for a full Java lookup. */
+    record Described(String text, String name, File javadoc, String anchor) {}
 
     /**
      * Documentation for symbol in target's namespace: the server's, with
@@ -50,12 +51,12 @@ public final class ClojureDocumentation {
     }
 
     private static CompletionStage<Described> withClojureDocs(NreplSession.Documentation doc, boolean full) {
-        Described plain = new Described(doc.text(), null, null);
+        Described plain = new Described(doc.markdown(), doc.name(), null, null);
         if (doc.name() == null || !ClojureDocs.enabled())
             return CompletableFuture.completedStage(plain);
         // Community docs are supplemental: without them, show the server's.
         return ClojureDocs.index().handle((index, failure) -> index == null ? plain
-                : new Described(ClojureDocs.append(doc.text(), index.get(doc.name()), full), null, null));
+                : new Described(ClojureDocs.append(plain.text(), index.get(doc.name()), full), doc.name(), null, null));
     }
 
     private static CompletionStage<Described> java(ClojureCompletionContext.Target target, String symbol,
@@ -75,14 +76,14 @@ public final class ClojureDocumentation {
                     if (page == null)
                         throw new CompletionCommands.Unavailable("No JDK documentation for " + found.name()
                                 + "; set jdkDocPath or run generateJdkDocs");
-                    String text = JdkDocs.summary(page, found.name(), member);
+                    String text = JdkDocs.markdown(page, member);
                     if (text == null)
                         throw new CompletionCommands.Unavailable("No JDK documentation for " + name);
-                    return new Described(text, page, member == null ? null : JdkDocs.anchor(page, member));
+                    return new Described(text, null, page, member == null ? null : JdkDocs.anchor(page, member));
                 });
     }
 
-    private static Throwable unwrap(Throwable failure) {
+    static Throwable unwrap(Throwable failure) {
         while (failure instanceof CompletionException && failure.getCause() != null)
             failure = failure.getCause();
         return failure;
@@ -114,7 +115,7 @@ public final class ClojureDocumentation {
                 && (!(buffer instanceof ClojureReplBuffer repl) || repl.hasLiveInput() && repl.inputMode() == ClojureReplBuffer.InputMode.CODE);
         Consumer<Editor> watcher = ignored -> { if (!current.getAsBoolean()) token.cancel(); };
         Editor.registerViewWatcher(watcher);
-        CompletionCommands.computeAsync(() -> lookup(input, token), token).thenCompose(stage -> stage)
+        CompletionCommands.computeAsync(() -> lookup(input, true, token), token).thenCompose(stage -> stage)
                 .whenComplete((result, failure) -> SwingUtilities.invokeLater(() -> {
                     Editor.unregisterViewWatcher(watcher);
                     if (display.getClientProperty(ClojureDocumentation.class) != token)
@@ -131,15 +132,60 @@ public final class ClojureDocumentation {
                     } else if (result.described().javadoc() != null) {
                         JDKHelp.show(editor, result.described().javadoc(), result.described().anchor());
                     } else {
-                        OutputBuffer help = OutputBuffer.getOutputBuffer(result.described().text());
-                        help.setTitle("Clojure Documentation");
-                        help.setParentBuffer(buffer);
-                        editor.show(help);
+                        editor.show(new ClojureDocBuffer(buffer, result.target(), result.described()));
                     }
                 }));
     }
 
-    private static CompletionStage<Result> lookup(ClojureToolingInput input, CancellationToken token) {
+    /** Same lookup as cljDoc, using the shorter completion-preview form. */
+    public static CompletionStage<String> quick(Editor editor, CancellationToken token) {
+        var input = capture(editor);
+        return CompletionCommands.computeAsync(() -> lookup(input, false, token), token).thenCompose(stage -> stage)
+                .thenApply(result -> {
+                    if (!result.target().isCurrent())
+                        throw new CancellationException();
+                    if (result.error() != null)
+                        throw new CompletionException(unwrap(result.error()));
+                    return result.described().text();
+                });
+    }
+
+    private static ClojureToolingInput capture(Editor editor) {
+        return ClojureToolingInput.capture(editor.getBuffer(), editor.getDot(), message -> {
+            throw new CompletionCommands.Unavailable(message);
+        });
+    }
+
+    /** Links from a popup stay on the captured source/REPL connection. */
+    public static CompletionStage<String> linked(Editor editor, String link, CancellationToken token) {
+        if (!link.startsWith("clj:"))
+            return null;
+        try {
+            var input = capture(editor);
+            return CompletionCommands.computeAsync(() -> target(input), token)
+                    .thenCompose(route -> linked(route, link, false, token)).thenApply(Described::text);
+        } catch (CompletionCommands.Unavailable e) {
+            return CompletableFuture.failedStage(e);
+        }
+    }
+
+    static CompletionStage<Described> linked(ClojureCompletionContext.Target route, String link, boolean full,
+            CancellationToken token) {
+        if (!route.isCurrent())
+            return CompletableFuture.failedStage(new CompletionCommands.Unavailable("Clojure session is no longer current"));
+        int separator = link.indexOf('#', 4);
+        String symbol = DocLinks.decodeField(link.substring(4, separator < 0 ? link.length() : separator));
+        var context = separator < 0 ? route : new ClojureCompletionContext.Target(route.project(), route.session(),
+                DocLinks.decodeField(link.substring(separator + 1)), route.toolingId(), false);
+        return describe(context, symbol, full, token).thenApply(described -> {
+            token.throwIfCancelled();
+            if (!route.isCurrent())
+                throw new CancellationException();
+            return described;
+        });
+    }
+
+    private static CompletionStage<Result> lookup(ClojureToolingInput input, boolean full, CancellationToken token) {
         token.throwIfCancelled();
         var index = input.index();
         if (input.offset() < 0 || input.offset() > index.length())
@@ -152,9 +198,18 @@ public final class ClojureDocumentation {
         for (var form = index.formAt(symbol.start()); form != null; form = form.parent())
             if (form.isDiscarded())
                 throw new CompletionCommands.Unavailable("No Clojure symbol under the caret");
+        var target = target(input, index);
+        return describe(target, symbol.text(), full, token).handle((described, error) -> new Result(target, described, error));
+    }
+
+    private static ClojureCompletionContext.Target target(ClojureToolingInput input) {
+        return target(input, input.index());
+    }
+
+    private static ClojureCompletionContext.Target target(ClojureToolingInput input, ClojureIndex index) {
         var target = ClojureCompletionContext.resolve(input.context(), index, input.offset());
         if (target == null)
             throw new CompletionCommands.Unavailable("Documentation requires a connected Clojure session and a known namespace");
-        return describe(target, symbol.text(), true, token).handle((described, error) -> new Result(target, described, error));
+        return target;
     }
 }

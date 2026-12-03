@@ -213,7 +213,8 @@ public final class ClojureTagger extends Tagger {
 
     private static int kind(String head) {
         return switch (head) {
-            case "ns", "defrecord" -> Constants.TAG_CLASS;
+            case "ns" -> Constants.TAG_NAMESPACE;
+            case "defrecord" -> Constants.TAG_CLASS;
             case "defn", "defn-", "definline" -> Constants.TAG_DEFUN;
             case "defmacro" -> Constants.TAG_MACRO;
             case "defmulti" -> Constants.TAG_GENERIC_FUNCTION;

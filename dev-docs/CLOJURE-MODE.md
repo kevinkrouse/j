@@ -1030,6 +1030,10 @@ merely narrate the code, restate names or duplicate nearby documentation.
   `javadoc` over its `lib/src.zip` into the cache (user-chosen over Oracle's
   click-through archive or mirroring docs.oracle.com). `jdkHelp` searches the
   same directories.
+  `cljDoc` displays Markdown with Clojure examples and navigable symbols.
+  `quickDoc` (Ctrl-Q) and the completion preview share a non-focusable pane
+  that follows documentation links in place. Javadoc generation keeps a
+  per-version log outside its temporary directory.
 
 
 ### Phase 1 work slices

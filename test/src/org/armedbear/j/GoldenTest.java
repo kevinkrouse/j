@@ -123,10 +123,14 @@ public class GoldenTest {
         for (int i = 0; i < list.size(); i++) {
             final LineSegment segment = list.getSegment(i);
             final int format = segment.getFormat();
-            // High bits carry another formatter's format, as Markdown's fenced code does.
+            // High bits carry another formatter's format, as Markdown's fenced code
+            // does, with a slot numbered in the order languages are first met in
+            // the JVM: shown by the embedded format alone, so test order can't change it.
             final FormatTableEntry entry = (format & ~0xfff) == 0 ? table.lookup(format) : null;
             sb.append(' ')
-                .append(entry != null ? entry.getName() : "#" + Integer.toHexString(format))
+                .append(entry != null ? entry.getName()
+                        : (format & ~0xfff) != 0 ? "embed#" + Integer.toHexString(format & 0xfff)
+                        : "#" + Integer.toHexString(format))
                 .append('"')
                 .append(segment.getText())
                 .append('"');

@@ -34,7 +34,7 @@ public class ClojureTagMetadataTest {
             assertEquals(List.of("app", "value", "state", "run", "hidden", "with-x", "draw",
                     "draw", "works", "P", "R", "T", "custom"),
                     result.stream().map(LocalTag::getMethodName).toList());
-            assertEquals(List.of(TAG_CLASS, TAG_VAR, TAG_VAR, TAG_DEFUN, TAG_DEFUN, TAG_MACRO,
+            assertEquals(List.of(TAG_NAMESPACE, TAG_VAR, TAG_VAR, TAG_DEFUN, TAG_DEFUN, TAG_MACRO,
                     TAG_GENERIC_FUNCTION, TAG_METHOD, TAG_TEST, TAG_INTERFACE, TAG_CLASS, TAG_TYPE, TAG_VAR),
                     result.stream().map(LocalTag::getType).toList());
         }

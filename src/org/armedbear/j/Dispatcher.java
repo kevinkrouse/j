@@ -644,7 +644,7 @@ public final class Dispatcher implements KeyListener, MouseListener, MouseMotion
             return hoverAnswer;
         hoverAskedLine = line;
         hoverAskedOffset = offset;
-        hoverAnswer = editor.getMode().getLinkAt(editor, pos);
+        hoverAnswer = editor.getBuffer().getLinkAt(editor, pos);
         return hoverAnswer;
     }
 

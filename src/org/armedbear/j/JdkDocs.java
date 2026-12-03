@@ -157,26 +157,29 @@ public final class JdkDocs {
     }
 
     /**
-     * Plain text for a class, or for its member when member is not null:
-     * the signatures, then the description. Null if the page doesn't describe it.
+     * A class page's Markdown for a class, or for its member when member is
+     * not null: a heading, the signatures as Java code with their types
+     * linked, then the description. Links go to javadoc:PATH#ANCHOR targets.
+     * Null if the page doesn't describe it.
      */
-    public static String summary(File page, String className, String member) {
+    public static String markdown(File page, String member) {
         String html = read(page);
         if (html == null)
             return null;
-        StringBuilder text = new StringBuilder(className.replace('$', '.'));
+        String className = classNameOf(page);
+        StringBuilder text = new StringBuilder("# ").append(className == null ? page.getName() : className);
         if (member == null) {
             int description = html.indexOf("id=\"class-description\"");
             if (description < 0)
                 return null;
             String signature = element(html, "<div class=\"type-signature\">", description);
             if (signature != null)
-                text.append('\n').append(toText(signature).replaceAll("\\s+", " ").strip());
+                text.append("\n\n").append(oneLine(toMarkdown(signature, page, true)));
             String block = element(html, "<div class=\"block\">", description);
             if (block != null)
-                text.append("\n\n").append(toText(block));
+                text.append("\n\n").append(toMarkdown(block, page, false));
         } else {
-            text.append('/').append(member);
+            text.append('/').append(member).append('\n');
             Matcher m = detail(member).matcher(html);
             String first = null;
             int signatures = 0;
@@ -185,7 +188,7 @@ public final class JdkDocs {
                 String section = html.substring(m.start(), end < 0 ? html.length() : end);
                 String signature = element(section, "<div class=\"member-signature\">", 0);
                 if (signature != null) {
-                    text.append('\n').append(toText(signature).replaceAll("\\s+", " ").strip());
+                    text.append('\n').append(oneLine(toMarkdown(signature, page, true)));
                     signatures++;
                 }
                 if (first == null)
@@ -194,9 +197,68 @@ public final class JdkDocs {
             if (signatures == 0 && first == null)
                 return null;
             if (first != null)
-                text.append("\n\n").append(toText(first));
+                text.append("\n\n").append(toMarkdown(first, page, false));
         }
         return text.length() > SUMMARY_LIMIT ? text.substring(0, SUMMARY_LIMIT) + "…" : text.toString();
+    }
+
+    private static String oneLine(String markdown) {
+        return markdown.replaceAll("\\s*\\n\\s*", " ").strip();
+    }
+
+    /**
+     * The class a page documents, as java.util.Map.Entry: its path below the
+     * module or API directory. Null for a page that is not a class's, as a
+     * package summary or a doc-files page.
+     */
+    public static String classNameOf(File page) {
+        Path file = Path.of(page.canonicalPath());
+        String name = file.getFileName().toString();
+        if (!name.endsWith(".html") || name.contains("-") || !Character.isUpperCase(name.charAt(0)))
+            return null;
+        for (Path dir = file.getParent(); dir != null; dir = dir.getParent()) {
+            if (Files.isRegularFile(dir.resolve("module-summary.html")) || Files.isRegularFile(dir.resolve("element-list"))
+                    || Files.isRegularFile(dir.resolve("package-list"))) {
+                String relative = dir.relativize(file).toString().replace(java.io.File.separatorChar, '/');
+                if (relative.contains("doc-files/"))
+                    return null;
+                return relative.substring(0, relative.length() - 5).replace('/', '.');
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The local page for an online javadoc URL, as
+     * https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#length(),
+     * as a javadoc:PATH#ANCHOR target; null when there is none.
+     */
+    public static String localTarget(String url) {
+        int api = url.indexOf("/api/");
+        if (api < 0)
+            return null;
+        String rest = url.substring(api + 5);
+        int hash = rest.indexOf('#');
+        String anchor = hash < 0 ? null : rest.substring(hash + 1);
+        String path = hash < 0 ? rest : rest.substring(0, hash);
+        if (!path.endsWith(".html"))
+            return null;
+        String className = path.substring(0, path.length() - 5).replace('/', '.');
+        int slash = path.indexOf('/');
+        // JDK 9 and later put each module's pages under its own directory.
+        String withoutModule = slash < 0 ? null : className.substring(slash + 1);
+        File page = withoutModule != null ? find(withoutModule, null) : null;
+        if (page == null)
+            page = find(className, null);
+        if (page == null)
+            return null;
+        return target(page, anchor == null ? null : DocLinks.decodeField(anchor));
+    }
+
+    /** A javadoc: link target for page, at anchor when it is not null, its fields encoded as DocLinks says. */
+    public static String target(File page, String anchor) {
+        return "javadoc:" + DocLinks.encodeField(page.canonicalPath())
+                + (anchor == null || anchor.isEmpty() ? "" : "#" + DocLinks.encodeField(anchor));
     }
 
     private static String read(File page) {
@@ -229,39 +291,162 @@ public final class JdkDocs {
         return html.substring(start + open.length(), i - 6);
     }
 
-    private static final Pattern PRE = Pattern.compile("(?is)<pre[^>]*>(.*?)</pre>");
-    private static final Pattern PARAGRAPH = Pattern.compile("(?i)<(p|/p|ul|/ul|ol|/ol|dl|/dl|blockquote|/blockquote)\\b[^>]*>");
-    private static final Pattern BREAK = Pattern.compile("(?i)<(br|/dd|/dt|/h\\d)\\b[^>]*>");
-    private static final Pattern ITEM = Pattern.compile("(?i)<li\\b[^>]*>");
-    private static final Pattern TAG = Pattern.compile("<[^>]*>");
+    private static final Pattern TOKEN = Pattern.compile("<[^>]*>|[^<]+");
+    private static final Pattern ATTRIBUTE_HREF = Pattern.compile("(?i)\\bhref\\s*=\\s*\"([^\"]*)\"");
     private static final Pattern ENTITY = Pattern.compile("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);");
+    private static final String MARKDOWN_SPECIAL = "\\`*_[]<>#";
 
-    /** Javadoc HTML as wrapped paragraphs; preformatted blocks keep their lines. */
-    public static String toText(String html) {
+    /**
+     * Javadoc HTML as Markdown: code as Java code spans, preformatted blocks
+     * as Java fences, links to javadoc:PATH#ANCHOR targets (absolute URLs as
+     * they are), paragraphs and lists. code makes all of it code, as a
+     * signature is.
+     */
+    public static String toMarkdown(String html, File page, boolean code) {
         StringBuilder out = new StringBuilder();
-        Matcher pre = PRE.matcher(html);
-        int at = 0;
-        while (pre.find()) {
-            out.append(flow(html.substring(at, pre.start())));
-            String code = TAG.matcher(pre.group(1)).replaceAll("").replaceAll("^\\n+", "").stripTrailing();
-            out.append("\n\n").append(code).append("\n\n");
-            at = pre.end();
+        StringBuilder codeRun = new StringBuilder();
+        StringBuilder linkText = null;
+        String linkTarget = null;
+        int codeDepth = code ? 1 : 0;
+        StringBuilder pre = null; // a preformatted block's text, while in one
+        Matcher m = TOKEN.matcher(html);
+        while (m.find()) {
+            String token = m.group();
+            if (!token.startsWith("<")) {
+                String text = decode(token);
+                if (pre != null)
+                    pre.append(text);
+                else if (linkText != null)
+                    linkText.append(text.replaceAll("\\s+", " "));
+                else if (codeDepth > 0)
+                    codeRun.append(text.replaceAll("\\s+", " "));
+                else
+                    out.append(escape(text.replaceAll("\\s+", " ")));
+                continue;
+            }
+            String tag = token.substring(1, token.length() - 1).strip().toLowerCase(java.util.Locale.ROOT);
+            String name = tag.split("[\\s/>]", 2)[0];
+            boolean closing = name.isEmpty() && tag.startsWith("/");
+            if (closing)
+                name = tag.substring(1).split("[\\s>]", 2)[0];
+            if (pre != null && !(closing && name.equals("pre")))
+                continue;
+            switch (name) {
+                case "code" -> {
+                    if (linkText != null)
+                        break;
+                    if (closing) {
+                        if (codeDepth > 0 && --codeDepth == 0)
+                            flushCode(out, codeRun);
+                    } else if (codeDepth++ == 0)
+                        codeRun.setLength(0);
+                }
+                case "a" -> {
+                    if (closing) {
+                        if (linkText != null) {
+                            String label = linkText.toString().strip();
+                            if (linkTarget == null || label.isEmpty())
+                                (codeDepth > 0 ? codeRun : out).append(codeDepth > 0 ? label : escape(label));
+                            else
+                                out.append('[').append(escape(label)).append("](").append(linkTarget).append(')');
+                            linkText = null;
+                        }
+                    } else {
+                        Matcher href = ATTRIBUTE_HREF.matcher(token);
+                        if (codeDepth > 0)
+                            flushCode(out, codeRun);
+                        linkText = new StringBuilder();
+                        linkTarget = href.find() ? resolve(page, decode(href.group(1))) : null;
+                    }
+                }
+                case "pre" -> {
+                    if (closing) {
+                        if (pre != null)
+                            out.append("\n\n```java\n").append(codeBlock(pre.toString())).append("\n```\n\n");
+                        pre = null;
+                    } else {
+                        if (codeDepth > 0)
+                            flushCode(out, codeRun);
+                        pre = new StringBuilder();
+                    }
+                }
+                case "p", "ul", "ol", "dl", "blockquote" -> out.append("\n\n");
+                case "br", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6" -> out.append('\n');
+                case "li" -> out.append(closing ? "" : "\n- ");
+                default -> { }
+            }
         }
-        out.append(flow(html.substring(at)));
-        String text = decode(out.toString());
-        return text.replaceAll("[ \\t]+\\n", "\n").replaceAll("\\n{3,}", "\n\n").replaceAll("^\\n+", "").stripTrailing();
+        if (codeDepth > 0)
+            flushCode(out, codeRun);
+        return normalize(out.toString());
     }
 
-    private static String flow(String html) {
-        String flowed = html.replaceAll("\\s+", " ");
-        flowed = PARAGRAPH.matcher(flowed).replaceAll("\n\n");
-        flowed = BREAK.matcher(flowed).replaceAll("\n");
-        flowed = ITEM.matcher(flowed).replaceAll("\n• ");
-        flowed = TAG.matcher(flowed).replaceAll("");
-        return flowed.replaceAll(" *\\n *", "\n");
+    // A preformatted block's lines without the indentation they all share,
+    // their own indentation kept, and without the blank lines around them.
+    private static String codeBlock(String text) {
+        return text.stripTrailing().stripIndent().replaceFirst("^(?:[ \\t]*\\n)+", "");
     }
 
-    private static String decode(String text) {
+    // Prose lines trimmed and blank runs made one blank line; a fence's lines as they are.
+    private static String normalize(String markdown) {
+        StringBuilder out = new StringBuilder(markdown.length());
+        boolean fence = false, blank = false;
+        for (String line : markdown.split("\n", -1)) {
+            boolean marker = line.strip().startsWith("```");
+            String shown = fence && !marker ? line.stripTrailing() : line.strip();
+            if (!fence && shown.isEmpty()) {
+                blank = true;
+                continue;
+            }
+            if (out.length() > 0)
+                out.append(blank && !fence ? "\n\n" : "\n");
+            blank = false;
+            out.append(shown);
+            if (marker)
+                fence = !fence;
+        }
+        return out.toString();
+    }
+
+    // The code run as a Java code span; spaces alone stay spaces.
+    private static void flushCode(StringBuilder out, StringBuilder run) {
+        String code = run.toString();
+        run.setLength(0);
+        if (code.isBlank()) {
+            out.append(code);
+            return;
+        }
+        int lead = code.length() - code.stripLeading().length();
+        int trail = code.length() - code.stripTrailing().length();
+        String fence = code.contains("`") ? "``" : "`";
+        String pad = fence.length() > 1 ? " " : "";
+        out.append(" ".repeat(lead)).append(fence).append(pad).append(code.strip()).append(pad).append(fence)
+                .append("{.java}").append(" ".repeat(trail));
+    }
+
+    private static String escape(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (MARKDOWN_SPECIAL.indexOf(c) >= 0)
+                out.append('\\');
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    // A link's target: an absolute URL as it is, else a javadoc: target below page's directory.
+    private static String resolve(File page, String href) {
+        if (href.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*"))
+            return href.replace(" ", "%20").replace("(", "%28").replace(")", "%29");
+        int hash = href.indexOf('#');
+        String path = DocLinks.decodeField(hash < 0 ? href : href.substring(0, hash));
+        String anchor = hash < 0 ? null : DocLinks.decodeField(href.substring(hash + 1));
+        File target = path.isEmpty() ? page : File.getInstance(page.getParentFile(), path);
+        return target == null ? null : target(target, anchor);
+    }
+
+    static String decode(String text) {
         Matcher m = ENTITY.matcher(text);
         StringBuilder out = new StringBuilder();
         while (m.find()) {
@@ -347,31 +532,50 @@ public final class JdkDocs {
             SwingUtilities.invokeLater(() -> {
                 Throwable cause = failure instanceof java.util.concurrent.CompletionException c && c.getCause() != null
                         ? c.getCause() : failure;
-                if (cause != null)
+                if (cause != null) {
+                    Log.error("generateJdkDocs: " + cause.getMessage());
+                    Log.error(cause);
                     editor.status("JDK documentation failed: " + cause.getMessage());
+                }
                 else
                     editor.status("JDK " + version + " documentation ready in " + target);
             });
         });
     }
 
+    /** Where generateJdkDocs leaves javadoc's output for a version, kept after the build. */
+    public static Path log(String version) {
+        return root().resolve("javadoc-" + version + ".log");
+    }
+
     private static Path build(String version, Path sources, Path javadoc) throws IOException, InterruptedException {
         Files.createDirectories(root());
+        Path log = log(version);
         Path work = Files.createTempDirectory(root(), ".build-");
         try {
             Path src = work.resolve("src");
-            TreeSet<String> modules = extractJavaModules(sources, src);
+            // A module without its module-info.java can't be documented from source.
+            TreeSet<String> modules = new TreeSet<>();
+            for (String module : extractJavaModules(sources, src))
+                if (Files.isRegularFile(src.resolve(module).resolve("module-info.java")))
+                    modules.add(module);
             if (modules.isEmpty())
-                throw new IOException(sources + " holds no java.* modules");
+                throw new IOException(sources + " holds no java.* module sources");
             Path out = work.resolve("out");
-            Path log = work.resolve("javadoc.log");
-            Process process = new ProcessBuilder(javadoc.toString(), "-quiet", "-Xdoclint:none", "-notimestamp",
-                    "--module-source-path", src.toString(), "--module", String.join(",", modules),
-                    "-d", out.toString())
-                    .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            List<String> command = new ArrayList<>(List.of(javadoc.toString(), "-quiet", "-Xdoclint:none",
+                    "-notimestamp", "--module-source-path", src.toString(), "--module", String.join(",", modules),
+                    "-d", out.toString()));
+            // A vendor's patched sources may not all compile; the docs are still worth having.
+            if (supportsIgnoreSourceErrors(javadoc))
+                command.add(1, "--ignore-source-errors");
+            Files.writeString(log, String.join(" ", command) + "\n\n", StandardCharsets.UTF_8);
+            Process process = new ProcessBuilder(command).redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
             int exit = process.waitFor();
-            if (exit != 0 || !Files.isRegularFile(out.resolve("element-list")))
+            if (exit != 0 || !Files.isRegularFile(out.resolve("element-list"))) {
+                Log.error("generateJdkDocs: javadoc exited " + exit + ":\n" + tail(log, 30));
                 throw new IOException("javadoc exited " + exit + "; see " + log);
+            }
             Path target = root().resolve(version);
             if (Files.exists(target))
                 deleteTree(target);
@@ -380,6 +584,29 @@ public final class JdkDocs {
         }
         finally {
             deleteTree(work);
+        }
+    }
+
+    // A hidden option: --help doesn't list it, so ask the tool whether it takes it.
+    private static boolean supportsIgnoreSourceErrors(Path javadoc) throws InterruptedException {
+        try {
+            Process probe = new ProcessBuilder(javadoc.toString(), "--ignore-source-errors", "--version")
+                    .redirectErrorStream(true).start();
+            probe.getInputStream().readAllBytes();
+            return probe.waitFor() == 0;
+        }
+        catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static String tail(Path file, int lines) {
+        try {
+            List<String> all = Files.readAllLines(file, StandardCharsets.UTF_8);
+            return String.join("\n", all.subList(Math.max(0, all.size() - lines), all.size()));
+        }
+        catch (IOException | RuntimeException e) {
+            return "";
         }
     }
 

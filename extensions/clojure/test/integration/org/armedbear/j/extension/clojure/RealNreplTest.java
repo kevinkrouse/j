@@ -105,8 +105,8 @@ public class RealNreplTest {
         String tooling = session.sessionId(Role.TOOLING).orElseThrow();
         var init = eval(Role.USER, "(do (require '[clojure.string :as s]) :ready)", null);
         assertFalse(value(init).error());
-        String doc = value(session.documentation(tooling, "user", "s/join", active)).text();
-        assertTrue(doc.startsWith("clojure.string/join\n"), doc);
+        String doc = value(session.documentation(tooling, "user", "s/join", active)).markdown();
+        assertTrue(doc.startsWith("# clojure.string/join\n\n```clojure\n"), doc);
         assertTrue(doc.contains("[coll]"), doc);
         assertTrue(doc.contains("separator"), doc);
         String signature = value(session.signature(tooling, "user", "s/join", active));
@@ -186,7 +186,7 @@ public class RealNreplTest {
                 }
                 if (prefix.equals("str/jn")) {
                     String preview = value(ClojureCompletions.documentation(request, selected.orElseThrow(), active));
-                    assertTrue(preview.startsWith("clojure.string/join\n"), preview);
+                    assertTrue(preview.startsWith("# clojure.string/join\n"), preview);
                     assertTrue(preview.contains("[separator coll]"), preview);
                     assertTrue(preview.contains("Returns"), preview);
                 }

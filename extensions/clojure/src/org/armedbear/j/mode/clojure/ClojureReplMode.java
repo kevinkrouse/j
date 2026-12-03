@@ -41,6 +41,7 @@ import org.armedbear.j.SyntaxIterator;
 import org.armedbear.j.extension.clojure.ClojureCommands;
 import org.armedbear.j.extension.clojure.ClojureCompletionContext;
 import org.armedbear.j.extension.clojure.ClojureCompletions;
+import org.armedbear.j.extension.clojure.ClojureDocumentation;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 import org.armedbear.j.extension.clojure.ClojureReplCommands;
 
@@ -143,6 +144,16 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     public CompletionStage<String> getCompletionDocumentation(
             CompletionRequest request, CompletionCandidate candidate, CancellationToken cancellation) {
         return ClojureCompletions.documentation(request, candidate, cancellation);
+    }
+
+    @Override
+    public CompletionStage<String> getQuickDocumentation(Editor editor, CancellationToken token) {
+        return ClojureDocumentation.quick(editor, token);
+    }
+
+    @Override
+    public CompletionStage<String> getLinkedDocumentation(Editor editor, String link, CancellationToken token) {
+        return ClojureDocumentation.linked(editor, link, token);
     }
 
     @Override

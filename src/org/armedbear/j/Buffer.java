@@ -711,6 +711,19 @@ public class Buffer extends SystemBuffer {
         return cache;
     }
 
+    /**
+     * The link at pos (Mode.getLinkAt). A buffer with links of its own, as
+     * a documentation buffer's symbols, adds them.
+     */
+    public TextLink getLinkAt(Editor editor, Position pos) {
+        return getMode().getLinkAt(editor, pos);
+    }
+
+    /** Follows a target of this buffer's own kind; false leaves it to FollowLink. */
+    public boolean follow(Editor editor, String target) {
+        return false;
+    }
+
     public final Formatter getFormatter() {
         return formatter;
     }

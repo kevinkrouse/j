@@ -158,6 +158,9 @@ public class LocalTag extends Tag {
             default:
                 base = "method";
                 break;
+            case TAG_NAMESPACE:
+                base = "namespace";
+                break;
             case TAG_FIELD:
             case TAG_CONSTANT: // Lisp
             case TAG_PARAMETER: // Lisp
@@ -205,7 +208,7 @@ public class LocalTag extends Tag {
     public boolean isGlobal() {
         return switch (type) {
             case TAG_INTERFACE, TAG_CLASS, TAG_METHOD, TAG_EXPLICIT, TAG_DEFUN, TAG_GENERIC_FUNCTION,
-                TAG_MACRO, TAG_STRUCT -> true;
+                TAG_MACRO, TAG_STRUCT, TAG_NAMESPACE -> true;
             default -> false;
         };
     }

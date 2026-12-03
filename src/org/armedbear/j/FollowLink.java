@@ -153,7 +153,7 @@ public final class FollowLink {
     /** Whether there is a link at the caret. */
     public static boolean hasLinkAt(Editor editor) {
         return editor.getDot() != null
-            && editor.getMode().getLinkAt(editor, editor.getDot()) != null;
+            && editor.getBuffer().getLinkAt(editor, editor.getDot()) != null;
     }
 
     public static void followLink() {
@@ -169,7 +169,7 @@ public final class FollowLink {
             editor.mouseMoveDotToPoint(mouseEvent);
         if (editor.getDot() == null)
             return;
-        final TextLink link = editor.getMode().getLinkAt(editor, editor.getDot());
+        final TextLink link = editor.getBuffer().getLinkAt(editor, editor.getDot());
         if (link == null)
             editor.status("No link here");
         else if (link.getTarget() == null)
@@ -183,6 +183,8 @@ public final class FollowLink {
     /** Goes where target points, from editor's buffer. */
     public static void follow(Editor editor, String target) {
         target = target.trim();
+        if (editor.getBuffer().follow(editor, target))
+            return;
         if (SCHEME.matcher(target).find() && !target.startsWith("file:")) {
             browser.accept(target);
             editor.status("Opening " + target);
