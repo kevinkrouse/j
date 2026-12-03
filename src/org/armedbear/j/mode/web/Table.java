@@ -80,13 +80,23 @@ final class Table implements WebConstants {
             return text.isBlank() && anchors.isEmpty();
         }
 
-        // Where the text starts after its indent and any bullet: where its
-        // wrapped lines start.
+        // Where the text starts after its indent and any bullet or item
+        // number ("12. "): where its wrapped lines start.
         int hang() {
+            final int n = text.length();
             int i = 0;
-            while (i < text.length() && (text.charAt(i) == ' ' || text.charAt(i) == '\u2022'))
+            while (i < n && text.charAt(i) == ' ')
                 ++i;
-            return i < text.length() ? i : 0;
+            int digits = i;
+            while (digits < n && Character.isDigit(text.charAt(digits)))
+                ++digits;
+            if (digits > i && digits + 1 < n && text.charAt(digits) == '.' && text.charAt(digits + 1) == ' ')
+                i = digits + 1;
+            else if (i < n && text.charAt(i) == '\u2022')
+                ++i;
+            while (i < n && text.charAt(i) == ' ')
+                ++i;
+            return i < n ? i : 0;
         }
 
         // The narrowest the line can be wrapped without breaking a word.

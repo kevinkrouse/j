@@ -91,6 +91,15 @@ public class WebLoaderTableTest {
         assertFalse(bold(lines, "cell"));
     }
 
+    @Test
+    public void aNumberedItemInACellWrapsUnderItsText() {
+        final List<String> text = texts(
+            "<table><tr><td>x</td><td><ol><li>" + "word ".repeat(20).strip() + "</li></ol></td></tr></table>");
+        assertEquals(2, text.size(), text.toString());
+        assertTrue(text.get(0).startsWith("x   1. word"), text.get(0));
+        assertEquals(7, text.get(1).indexOf("word"), text.get(1));
+    }
+
     private static List<String> texts(String html) {
         final List<String> texts = new ArrayList<>();
         for (Line line = new WebLoader(new StringReader(html)).load().getFirstLine(); line != null; line = line.next())
