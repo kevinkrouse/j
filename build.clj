@@ -900,14 +900,12 @@
 
 (defn- clojure-test!
   "Run an extension's pure clojure.test tests: the *_test.clj files under
-  its test/src, on a bare JVM -- no editor, no display. The test
-  namespaces see the extension's src on the classpath, so they require
-  the pure namespaces directly. run-tests returns {:fail n :error n};
-  exit non-zero when either is positive."
+  its test/src, on a bare JVM -- no editor, no display. Load the extension
+  from source, with core classes available to namespaces that import them.
+  run-tests returns {:fail n :error n}; exit non-zero when either is positive."
   [{:keys [src test-src basis nss]}]
-  (let [cp (join-paths [(abs-path src)
-                        (abs-path test-src)
-                        (lib-jars basis)])]
+  (let [cp (join-paths [(abs-path classes-dir) (abs-path src) (abs-path test-src)]
+                       (lib-jars basis))]
     (when (seq nss)
       (let [{:keys [exit]}
             (shell {:continue true} "java" "-cp" cp "clojure.main" "-e"

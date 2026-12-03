@@ -593,10 +593,10 @@ Two layers, matching the two halves:
   on a bare JVM with no editor: generation always yields a valid full grid;
   every generated puzzle has exactly one solution; the solver solves what the
   generator makes; validation flags row/column/box conflicts; render produces
-  a fixed line count and a cell map covering all 81 cells. Run via a
-  `clojure-test!` build step (a `clojure.main` that calls
-  `clojure.test/run-all-tests` and exits non-zero on failure), invoked from
-  `test-extensions` when the extension has `test/**/*_test.clj`.
+  a fixed line count and a cell map covering all 81 cells. `test-extensions`
+  runs the discovered `*_test.clj` namespaces via `clojure.test/run-tests`.
+  The test JVM includes core's compiled classes so the persistence tests can
+  use j's state directories without starting an editor.
 
 - **Glue — JUnit, on the existing harness.** `ModeWiringTest` and
   `BufferRenderTest` use `EditorHarness` like the other extension tests: the
