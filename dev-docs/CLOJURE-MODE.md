@@ -3099,8 +3099,9 @@ partially initialized and initialized namespaces without side effects.
   RAW_STDIN does not open it. The delivered popup refreshes after explicit
   invocation; the planned popup UX slice also opens it on typing when enabled.
   Reuse `CaretPopup`, `Editor.showCaretPopup` and
-  its popup-scoped `KeyMap`: Tab/Enter accept, Ctrl-N/P select candidates,
-  Escape dismisses only while this popup owns those keys. Keep ordinary
+  its popup-scoped `KeyMap`: Tab/Enter accept, Up/Down or Ctrl-P/N select
+  candidates, and Page Up/Down scroll the preview (the list if no preview
+  is visible). Escape dismisses only while this popup owns those keys. Keep ordinary
   indent/new-buffer/find-file and REPL-history bindings unchanged outside
   the popup. Do not globally rebind those keys. This requires a core
   event-dispatch change: `Editor.handleJEvent` currently gates popup maps

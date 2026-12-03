@@ -1112,8 +1112,11 @@ Opens asynchronous completion for the identifier prefix before the caret,
 using the current language mode's completion provider.
 <p>
 Run it from the command finder or the Mode menu. While the popup is open,
-Tab or Enter accepts, Ctrl-N and Ctrl-P select candidates, and Escape
-dismisses it. Typing or deleting prefix characters refreshes the results.
+Up/Down or Ctrl-P/Ctrl-N highlight the previous/next candidate. Page Up
+and Page Down scroll the highlighted candidate's documentation, or page
+through the list if no preview is visible. The mouse wheel scrolls the
+pane under the pointer without changing the highlight. Tab or Enter
+accepts; Escape dismisses. Typing or deleting prefix characters refreshes the results.
 These keys keep their ordinary bindings after dismissal. Modes without a
 provider report no completions. Raw REPL input and protected transcript
 positions do not offer language completion.
@@ -4886,7 +4889,9 @@ comes back to it.
 Shows documentation for the symbol under the caret in a popup, without
 switching buffers. In connected Clojure source and REPL input it uses the
 same lookup as the completion preview; in Java it looks up JDK classes and
-members. Click a link to follow it, or press Escape to dismiss the popup.
+members. Up/Down scroll by line and Page Up/Page Down by page without
+moving the source caret. You can also scroll with the wheel over the popup,
+click a link to follow it, or press Escape to dismiss it.
 <p>
 <b>Default key mapping:</b> Ctrl Q
 <p>

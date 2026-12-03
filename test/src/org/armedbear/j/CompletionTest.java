@@ -176,6 +176,33 @@ public class CompletionTest {
     }
 
     @Test
+    public void scrollingAndDismissingQuickDocPreservesVimInsertionPoint() throws Exception {
+        edt(() -> {
+            h = EditorHarness.create("abc\ndef\n").mode(mode).vim().cursor(0, 1);
+            h.keys("i<C-q>");
+        });
+        mode.quickDoc.complete("A long documentation line.\n".repeat(60));
+        edt(() -> {
+            var popup = assertInstanceOf(QuickDoc.Popup.class, h.editor().getCaretPopup());
+            // The harness has no frame to lay out the popup.
+            var pane = component(popup, javax.swing.JScrollPane.class);
+            pane.setSize(240, 100);
+            pane.doLayout();
+            pane.getViewport().doLayout();
+            var bar = pane.getVerticalScrollBar();
+            h.keys("<Down>");
+            int line = bar.getValue();
+            assertTrue(line > 0);
+            h.keys("<PageDown>");
+            assertTrue(bar.getValue() > line);
+            h.keys("<PageUp><Up>");
+            assertEquals(0, bar.getValue());
+            h.keys("<Esc>X");
+            h.assertText("aXbc\ndef\n");
+        });
+    }
+
+    @Test
     public void previewFollowsHighlightedCandidateAndIgnoresLateReplies() throws Exception {
         mode.previews = new LinkedBlockingQueue<>();
         on(false);
@@ -380,7 +407,7 @@ public class CompletionTest {
             edt(() -> assertNotNull(h.editor().getCaretPopup()));
             complete(call, "foo", "format");
             edt(() -> {
-                h.keys("<C-n><C-p><C-n><Tab>");
+                h.keys("<Down><C-p><C-n><Up><Down><Tab>");
                 h.assertText("format\n");
                 assertNull(h.editor().getCaretPopup());
                 if (vim)

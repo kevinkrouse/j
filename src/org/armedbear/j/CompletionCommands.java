@@ -406,8 +406,14 @@ public final class CompletionCommands {
             start = editor.getDotOffset() - request.prefix().length();
             keys.mapKey(KeyEvent.VK_TAB, 0, "completionAccept", this::accept);
             keys.mapKey(KeyEvent.VK_ENTER, 0, "completionAccept", this::accept);
-            keys.mapKey(KeyEvent.VK_N, CTRL_MASK, "completionNext", () -> select(1));
-            keys.mapKey(KeyEvent.VK_P, CTRL_MASK, "completionPrevious", () -> select(-1));
+            Runnable next = () -> navigate(1, false);
+            Runnable previous = () -> navigate(-1, false);
+            keys.mapKey(KeyEvent.VK_DOWN, 0, "completionNext", next);
+            keys.mapKey(KeyEvent.VK_N, CTRL_MASK, "completionNext", next);
+            keys.mapKey(KeyEvent.VK_UP, 0, "completionPrevious", previous);
+            keys.mapKey(KeyEvent.VK_P, CTRL_MASK, "completionPrevious", previous);
+            keys.mapKey(KeyEvent.VK_PAGE_DOWN, 0, "completionPageDown", () -> navigate(1, true));
+            keys.mapKey(KeyEvent.VK_PAGE_UP, 0, "completionPageUp", () -> navigate(-1, true));
             keys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", this::dismiss);
             // An automatic popup is invisible until candidates arrive, so it must
             // not take Escape away from the input handler (e.g. leaving Vim insert).
@@ -680,13 +686,21 @@ public final class CompletionCommands {
             }, editor::closeCaretPopup, token);
         }
 
-        private void select(int delta) {
+        private void navigate(int direction, boolean page) {
             if (!current(context)) {
                 editor.closeCaretPopup();
                 return;
             }
-            if (!model.isEmpty()) {
-                int next = Math.floorMod(list.getSelectedIndex() + delta, model.size());
+            if (page && preview.isVisible()) {
+                QuickDoc.scroll(preview, direction, true);
+            } else if (!model.isEmpty()) {
+                int index = list.getSelectedIndex();
+                int next;
+                if (page) {
+                    int rows = Math.max(1, list.getLastVisibleIndex() - list.getFirstVisibleIndex());
+                    next = Math.clamp(index + direction * rows, 0, model.size() - 1);
+                } else
+                    next = Math.floorMod(index + direction, model.size());
                 list.setSelectedIndex(next);
                 list.ensureIndexIsVisible(next);
             }

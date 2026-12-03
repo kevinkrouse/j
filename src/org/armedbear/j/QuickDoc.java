@@ -24,13 +24,20 @@ import org.armedbear.j.mode.markdown.DocPane;
  * quickDoc: the documentation of the symbol at the caret in a popup beside
  * it, the one completion previews a candidate's documentation in, as
  * IntelliJ's Quick Documentation. Links in it show their target's
- * documentation in place; Escape or any command closes it.
+ * documentation in place; Escape or a non-navigation command closes it.
  */
 public final class QuickDoc {
     private QuickDoc() {}
 
     static final int COLUMNS = 80;
     private static final int LINES = 18;
+
+    /** Use the Markdown view's native increments without giving it keyboard focus. */
+    static void scroll(JScrollPane pane, int direction, boolean page) {
+        var bar = pane.getVerticalScrollBar();
+        int increment = page ? bar.getBlockIncrement(direction) : bar.getUnitIncrement(direction);
+        bar.setValue(bar.getValue() + direction * increment);
+    }
 
     public static void quickDoc(Editor editor) {
         if (editor == null || editor.getDot() == null)
@@ -77,7 +84,7 @@ public final class QuickDoc {
         }));
     }
 
-    /** The documentation beside the caret, until the next command. */
+    /** The documentation beside the caret; the editor keeps keyboard focus. */
     static final class Popup extends JPanel implements CaretPopup {
         private final Editor editor;
         private final DocPane pane;
@@ -99,8 +106,17 @@ public final class QuickDoc {
             scroll.setBorder(BorderFactory.createEmptyBorder());
             add(scroll);
             setBorder(BorderFactory.createLineBorder(formatter.getColor(0)));
+            keys.mapKey(KeyEvent.VK_UP, 0, "quickDocUp", () -> scroll(-1, false));
+            keys.mapKey(KeyEvent.VK_DOWN, 0, "quickDocDown", () -> scroll(1, false));
+            keys.mapKey(KeyEvent.VK_PAGE_UP, 0, "quickDocPageUp", () -> scroll(-1, true));
+            keys.mapKey(KeyEvent.VK_PAGE_DOWN, 0, "quickDocPageDown", () -> scroll(1, true));
             keys.mapKey(KeyEvent.VK_ESCAPE, 0, "quickDocDismiss", editor::closeCaretPopup);
             showMarkdown("Loading documentation…");
+        }
+
+        private void scroll(int direction, boolean page) {
+            QuickDoc.scroll(scroll, direction, page);
+            editor.replacingCaretPopup();
         }
 
         private void follow(String target) {
@@ -149,6 +165,11 @@ public final class QuickDoc {
         @Override
         public KeyMap getKeyMap() {
             return keys;
+        }
+
+        @Override
+        public boolean handlesTextEntryKeys() {
+            return true;
         }
 
         @Override

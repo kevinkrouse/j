@@ -37,8 +37,9 @@ Files ending in <code>.edn</code> use a separate
 <h3><a name="completion">Completion</a></h3>
 <p>
 Use Ctrl Space or <code>completeAtPoint</code> on a symbol in a source buffer
-or the live REPL code input. Tab or Enter accepts a candidate; Escape
-returns to editing. Raw stdin and the REPL transcript are not code input.
+or the live REPL code input. Up/Down or Ctrl-P/Ctrl-N highlight candidates.
+Tab or Enter accepts; Escape returns to editing. Raw stdin and the REPL
+transcript are not code input.
 <p>
 Completion offers matching identifiers from the current source even when
 disconnected. For a connected Clojure project it also queries the tooling
@@ -93,8 +94,9 @@ Looking up a symbol never loads the source file or initializes a namespace.
 <p>
 Press <b>Ctrl Q</b> (<a href="commands.html#quickDoc">quickDoc</a>) to see
 the shorter entry at the caret without opening a buffer. The completion
-preview uses the same presentation for the highlighted candidate. Links
-in either popup can be followed without inserting a completion.
+preview uses the same presentation for the highlighted candidate. Page Up
+and Page Down scroll either documentation pane; in quickDoc, Up and Down
+also scroll by line. Scrolling or following a link does not insert a completion.
 <p>
 Set <code>ClojureMode.clojureDocs</code> to <code>true</code> (default
 <code>false</code>) to add community documentation from clojuredocs.org:
