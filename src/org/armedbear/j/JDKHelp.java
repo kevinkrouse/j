@@ -26,7 +26,6 @@ import java.awt.event.MouseEvent;
 import java.util.List;
 import org.armedbear.j.mode.java.JavaSource;
 import org.armedbear.j.mode.web.WebBuffer;
-import org.armedbear.j.util.Utilities;
 
 public final class JDKHelp {
     public static void jdkHelp() {
@@ -38,57 +37,22 @@ public final class JDKHelp {
     public static void jdkHelp(final String className) {
         if (className == null || className.length() == 0)
             return;
-        final String jdkDocPath =
-            Editor.preferences().getStringProperty(Property.JDK_DOC_PATH);
-        if (jdkDocPath == null)
-            return;
-        final List<String> dirnames = getDirectoriesInPath(jdkDocPath);
-        if (dirnames == null)
-            return;
         final Editor editor = Editor.currentEditor();
+        final List<File> dirs = JdkDocs.directories(JdkDocs.version(JdkDocs.defaultJdkHome()));
+        if (dirs.isEmpty()) {
+            MessageDialog.showMessageDialog(editor,
+                "No JDK documentation: set jdkDocPath, or run generateJdkDocs to build it from the JDK's src.zip",
+                "JDK Help");
+            return;
+        }
         final Frame frame = editor.getFrame();
-        final Buffer buffer = editor.getBuffer();
         frame.setWaitCursor();
-        final String[] imports = JavaSource.getImports(buffer);
-        final int size = dirnames.size();
-        for (final String dirname : dirnames) {
-            final File dir = File.getInstance(dirname);
-            File file = JavaSource.findImport(
-                className,
-                imports,
-                dir,
-                ".html"
-            );
-            if (file == null || !file.isFile()) {
-                // Not found. Look in "api" subdirectory if it exists.
-                final File apiDir = File.getInstance(dir, "api");
-                if (apiDir != null && apiDir.isDirectory()) {
-                    file = JavaSource.findImport(
-                        className,
-                        imports,
-                        apiDir,
-                        ".html"
-                    );
-                }
-            }
+        final String[] imports = JavaSource.getImports(editor.getBuffer());
+        for (final File dir : dirs) {
+            final File file = JavaSource.findImport(className, imports, dir, ".html");
             if (file != null && file.isFile()) {
-                Buffer buf = null;
-                // Look for existing buffer.
-                for (Buffer b : Editor.getBufferList()) {
-                    if (b instanceof WebBuffer && b.getFile().equals(file)) {
-                        buf = b;
-                        break;
-                    }
-                }
-                if (buf == null) {
-                    buf = WebBuffer.createWebBuffer(file, null, null);
-                    buf.setTransient(true);
-                }
-                if (editor.getBuffer() != buf) {
-                    editor.makeNext(buf);
-                    editor.activateInOtherWindow(buf);
-                }
                 frame.setDefaultCursor();
+                show(editor, file, null);
                 return;
             }
         }
@@ -98,6 +62,34 @@ public final class JDKHelp {
             "No help available for ".concat(className),
             "JDK Help"
         );
+    }
+
+    /** A JDK documentation page in the other window, scrolled to ref when it is not null. */
+    public static void show(Editor editor, File file, String ref) {
+        WebBuffer buf = null;
+        for (Buffer b : Editor.getBufferList()) {
+            if (b instanceof WebBuffer web && file.equals(b.getFile())) {
+                buf = web;
+                break;
+            }
+        }
+        boolean existing = buf != null;
+        if (buf == null) {
+            buf = WebBuffer.createWebBuffer(file, null, ref);
+            buf.setTransient(true);
+        }
+        Editor shown = editor;
+        if (editor.getBuffer() != buf) {
+            editor.makeNext(buf);
+            shown = editor.activateInOtherWindow(buf);
+        }
+        if (existing && ref != null && shown != null) {
+            final Position pos = buf.findRef(ref);
+            if (pos != null) {
+                shown.moveDotTo(pos);
+                shown.updateDisplay();
+            }
+        }
     }
 
     public static void source() {
@@ -137,25 +129,6 @@ public final class JDKHelp {
                 "Source"
             );
         }
-    }
-
-    private static List<String> getDirectoriesInPath(String path) {
-        final List<String> dirNames = Utilities.getDirectoriesInPath(path);
-        final int size = dirNames.size();
-        if (size == 0) {
-            MessageDialog.showMessageDialog("Empty path", "Error");
-            return null;
-        }
-        for (final String dirName : dirNames) {
-            final File dir = File.getInstance(dirName);
-            if (!dir.isDirectory()) {
-                StringBuilder sb = new StringBuilder("Directory \"");
-                sb.append(dir.canonicalPath());
-                sb.append("\" does not exist");
-                MessageDialog.showMessageDialog(sb.toString(), "Error");
-            }
-        }
-        return dirNames;
     }
 
     private static String getClassNameInCurrentEditor() {

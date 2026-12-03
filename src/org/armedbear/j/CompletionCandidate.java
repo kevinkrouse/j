@@ -20,8 +20,7 @@ public record CompletionCandidate(String text, Kind kind, String source) {
         STATIC_FIELD("field", "static"),
         CLASS("class", null),
         INTERFACE("interface", null),
-        // The Clojure sidebar draws an ns as a class.
-        NAMESPACE("class", null);
+        NAMESPACE("namespace", null);
 
         private final String base;
         private final String badge;

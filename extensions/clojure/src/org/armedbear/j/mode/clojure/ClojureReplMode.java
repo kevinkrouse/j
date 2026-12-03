@@ -38,6 +38,7 @@ import org.armedbear.j.Property;
 import org.armedbear.j.ReadlineCommands;
 import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.SyntaxIterator;
+import org.armedbear.j.extension.clojure.ClojureCommands;
 import org.armedbear.j.extension.clojure.ClojureCompletionContext;
 import org.armedbear.j.extension.clojure.ClojureCompletions;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
@@ -142,6 +143,11 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     public CompletionStage<String> getCompletionDocumentation(
             CompletionRequest request, CompletionCandidate candidate, CancellationToken cancellation) {
         return ClojureCompletions.documentation(request, candidate, cancellation);
+    }
+
+    @Override
+    public CompletionStage<java.nio.file.Path> getProjectJdkHome(Editor editor) {
+        return ClojureCommands.projectJdkHome(editor);
     }
 
     @Override

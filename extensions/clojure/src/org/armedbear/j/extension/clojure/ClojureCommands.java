@@ -281,6 +281,22 @@ public final class ClojureCommands {
         return projectKey(editor).map(found -> ProjectDiscovery.key(found.directory()));
     }
 
+    /**
+     * The java.home of the project's connected JVM; without a ready
+     * connection, the default JDK (see JdkDocs.defaultJdkHome).
+     */
+    public static java.util.concurrent.CompletionStage<Path> projectJdkHome(Editor editor) {
+        ClojureRuntime runtime = ClojureExtension.runtime();
+        Optional<NreplSession> session = runtime == null ? Optional.empty()
+                : projectKeyFor(editor).flatMap(runtime::session).filter(s -> s.state() == NreplSession.State.READY);
+        NreplSession.CompletionRoute route = session.map(NreplSession::completionRoute).orElse(null);
+        if (route == null)
+            return java.util.concurrent.CompletableFuture.completedStage(org.armedbear.j.JdkDocs.defaultJdkHome());
+        String namespace = route.userNamespace() == null ? "user" : route.userNamespace();
+        return session.get().javaHome(route.toolingId(), namespace, new org.armedbear.j.CancellationToken.Source())
+                .thenApply(home -> home == null ? org.armedbear.j.JdkDocs.defaultJdkHome() : Path.of(home));
+    }
+
     private static String cause(Throwable failure) {
         Throwable cause = failure;
         while (cause.getCause() != null)

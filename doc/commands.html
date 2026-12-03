@@ -184,6 +184,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#followLink">followLink</a></li>
     <li><a href="commands.html#followLinkOrTask">followLinkOrTask</a></li>
     <li><a href="commands.html#forwardSexp">forwardSexp</a></li>
+    <li><a href="commands.html#generateJdkDocs">generateJdkDocs</a></li>
     <li><a href="commands.html#git">git</a></li>
     <li><a href="commands.html#gitSetParent">gitSetParent</a></li>
     <li><a href="commands.html#gotoBookmark">gotoBookmark</a></li>
@@ -2711,6 +2712,29 @@ is skipped.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="generateJdkDocs">generateJdkDocs</a><dl><dd>
+<p>
+Builds the JDK API documentation of the project's JDK from that JDK's own
+<code>lib/src.zip</code> with its <code>javadoc</code>, into
+<code>~/.cache/j/jdk-docs/</code><i>version</i>. It covers the
+<code>java.*</code> modules, takes about half a minute and needs about
+200 MB. <a href="#jdkHelp">jdkHelp</a> and Clojure documentation lookups then
+find Java classes there when <a href="preferences.html#jdkDocPath">jdkDocPath</a>
+doesn't. The status bar reports progress.
+<p>
+With an argument, it builds the documentation of the JDK installed there:
+<pre>
+        generateJdkDocs /usr/lib/jvm/java-21-openjdk</pre>
+Without one, a Clojure buffer uses the JDK of the connected runtime; other
+buffers use <code>$JAVA_HOME</code>, else the JDK running j. The JDK must
+include <code>lib/src.zip</code> and <code>bin/javadoc</code>.
+<p>
+<b>Default key mapping:</b> None
+<p>
+<b>See also:</b> <a href="#jdkHelp">jdkHelp</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="git">git</a><dl><dd>
 <p>
 Executes an arbitrary git command. The git command, together with any required
@@ -3262,15 +3286,19 @@ The help file is displayed in another window, splitting the current window if
 necessary. The help buffer can subsequently be dismissed using
 <a href="#escape">escape</a>, mapped by default to Escape.
 <p>
-For this to work, you need to add a line to your
-<a href="preferences.html">preferences</a> file specifying the location of the
-JDK documentation, a directory for each module whose classes you want:
+It looks in the directories of
+<a href="preferences.html#jdkDocPath">jdkDocPath</a>, a directory for each
+module whose classes you want:
 <pre>
         jdkDocPath=/home/peter/jdk-docs/api/java.base:/home/peter/jdk-docs/api/java.desktop</pre>
+then in the documentation <a href="#generateJdkDocs">generateJdkDocs</a> built
+from a JDK's <code>src.zip</code>, preferring that of <code>$JAVA_HOME</code>
+(else the JDK running j).
 <p>
 <b>Default key mapping:</b> Alt F1 in Java mode
 <p>
-<b>See also:</b> <a href="preferences.html#jdkDocPath">jdkDocPath</a>
+<b>See also:</b> <a href="preferences.html#jdkDocPath">jdkDocPath</a>,
+<a href="#generateJdkDocs">generateJdkDocs</a>
 <br><br>
 </dl><!--<hr>-->
 

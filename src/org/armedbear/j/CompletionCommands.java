@@ -362,6 +362,9 @@ public final class CompletionCommands {
         popup.request();
     }
 
+    // Columns of the documentation preview, when the window is wide enough.
+    private static final int PREVIEW_COLUMNS = 80;
+
     static final class Popup extends JPanel implements CaretPopup {
         private final Editor editor;
         private final Buffer buffer;
@@ -799,8 +802,17 @@ public final class CompletionCommands {
             Point caret = display.getCaretPoint();
             Dimension desired = list.getPreferredSize();
             int available = display.getWidth();
-            int previewWidth = preview.isVisible() ? Math.min(UIScale.scale(360), available / 2) : 0;
-            int width = Math.min(Math.max(UIScale.scale(180), desired.width + 24) + previewWidth, available);
+            int listWidth = Math.max(UIScale.scale(180), desired.width + 24);
+            int previewWidth = 0;
+            if (preview.isVisible()) {
+                // Docstrings are laid out for about 80 columns; give them that
+                // when the window has room, never less than half of it.
+                var insets = documentation.getInsets();
+                int columns = PREVIEW_COLUMNS * documentation.getFontMetrics(documentation.getFont()).charWidth('m')
+                        + insets.left + insets.right + preview.getVerticalScrollBar().getPreferredSize().width + 2;
+                previewWidth = Math.max(Math.min(columns, available - listWidth), Math.min(columns, available / 2));
+            }
+            int width = Math.min(listWidth + previewWidth, available);
             if (preview.isVisible())
                 preview.setPreferredSize(new Dimension(previewWidth, 0));
             int height = Math

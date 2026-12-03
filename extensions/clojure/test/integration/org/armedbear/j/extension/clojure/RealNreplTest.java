@@ -105,7 +105,7 @@ public class RealNreplTest {
         String tooling = session.sessionId(Role.TOOLING).orElseThrow();
         var init = eval(Role.USER, "(do (require '[clojure.string :as s]) :ready)", null);
         assertFalse(value(init).error());
-        String doc = value(session.documentation(tooling, "user", "s/join", active));
+        String doc = value(session.documentation(tooling, "user", "s/join", active)).text();
         assertTrue(doc.startsWith("clojure.string/join\n"), doc);
         assertTrue(doc.contains("[coll]"), doc);
         assertTrue(doc.contains("separator"), doc);
@@ -117,6 +117,20 @@ public class RealNreplTest {
         assertInstanceOf(NreplSession.MissingCompletionNamespace.class, assertThrows(ExecutionException.class,
                 () -> value(session.documentation(tooling, "absent.doc", "map", active))).getCause());
         assertEquals("nil", value(eval(Role.USER, "(find-ns 'absent.doc)", null)).value());
+    }
+
+    @Test
+    void javaClassesResolveThroughImportsAndQualifiedNames() throws Exception {
+        String tooling = session.sessionId(Role.TOOLING).orElseThrow();
+        var integer = value(session.javaClass(tooling, "user", "Integer", active));
+        assertEquals("java.lang.Integer", integer.name());
+        assertFalse(integer.javaVersion().isBlank());
+        assertEquals("java.util.ArrayList", value(session.javaClass(tooling, "user", "java.util.ArrayList", active)).name());
+        assertEquals("java.util.Map$Entry", value(session.javaClass(tooling, "user", "java.util.Map$Entry", active)).name());
+        org.junit.jupiter.api.Assertions.assertNull(value(session.javaClass(tooling, "user", "map", active)));
+        org.junit.jupiter.api.Assertions.assertNull(value(session.javaClass(tooling, "user", "no.such.Klass", active)));
+        String home = value(session.javaHome(tooling, "user", active));
+        assertTrue(java.nio.file.Files.isDirectory(java.nio.file.Path.of(home)), home);
     }
 
     @Test

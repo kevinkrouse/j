@@ -1017,11 +1017,19 @@ merely narrate the code, restate names or duplicate nearby documentation.
   Verification: 56 core, 43 extension and 7 real-server tests passed; an
   Xvfb drive checked `str/jn`, `Integer/psInt`, a comment and live REPL input.
   Follow-up: rows reuse the finders' renderer, with the sidebar tag icon
-  (`CompletionCandidate.Kind`, static badge on Java statics, ns drawn as a
-  class as the sidebar does), matched characters marked, and the source
+  (`CompletionCandidate.Kind`, static badge on Java statics, a hexagon for
+  namespaces), matched characters marked, and the source
   (`buffer`, `nrepl`, `keyword`) dimmed at the right. `completeAsYouType` and
   `completeAsYouTypeDelay` (default 200 ms) are global preferences that a mode
   may override; the Clojure REPL follows Clojure mode.
+  Documentation sources: `ClojureMode.clojureDocs` appends clojuredocs.org
+  see-alsos, examples and notes from its export, cached and refreshed weekly.
+  Java classes and members resolve on the tooling session through `ns-map`
+  and `RT/classForNameNonLoading` (no class initialization); their text comes
+  from jdkDocPath, else from `generateJdkDocs`, which runs the project JDK's
+  `javadoc` over its `lib/src.zip` into the cache (user-chosen over Oracle's
+  click-through archive or mirroring docs.oracle.com). `jdkHelp` searches the
+  same directories.
 
 
 ### Phase 1 work slices

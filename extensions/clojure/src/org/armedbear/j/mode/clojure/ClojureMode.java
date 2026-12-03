@@ -271,6 +271,11 @@ public final class ClojureMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public CompletionStage<java.nio.file.Path> getProjectJdkHome(Editor editor) {
+        return org.armedbear.j.extension.clojure.ClojureCommands.projectJdkHome(editor);
+    }
+
+    @Override
     protected void setKeyMapDefaults(KeyMap km) {
         km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK, "completeAtPoint");
         km.mapKey(KeyEvent.VK_F, CTRL_MASK | ALT_MASK, "forwardSexp");

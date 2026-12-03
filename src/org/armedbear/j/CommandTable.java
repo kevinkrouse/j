@@ -605,6 +605,7 @@ public class CommandTable {
             add("followLink", e -> FollowLink.followLink());
             add("followLinkOrTask", e -> MarkdownTasks.followLinkOrTask());
             add("forwardSexp", SexpCommands::forwardSexp);
+            add("generateJdkDocs", e -> JdkDocs.generateJdkDocs(), (e, s) -> JdkDocs.generateJdkDocs(s));
             add("git", e -> Git.git(), (e, s) -> Git.git(s));
             add("vcsLog", LogCommands::vcsLog);
             add("vcsLogCommit", LogCommands::vcsLogCommit);

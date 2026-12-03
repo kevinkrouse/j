@@ -42,10 +42,10 @@ public final class ClojureCompletions {
         token.throwIfCancelled();
         if (target == null)
             return CompletableFuture.completedStage("");
-        return target.session().documentation(target.toolingId(), target.namespace(), candidate.text(), token)
-                .handle((text, failure) -> {
+        return ClojureDocumentation.describe(target, candidate.text(), false, token)
+                .handle((described, failure) -> {
                     token.throwIfCancelled();
-                    return failure == null && target.isCurrent() ? text : "";
+                    return failure == null && target.isCurrent() ? described.text() : "";
                 });
     }
 

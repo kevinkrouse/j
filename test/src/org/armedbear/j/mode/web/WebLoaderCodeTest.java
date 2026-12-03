@@ -48,6 +48,18 @@ public class WebLoaderCodeTest implements WebConstants {
         assertEquals("(--ignore-space-at-eol), on", over.get(1).getText().strip());
     }
 
+    @Test
+    public void elementIdsAreAnchorsAsNamedLinksAre() {
+        final WebLoader loader = new WebLoader(new StringReader(
+                "<p>" + "top ".repeat(40) + "<section class=\"detail\" id=\"parseInt(java.lang.String)\"><h3>parseInt</h3>"
+                        + "<p>text</p></section><a name=\"old\">old</a><p></p>"));
+        loader.load();
+        final Integer section = loader.getRefs().get("parseInt(java.lang.String)");
+        final Integer old = loader.getRefs().get("old");
+        assertTrue(section != null && section > 0, String.valueOf(loader.getRefs()));
+        assertTrue(old != null && old > section, String.valueOf(loader.getRefs()));
+    }
+
     private static List<Line> load(String html) {
         final LineSequence seq = new WebLoader(new StringReader(html)).load();
         final List<Line> lines = new ArrayList<>();

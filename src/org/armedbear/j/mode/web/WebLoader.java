@@ -201,6 +201,14 @@ public final class WebLoader implements WebConstants {
             }
         }
         final String tagName = Utilities.getTagName(tag).toLowerCase(Locale.ROOT).intern();
+        // HTML5 pages, javadoc's among them, mark their targets with id on any element.
+        if (c != '/' && tag.contains("id=")) {
+            final String id = getAttribute(tag, "id");
+            if (id != null) {
+                flushSegment();
+                addRef(id, offset);
+            }
+        }
 
         // Unsupported tags.
         if (tagName == "applet") {

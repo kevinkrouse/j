@@ -1602,9 +1602,13 @@ you do end up with better-looking code.
 <dl>
 <dd>
 The directories of the JDK's HTML documentation that <a href="commands.html#jdkHelp">jdkHelp</a>
-searches, one for each module, as <code>docs/api/java.base</code>.
+and Clojure documentation lookups search, one for each module, as
+<code>docs/api/java.base</code>. They are searched first, then the
+documentation <a href="commands.html#generateJdkDocs">generateJdkDocs</a>
+builds in the cache directory.
 <p>
-<b>See also:</b> <a href="commands.html#jdkHelp">jdkHelp</a>
+<b>See also:</b> <a href="commands.html#jdkHelp">jdkHelp</a>,
+<a href="commands.html#generateJdkDocs">generateJdkDocs</a>
 <p>
 <b>Default value:</b> None
 </dl>

@@ -85,10 +85,10 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private enum Operation {
-        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC;
+        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC, JAVA;
 
         boolean scopedTooling() {
-            return this == PROBE || this == COMPLETION || this == DOCUMENTATION || this == ELDOC;
+            return this == PROBE || this == COMPLETION || this == DOCUMENTATION || this == ELDOC || this == JAVA;
         }
     }
 
@@ -629,8 +629,11 @@ public final class NreplSession implements AutoCloseable {
                 .thenApply(reply -> reply == null ? List.of() : candidates(reply.data().get("completions")));
     }
 
+    /** A documented symbol: its qualified name when the server gave one, and the text to show. */
+    public record Documentation(String name, String text) {}
+
     /** Plain text from existing namespace metadata. No source, require or documentation forms run. */
-    public CompletionStage<String> documentation(String expectedToolingId, String namespace, String symbol,
+    public CompletionStage<Documentation> documentation(String expectedToolingId, String namespace, String symbol,
             CancellationToken token) {
         return scopedQuery(Operation.DOCUMENTATION, expectedToolingId, namespace, symbol, token).thenApply(reply -> {
             if (reply == null)
@@ -643,8 +646,86 @@ public final class NreplSession implements AutoCloseable {
             String name = (String) data.getOrDefault("name", symbol);
             if (data.get("ns") instanceof String ns && !ns.isBlank() && !name.contains("/"))
                 name = ns + "/" + name;
-            return name + (args == null ? "" : "\n" + args) + (doc == null ? "" : "\n\n" + doc);
+            return new Documentation(name.contains("/") ? name : null,
+                    name + (args == null ? "" : "\n" + args) + (doc == null ? "" : "\n\n" + doc));
         });
+    }
+
+    /** A Java class named in a namespace, and the Java version of the JVM it lives in. */
+    public record JavaClass(String name, String javaVersion) {}
+
+    /**
+     * The class a symbol names in namespace: an import (java.lang included)
+     * or a fully qualified name. Classes are found without being loaded or
+     * initialized. Null when the symbol names no class.
+     */
+    public CompletionStage<JavaClass> javaClass(String expectedToolingId, String namespace, String className,
+            CancellationToken token) {
+        String code = "(let [s (symbol " + literal(className) + ") c (get (ns-map *ns*) s)"
+                + " c (if (and (nil? c) (.contains (name s) \".\"))"
+                + " (try (clojure.lang.RT/classForNameNonLoading (name s)) (catch Throwable _ nil)) c)]"
+                + " (when (class? c) [(.getName ^Class c) (System/getProperty \"java.version\")]))";
+        return scopedQuery(Operation.JAVA, expectedToolingId, namespace, code, token).thenApply(reply -> {
+            if (reply == null)
+                throw new CancellationException();
+            List<String> values = strings(reply.value());
+            return values.size() == 2 ? new JavaClass(values.get(0), values.get(1)) : null;
+        });
+    }
+
+    /** The java.home of the JVM the session runs in. */
+    public CompletionStage<String> javaHome(String expectedToolingId, String namespace, CancellationToken token) {
+        return scopedQuery(Operation.JAVA, expectedToolingId, namespace, "[(System/getProperty \"java.home\")]", token)
+                .thenApply(reply -> {
+                    if (reply == null)
+                        throw new CancellationException();
+                    List<String> values = strings(reply.value());
+                    return values.size() == 1 ? values.getFirst() : null;
+                });
+    }
+
+    /** A Clojure string literal for text. */
+    private static String literal(String text) {
+        return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    /** The strings of a printed vector of strings, such as ["a" "b\"c"]; empty for nil or anything else. */
+    static List<String> strings(String printed) {
+        List<String> values = new ArrayList<>();
+        if (printed == null)
+            return values;
+        String s = printed.strip();
+        if (!s.startsWith("[") || !s.endsWith("]"))
+            return List.of();
+        int i = 1, end = s.length() - 1;
+        while (i < end) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || c == ',') {
+                i++;
+                continue;
+            }
+            if (c != '"')
+                return List.of();
+            StringBuilder value = new StringBuilder();
+            for (i++; i < end && s.charAt(i) != '"'; i++) {
+                char d = s.charAt(i);
+                if (d == '\\' && i + 1 < end) {
+                    char e = s.charAt(++i);
+                    value.append(switch (e) {
+                        case 'n' -> '\n';
+                        case 't' -> '\t';
+                        case 'r' -> '\r';
+                        default -> e;
+                    });
+                } else
+                    value.append(d);
+            }
+            if (i >= end)
+                return List.of();
+            values.add(value.toString());
+            i++;
+        }
+        return values;
     }
 
     /** Read-only signature hint; empty if the selected operation has no arglists. */
@@ -692,6 +773,8 @@ public final class NreplSession implements AutoCloseable {
             operation = switch (query) {
                 case COMPLETION -> completionOperation(tooling.capabilities);
                 case DOCUMENTATION -> infoOperation(tooling.capabilities);
+                // Read-only expressions built here, never user code.
+                case JAVA -> "eval";
                 case ELDOC -> tooling.capabilities.contains("cider/eldoc") ? "cider/eldoc"
                         : tooling.capabilities.contains("eldoc") ? "eldoc"
                         : tooling.capabilities.contains("lookup") ? "lookup" : null;
@@ -803,6 +886,7 @@ public final class NreplSession implements AutoCloseable {
         Map<String, Object> message = message(operation);
         message.put(switch (operation) {
             case "complete", "info", "eldoc" -> "symbol";
+            case "eval" -> "code";
             case "cider/info", "lookup", "cider/eldoc" -> "sym";
             case "completions", "cider/complete" -> "prefix";
             default -> throw new IllegalArgumentException(operation);

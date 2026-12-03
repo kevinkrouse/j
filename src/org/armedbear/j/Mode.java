@@ -87,6 +87,15 @@ public interface Mode extends Folds {
         return Math.max(0, getIntegerProperty(Property.COMPLETE_AS_YOU_TYPE_DELAY));
     }
 
+    /**
+     * The JDK the project in editor runs on, for generateJdkDocs: by default
+     * $JAVA_HOME, else the JDK running j. A mode whose project runs elsewhere
+     * may ask that runtime.
+     */
+    default CompletionStage<java.nio.file.Path> getProjectJdkHome(Editor editor) {
+        return CompletableFuture.completedFuture(JdkDocs.defaultJdkHome());
+    }
+
     /** Optional documentation for a highlighted completion, resolved off the EDT. */
     default CompletionStage<String> getCompletionDocumentation(CompletionRequest request,
             CompletionCandidate candidate, CancellationToken cancellation) {

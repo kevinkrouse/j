@@ -64,11 +64,12 @@ Matching is fuzzy: exact and prefix matches come first, then candidates
 containing the typed characters in order, which are highlighted. Inside a
 qualifier only the member part is fuzzy, so <code>str/jn</code> finds
 <code>str/join</code> but not another namespace's <code>join</code>. Each
-candidate shows the sidebar's structure icon for what it names (a namespace
-uses the class icon, as in the sidebar) and, dimmed at the right, where it
-came from: <code>buffer</code> or <code>nrepl</code>. While a candidate is
-highlighted, its argument lists and docstring appear beside the list; the
-preview never takes focus or changes the buffer.
+candidate shows the sidebar's structure icon for what it names (namespaces
+have their own hexagon icon) and, dimmed at the right, where it came from:
+<code>buffer</code> or <code>nrepl</code>. While a candidate is highlighted,
+its argument lists and docstring appear beside the list, about 80 columns
+wide when the window has room; the preview never takes focus or changes the
+buffer.
 <p>
 To open the popup without Ctrl Space, set
 <a href="preferences.html#completeAsYouType">completeAsYouType</a> (or
@@ -86,8 +87,27 @@ With the caret on a symbol, press <b>K</b> in Vim normal mode, or run
 (also available as <code>cljDoc</code>). In connected Clojure source and live
 REPL code, the command looks up the symbol in its namespace and shows the
 result in a read-only buffer. It does not load the source file or initialize
-a missing namespace. This is an explicit lookup, not a preview of the item
-highlighted in the completion popup.
+a missing namespace. The completion popup's preview uses the same lookup for
+the highlighted candidate.
+<p>
+Set <code>ClojureMode.clojureDocs</code> to <code>true</code> (default
+<code>false</code>) to add community documentation from clojuredocs.org:
+see-also links and examples, with every example and note in the
+<code>cljDoc</code> buffer and the first example in the preview. The first
+lookup downloads the site's export (about 4 MB) into
+<code>~/.cache/j/clojuredocs</code>; it is refreshed when a week old, and the
+cached copy is used when the site can't be reached.
+<p>
+For a Java class or member, such as <code>Integer</code>,
+<code>java.util.ArrayList</code> or <code>Integer/parseInt</code>, the
+connected runtime names the class (without loading it) and the JDK
+documentation supplies the text: the preview shows the signatures and
+description, and <code>cljDoc</code> opens the javadoc page at the member.
+The pages come from <a href="preferences.html#jdkDocPath">jdkDocPath</a>,
+else from documentation that
+<a href="commands.html#generateJdkDocs">generateJdkDocs</a> built for the
+runtime's Java version. Run <code>generateJdkDocs</code> from a Clojure buffer
+to build the documentation for the connected project's JDK.
 <p>
 In connected Clojure source and live REPL code, pause inside a call to see
 its argument lists in the status bar. The hint follows the innermost call
