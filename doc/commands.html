@@ -1124,9 +1124,13 @@ positions do not offer language completion.
 Exact and prefix matches are listed before fuzzy (in-order) matches, with
 the matched characters marked. Each row shows the sidebar's icon for what
 the candidate names and, dimmed at the right, where it came from; modes
-that provide documentation show it for the highlighted candidate. See
+that provide documentation show it for the highlighted candidate. Ctrl-Q
+hides that documentation, or shows it at once when it is hidden; see
+<a href="preferences.html#completionDocumentation">completionDocumentation</a>
+to start with it hidden. See
 <a href="preferences.html#completeAsYouType">completeAsYouType</a> to open
-the popup while typing.
+the popup while typing; a popup that opens by itself and offers only the
+word already typed closes, leaving Enter and Tab their ordinary bindings.
 <p>
 Java mode initially offers keywords and identifiers from the current buffer,
 excluding comments and literals. Completion is unavailable in Java comments
@@ -2733,7 +2737,10 @@ With an argument, it builds the documentation of the JDK installed there:
         generateJdkDocs /usr/lib/jvm/java-21-openjdk</pre>
 Without one, a Clojure buffer uses the JDK of the connected runtime; other
 buffers use <code>$JAVA_HOME</code>, else the JDK running j. The JDK must
-include <code>lib/src.zip</code> and <code>bin/javadoc</code>.
+be JDK 11 or later and include <code>lib/src.zip</code> and
+<code>bin/javadoc</code>. Links to modules the documentation leaves out,
+and to the specifications under <code>docs/specs</code>, open Oracle's
+online documentation for the same release in the browser.
 <p>
 <b>Default key mapping:</b> None
 <p>
@@ -4891,7 +4898,8 @@ switching buffers. In connected Clojure source and REPL input it uses the
 same lookup as the completion preview; in Java it looks up JDK classes and
 members. Up/Down scroll by line and Page Up/Page Down by page without
 moving the source caret. You can also scroll with the wheel over the popup,
-click a link to follow it, or press Escape to dismiss it.
+click a link to follow it, or press Escape to dismiss it. It closes when
+another window or buffer becomes current.
 <p>
 <b>Default key mapping:</b> Ctrl Q
 <p>

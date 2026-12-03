@@ -231,6 +231,57 @@ public class CompletionTest {
     }
 
     @Test
+    public void ctrlQTogglesTheDocumentationPreviewTheOptionLeavesOff() throws Exception {
+        mode.previews = new LinkedBlockingQueue<>();
+        Editor.preferences().setProperty(Property.COMPLETION_DOCUMENTATION, "false");
+        try {
+            on(false);
+            complete(call(), "foo", "format");
+            assertNull(mode.previews.poll(400, TimeUnit.MILLISECONDS), "completionDocumentation=false shows none");
+            edt(() -> h.keys("<C-q>"));
+            previewCall("foo").result().complete("Foo docs.");
+            edt(() -> {
+                var popup = assertInstanceOf(CompletionCommands.Popup.class, h.editor().getCaretPopup());
+                var text = component(popup, DocPane.class);
+                assertEquals("Foo docs.", text.getText());
+                assertTrue(SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, text).isVisible());
+                h.keys("<C-n>");
+            });
+            PreviewCall followed = previewCall("format");
+            edt(() -> {
+                h.keys("<C-q>");
+                var popup = assertInstanceOf(CompletionCommands.Popup.class, h.editor().getCaretPopup(),
+                        "hiding the documentation keeps the completion popup");
+                var text = component(popup, DocPane.class);
+                assertFalse(SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, text).isVisible());
+                h.keys("<C-p>");
+                h.assertText("fo\n");
+            });
+            assertTrue(followed.token().isCancelled());
+            assertNull(mode.previews.poll(400, TimeUnit.MILLISECONDS), "hidden documentation stays hidden");
+        } finally {
+            Editor.preferences().removeProperty(Property.COMPLETION_DOCUMENTATION.key());
+        }
+    }
+
+    @Test
+    public void quickDocClosesWhenAnotherWindowBecomesCurrent() throws Exception {
+        edt(() -> {
+            h = EditorHarness.create("foo").mode(mode);
+            h.buffer().setProperty(Property.EDIT_MODE, "simple");
+            h.keys("<C-q>");
+            assertInstanceOf(QuickDoc.Popup.class, h.editor().getCaretPopup());
+            EditorHarness other = EditorHarness.create("bar");
+            try {
+                assertSame(other.editor(), Editor.currentEditor());
+                assertNull(h.editor().getCaretPopup(), "its keys now go to another window");
+            } finally {
+                other.close();
+            }
+        });
+    }
+
+    @Test
     public void ranksExactThenPrefixThenStableSubsequencesAndUndoesFuzzyReplacement() throws Exception {
         on(false);
         complete(call(), "format", "froth", "from", "forest", "of", "fo", "foo");

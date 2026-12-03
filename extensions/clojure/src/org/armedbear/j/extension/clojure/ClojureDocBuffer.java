@@ -35,7 +35,10 @@ final class ClojureDocBuffer extends Buffer {
     private int[] lineStarts;
 
     ClojureDocBuffer(Buffer parent, ClojureCompletionContext.Target route, ClojureDocumentation.Described doc) {
-        this.route = route;
+        // The namespace it was looked up in stays its own: a later in-ns at
+        // the REPL doesn't make its links stale, a reconnect does.
+        this.route = new ClojureCompletionContext.Target(route.project(), route.session(), route.namespace(),
+                route.toolingId(), false);
         int slash = doc.name() == null ? -1 : doc.name().indexOf('/');
         namespace = slash <= 0 ? route.namespace() : doc.name().substring(0, slash);
         type = TYPE_OUTPUT;

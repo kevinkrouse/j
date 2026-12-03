@@ -26,8 +26,8 @@ import org.armedbear.j.Log;
 /**
  * Community examples, see-alsos and notes from clojuredocs.org, when
  * ClojureMode.clojureDocs is true. The export is downloaded once into the
- * cache directory and refreshed when a week old; a failed refresh keeps the
- * copy there is.
+ * cache directory and refreshed in the background when a week old; a failed
+ * refresh keeps the copy there is. Lookups never wait on the network.
  */
 final class ClojureDocs {
     private ClojureDocs() {}
@@ -40,8 +40,7 @@ final class ClojureDocs {
 
     record Entry(List<String> seeAlso, List<String> examples, List<String> notes) {}
 
-    private static CompletableFuture<Map<String, Entry>> loading;
-    private static Instant failedAt;
+    private static Loader loader;
 
     static boolean enabled() {
         return Editor.preferences().getBooleanProperty(PREFERENCE, false);
@@ -51,61 +50,115 @@ final class ClojureDocs {
         return Path.of(Directories.getCacheDirectory().canonicalPath(), "clojuredocs", "clojuredocs-export.json");
     }
 
-    /** The index, loaded once; a failure is retried no sooner than RETRY later. */
+    /** The index; it holds null while the first download runs. */
     static synchronized CompletionStage<Map<String, Entry>> index() {
-        if (loading != null && (!loading.isCompletedExceptionally()
-                || failedAt != null && Instant.now().isBefore(failedAt.plus(RETRY))))
+        if (loader == null)
+            loader = new Loader(cacheFile(), EXPORT);
+        return loader.index();
+    }
+
+    /** The export at source, cached in file. */
+    static final class Loader {
+        private final Path file;
+        private final URI source;
+        private CompletableFuture<Map<String, Entry>> loading;
+        private Instant failedAt;
+
+        Loader(Path file, URI source) {
+            this.file = file;
+            this.source = source;
+        }
+
+        /**
+         * The cached export, parsed; null while there is none to parse and
+         * a download runs in the background. Only the parse is waited on:
+         * community docs are supplemental and never hold the server's back
+         * for the network. A failed download is retried no sooner than RETRY
+         * later.
+         */
+        synchronized CompletionStage<Map<String, Entry>> index() {
+            if (loading == null || loading.isCompletedExceptionally()
+                    && (failedAt == null || !Instant.now().isBefore(failedAt.plus(RETRY)))) {
+                failedAt = null;
+                CompletableFuture<Map<String, Entry>> started = CompletableFuture.supplyAsync(this::load);
+                loading = started;
+                started.whenComplete((ignored, failure) -> {
+                    if (failure != null)
+                        synchronized (this) {
+                            if (loading == started)
+                                failedAt = Instant.now();
+                        }
+                });
+            }
             return loading;
-        failedAt = null;
-        loading = CompletableFuture.supplyAsync(ClojureDocs::load);
-        loading.whenComplete((ignored, failure) -> {
-            if (failure != null)
-                synchronized (ClojureDocs.class) {
+        }
+
+        // The cached export, refreshed in the background when old; else null, downloading it.
+        private Map<String, Entry> load() {
+            if (Files.isRegularFile(file)) {
+                try {
+                    boolean fresh = Files.getLastModifiedTime(file).toInstant().isAfter(Instant.now().minus(MAX_AGE));
+                    Map<String, Entry> cached = parse(Files.readString(file, StandardCharsets.UTF_8));
+                    if (!fresh)
+                        CompletableFuture.runAsync(() -> refresh(false));
+                    return cached;
+                }
+                catch (IOException | IllegalArgumentException e) {
+                    Log.debug("ClojureDocs cached export is unreadable; downloading it again: " + e);
+                }
+            }
+            CompletableFuture.runAsync(() -> refresh(true));
+            return null;
+        }
+
+        // A download in place of the index there is; when there is none (needed), a failure is the index's.
+        private void refresh(boolean needed) {
+            try {
+                Map<String, Entry> index = download();
+                synchronized (this) {
+                    loading = CompletableFuture.completedFuture(index);
+                }
+            }
+            catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException)
+                    Thread.currentThread().interrupt();
+                if (!needed) {
+                    Log.debug("ClojureDocs refresh failed; using the cached export: " + e);
+                    return;
+                }
+                synchronized (this) {
+                    loading = CompletableFuture.failedFuture(
+                            new IOException("Can't download " + source + ": " + e.getMessage(), e));
                     failedAt = Instant.now();
                 }
-        });
-        return loading;
-    }
+            }
+        }
 
-    private static Map<String, Entry> load() {
-        Path file = cacheFile();
-        try {
-            boolean fresh = Files.isRegularFile(file)
-                    && Files.getLastModifiedTime(file).toInstant().isAfter(Instant.now().minus(MAX_AGE));
-            if (!fresh)
+        /** Downloads the export, replacing the cached copy only with a valid one, and parses it. */
+        Map<String, Entry> download() throws IOException, InterruptedException {
+            Files.createDirectories(file.getParent());
+            Path partial = Files.createTempFile(file.getParent(), "export", ".part");
+            try {
+                HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
+                        .followRedirects(HttpClient.Redirect.NORMAL).build();
+                HttpResponse<Path> response = client.send(
+                        HttpRequest.newBuilder(source).timeout(Duration.ofSeconds(60)).GET().build(),
+                        HttpResponse.BodyHandlers.ofFile(partial));
+                if (response.statusCode() != 200)
+                    throw new IOException("HTTP " + response.statusCode());
+                Map<String, Entry> index;
                 try {
-                    download(file);
+                    index = parse(Files.readString(partial, StandardCharsets.UTF_8));
                 }
-                catch (IOException | InterruptedException e) {
-                    if (e instanceof InterruptedException)
-                        Thread.currentThread().interrupt();
-                    if (!Files.isRegularFile(file))
-                        throw new IOException("Can't download " + EXPORT + ": " + e.getMessage(), e);
-                    Log.debug("ClojureDocs refresh failed; using the cached export: " + e);
+                catch (IllegalArgumentException e) {
+                    throw new IOException("not a ClojureDocs export: " + e.getMessage(), e);
                 }
-            return parse(Files.readString(file, StandardCharsets.UTF_8));
-        }
-        catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
-    }
-
-    private static void download(Path file) throws IOException, InterruptedException {
-        Files.createDirectories(file.getParent());
-        Path partial = Files.createTempFile(file.getParent(), "export", ".part");
-        try {
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
-                    .followRedirects(HttpClient.Redirect.NORMAL).build();
-            HttpResponse<Path> response = client.send(
-                    HttpRequest.newBuilder(EXPORT).timeout(Duration.ofSeconds(60)).GET().build(),
-                    HttpResponse.BodyHandlers.ofFile(partial));
-            if (response.statusCode() != 200)
-                throw new IOException("HTTP " + response.statusCode());
-            parse(Files.readString(partial, StandardCharsets.UTF_8)); // never replace a good copy with junk
-            Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        }
-        finally {
-            Files.deleteIfExists(partial);
+                Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                return index;
+            }
+            finally {
+                Files.deleteIfExists(partial);
+            }
         }
     }
 

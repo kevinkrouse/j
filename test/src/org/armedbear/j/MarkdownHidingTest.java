@@ -167,4 +167,19 @@ public class MarkdownHidingTest {
         h.cursor(1, 4);
         assertEquals("> > b c", drawn(1));
     }
+
+    @Test
+    public void aClickPastALongHiddenLinkInANarrowWindowFindsItsColumn() {
+        final String text = "[a](http://example.com/" + "x".repeat(120) + ") SECOND";
+        on(text + "\nnext").cursor(1, 0);
+        final Display display = h.editor().getDisplay();
+        final int target = text.indexOf("ECOND");
+        final int x = Display.getGutterWidth(h.buffer()) + display.measure(line(0), target) + 1;
+        // A window wide enough for the whole link maps the point as drawn.
+        display.setSize(2000, display.getHeight());
+        final int wide = display.getColumn(line(0), x);
+        assertTrue(wide > text.indexOf(") SECOND"), "past the hidden link: " + wide);
+        display.setSize(340, display.getHeight());
+        assertEquals(wide, display.getColumn(line(0), x));
+    }
 }

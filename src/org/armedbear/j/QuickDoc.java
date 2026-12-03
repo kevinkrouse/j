@@ -91,12 +91,22 @@ public final class QuickDoc {
         private final JScrollPane scroll;
         private final KeyMap keys = new KeyMap();
         private final Source lookup;
+        private final Buffer buffer;
+        private final java.util.function.Consumer<Editor> watcher;
         private Source following;
 
         Popup(Editor editor, Source lookup) {
             super(new BorderLayout());
             this.editor = editor;
             this.lookup = lookup;
+            buffer = editor.getBuffer();
+            // Another window or buffer takes the keys it would have read.
+            watcher = ignored -> {
+                if (editor.getCaretPopup() == this
+                        && (Editor.currentEditor() != editor || editor.getBuffer() != buffer))
+                    editor.closeCaretPopup();
+            };
+            Editor.registerViewWatcher(watcher);
             Formatter formatter = editor.getFormatter();
             pane = new DocPane(editor.getBuffer(), formatter.getBackgroundColor(), formatter.getColor(0), this::follow);
             scroll = new JScrollPane(pane);
@@ -179,6 +189,7 @@ public final class QuickDoc {
 
         @Override
         public void removed() {
+            Editor.unregisterViewWatcher(watcher);
             lookup.cancel();
             if (following != null)
                 following.cancel();

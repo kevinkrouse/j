@@ -70,7 +70,10 @@ have their own hexagon icon) and, dimmed at the right, where it came from:
 <code>buffer</code> or <code>nrepl</code>. While a candidate is highlighted,
 its argument lists and docstring appear beside the list, about 80 columns
 wide when the window has room; the preview never takes focus or changes the
-buffer.
+buffer. Ctrl Q hides or shows it, and
+<a href="preferences.html#completionDocumentation">completionDocumentation</a>
+(or <code>ClojureMode.completionDocumentation</code>) set to
+<code>false</code> starts each popup with it hidden.
 <p>
 To open the popup without Ctrl Space, set
 <a href="preferences.html#completeAsYouType">completeAsYouType</a> (or
@@ -102,9 +105,11 @@ Set <code>ClojureMode.clojureDocs</code> to <code>true</code> (default
 <code>false</code>) to add community documentation from clojuredocs.org:
 see-also links and examples, with every example and note in the
 <code>cljDoc</code> buffer and the first example in the preview. The first
-lookup downloads the site's export (about 4 MB) into
-<code>~/.cache/j/clojuredocs</code>; it is refreshed when a week old, and the
-cached copy is used when the site can't be reached.
+lookup starts downloading the site's export (about 4 MB) into
+<code>~/.cache/j/clojuredocs</code>; until it arrives, documentation shows
+without it. A copy a week old is refreshed in the background, and the
+cached copy stays in use when the site can't be reached or sends something
+that isn't the export.
 <p>
 For a Java class or member, such as <code>Integer</code>,
 <code>java.util.ArrayList</code> or <code>Integer/parseInt</code>, the

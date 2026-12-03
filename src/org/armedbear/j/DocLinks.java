@@ -74,7 +74,14 @@ public final class DocLinks {
         File page = File.getInstance(decodeField(hash < 0 ? location : location.substring(0, hash)));
         String anchor = hash < 0 ? null : decodeField(location.substring(hash + 1));
         if (page == null || !page.isFile()) {
-            editor.status("No such page: " + location);
+            String url = page == null ? null : JdkDocs.online(page, anchor);
+            if (url == null) {
+                editor.status("No such page: " + (page == null ? location : page.canonicalPath()));
+                return;
+            }
+            leave.run();
+            BrowseFile.openUrl(url);
+            editor.status("Opening " + url);
             return;
         }
         if (!summaries || JdkDocs.classNameOf(page) == null) {
@@ -82,10 +89,13 @@ public final class DocLinks {
             JDKHelp.show(editor, page, anchor);
             return;
         }
-        String member = anchor == null || anchor.isEmpty() ? null
-                : anchor.indexOf('(') >= 0 ? anchor.substring(0, anchor.indexOf('(')) : anchor;
+        // The overload the anchor names, else any of that name, else the class.
+        String member = anchor == null || anchor.isEmpty() ? null : anchor;
+        String name = member != null && member.indexOf('(') > 0 ? member.substring(0, member.indexOf('(')) : null;
         CompletableFuture.supplyAsync(() -> {
             String markdown = member == null ? null : JdkDocs.markdown(page, member);
+            if (markdown == null && name != null)
+                markdown = JdkDocs.markdown(page, name);
             return markdown != null ? markdown : JdkDocs.markdown(page, null);
         }).whenComplete((markdown, failure) -> SwingUtilities.invokeLater(() -> {
             if (token.isCancelled())

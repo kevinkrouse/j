@@ -1034,6 +1034,22 @@ merely narrate the code, restate names or duplicate nearby documentation.
   `quickDoc` (Ctrl-Q) and the completion preview share a non-focusable pane
   that follows documentation links in place. Javadoc generation keeps a
   per-version log outside its temporary directory.
+  Review repairs: a click past long hidden Markdown markup maps by the
+  columns that show, so a narrow window finds the column; an automatic popup
+  offering only the typed word closes, leaving Enter and Tab alone;
+  `completionDocumentation` (default true, mode-overridable, REPL follows
+  Clojure mode) starts each popup with or without the preview, and Ctrl-Q in
+  the popup hides it or shows it at once; quickDoc closes when another window
+  or buffer becomes current. The clojuredocs export never holds documentation
+  back for the network: the first download runs while lookups show the
+  server's text, a stale copy serves while it refreshes, and a download that
+  isn't an export never replaces it. A `cljDoc` buffer keeps the namespace it
+  was looked up in, so an `in-ns` at the REPL leaves its links working.
+  JDK documentation reads JDK 11-16 markup as well as 17 and later's, finds
+  constructors by their escaped ids, shows a linked overload's own
+  description, maps online URLs of nested classes to their local pages, and
+  sends links to pages the local copy lacks (`docs/specs`, left-out modules)
+  to Oracle's page for the same release.
 
 
 ### Phase 1 work slices

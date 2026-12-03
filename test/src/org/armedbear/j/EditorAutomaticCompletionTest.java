@@ -30,6 +30,7 @@ public class EditorAutomaticCompletionTest {
         boolean enabled = true;
         boolean hold;
         int delay = 200;
+        String suffix = "obar";
 
         TestMode() {
             super(-712, "Automatic Completion Test");
@@ -63,7 +64,7 @@ public class EditorAutomaticCompletionTest {
             prefixes.add(request.prefix());
             if (hold)
                 return new CompletableFuture<>();
-            return CompletableFuture.completedFuture(List.of(new CompletionCandidate(request.prefix() + "obar")));
+            return CompletableFuture.completedFuture(List.of(new CompletionCandidate(request.prefix() + suffix)));
         }
     }
 
@@ -240,5 +241,26 @@ public class EditorAutomaticCompletionTest {
             h.assertText("fo\n");
         });
         expectNoRequest();
+    }
+
+    @Test
+    public void onlyTheTypedWordLeavesEnterToTheEditor() throws Exception {
+        mode.suffix = "";
+        SwingUtilities.invokeAndWait(() -> {
+            open(false);
+            h.keys("fo");
+        });
+        expectRequest("fo");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        boolean[] open = { true };
+        while (open[0] && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+            SwingUtilities.invokeAndWait(() -> open[0] = h.editor().getCaretPopup() != null);
+        }
+        assertFalse(open[0], "a popup offering only the typed word must close");
+        SwingUtilities.invokeAndWait(() -> {
+            h.keys("<Enter>");
+            h.assertText("fo\n\n");
+        });
     }
 }

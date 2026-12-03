@@ -102,6 +102,8 @@ public final class Property implements Comparable<Property> {
     // as nvim's diff mode; else scrolled together through the changes.
     public static final Property COMPARE_ALIGN = createProperty("compareAlign", false);
     public static final Property COMPLETE_AS_YOU_TYPE = createProperty("completeAsYouType", false);
+    // The highlighted candidate's documentation beside the completion popup; Ctrl-Q toggles it there.
+    public static final Property COMPLETION_DOCUMENTATION = createProperty("completionDocumentation", true);
     // What diffs ignore of whitespace to begin with: none, trailing, amount or all.
     public static final Property DIFF_IGNORE_WHITESPACE = createProperty("diffIgnoreWhitespace", "none");
     public static final Property BLINK_CARET = createProperty("blinkCaret", true);

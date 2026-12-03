@@ -140,8 +140,20 @@ public final class JdkDocs {
 
     // ------------------------------------------------------------------ text
 
-    private static Pattern detail(String member) {
-        return Pattern.compile("<section class=\"detail\" id=\"" + Pattern.quote(member) + "(\\(|\")");
+    // A member's details: JDK 15 and later mark each with a section that
+    // has its id; JDK 11 to 14 with an anchor, as prose may too, so only an
+    // anchor past the details' start. A constructor's id is the
+    // HTML-escaped <init>.
+    private static Matcher detail(String html, String member) {
+        String id = Pattern.quote(member.replace("<", "&lt;").replace(">", "&gt;"));
+        String suffix = member.indexOf('(') >= 0 ? "\"" : "(\\(|\")";
+        boolean sections = html.contains("<section class=\"detail\" id=\"");
+        Matcher m = Pattern.compile((sections ? "<section class=\"detail\"" : "<a") + " id=\"" + id + suffix)
+                .matcher(html);
+        int details = sections ? -1 : html.indexOf("class=\"details\"");
+        if (details > 0)
+            m.region(details, html.length());
+        return m;
     }
 
     /** The id of member's first detail on the page, for a web buffer to scroll to; null if none. */
@@ -149,18 +161,20 @@ public final class JdkDocs {
         String html = read(page);
         if (html == null || member == null)
             return null;
-        Matcher m = detail(member).matcher(html);
+        Matcher m = detail(html, member);
         if (!m.find())
             return null;
-        int start = m.start() + "<section class=\"detail\" id=\"".length();
-        return html.substring(start, html.indexOf('"', start));
+        int start = html.indexOf("id=\"", m.start()) + 4;
+        return decode(html.substring(start, html.indexOf('"', start)));
     }
 
     /**
      * A class page's Markdown for a class, or for its member when member is
      * not null: a heading, the signatures as Java code with their types
-     * linked, then the description. Links go to javadoc:PATH#ANCHOR targets.
-     * Null if the page doesn't describe it.
+     * linked, then the description. A member with its parameters, as an
+     * anchor names it (parseInt(java.lang.String)), is that overload alone;
+     * a bare name lists every overload, then the first's description. Links
+     * go to javadoc:PATH#ANCHOR targets. Null if the page doesn't describe it.
      */
     public static String markdown(File page, String member) {
         String html = read(page);
@@ -169,24 +183,37 @@ public final class JdkDocs {
         String className = classNameOf(page);
         StringBuilder text = new StringBuilder("# ").append(className == null ? page.getName() : className);
         if (member == null) {
+            // JDK 17 and later, then JDK 15 and 16, then JDK 11.
             int description = html.indexOf("id=\"class-description\"");
             if (description < 0)
+                description = html.indexOf("<section class=\"description\"");
+            if (description < 0)
+                description = html.indexOf("<div class=\"description\"");
+            if (description < 0)
                 return null;
-            String signature = element(html, "<div class=\"type-signature\">", description);
+            String part = html.substring(description, end(html, description));
+            String block = element(part, "<div class=\"block\">", 0);
+            String signature = element(part, "<div class=\"type-signature\">", 0);
+            if (signature == null)
+                signature = pre(part, part.indexOf("<div class=\"block\">"));
             if (signature != null)
                 text.append("\n\n").append(oneLine(toMarkdown(signature, page, true)));
-            String block = element(html, "<div class=\"block\">", description);
             if (block != null)
                 text.append("\n\n").append(toMarkdown(block, page, false));
         } else {
-            text.append('/').append(member).append('\n');
-            Matcher m = detail(member).matcher(html);
+            int paren = member.indexOf('(');
+            text.append('/').append(escape(paren < 0 ? member : member.substring(0, paren))).append('\n');
+            Matcher m = detail(html, member);
             String first = null;
             int signatures = 0;
             while (m.find() && signatures < SIGNATURE_LIMIT) {
-                int end = html.indexOf("</section>", m.end());
-                String section = html.substring(m.start(), end < 0 ? html.length() : end);
+                String section = html.substring(m.start(), detailEnd(html, m));
+                // JDK 15 and later, then JDK 13 and 14, then JDK 11 and 12's pre.
                 String signature = element(section, "<div class=\"member-signature\">", 0);
+                if (signature == null)
+                    signature = element(section, "<div class=\"memberSignature\">", 0);
+                if (signature == null)
+                    signature = pre(section, section.indexOf("<div class=\"block\">"));
                 if (signature != null) {
                     text.append('\n').append(oneLine(toMarkdown(signature, page, true)));
                     signatures++;
@@ -200,6 +227,38 @@ public final class JdkDocs {
                 text.append("\n\n").append(toMarkdown(first, page, false));
         }
         return text.length() > SUMMARY_LIMIT ? text.substring(0, SUMMARY_LIMIT) + "…" : text.toString();
+    }
+
+    // Where the class description starting at from ends: at the summaries or details.
+    private static int end(String html, int from) {
+        int end = html.length();
+        for (String next : new String[] {"<section class=\"summary\"", "<div class=\"summary\"",
+                "<section class=\"details\"", "<div class=\"details\""}) {
+            int i = html.indexOf(next, from);
+            if (i >= 0 && i < end)
+                end = i;
+        }
+        return end;
+    }
+
+    // Where a member's detail ends: its section's end, or JDK 11's next anchor.
+    private static int detailEnd(String html, Matcher detail) {
+        int end = html.indexOf("</section>", detail.end());
+        if (!detail.group().startsWith("<section")) {
+            int next = html.indexOf("<a id=\"", detail.end());
+            if (next >= 0 && (end < 0 || next < end))
+                end = next;
+        }
+        return end < 0 ? html.length() : end;
+    }
+
+    // The inner HTML of the first pre, as older javadoc writes a signature, when it comes before limit.
+    private static String pre(String html, int limit) {
+        int start = html.indexOf("<pre");
+        if (start < 0 || limit >= 0 && limit < start)
+            return null;
+        int open = html.indexOf('>', start) + 1, close = html.indexOf("</pre>", open);
+        return open == 0 || close < 0 ? null : html.substring(open, close);
     }
 
     private static String oneLine(String markdown) {
@@ -243,16 +302,24 @@ public final class JdkDocs {
         String path = hash < 0 ? rest : rest.substring(0, hash);
         if (!path.endsWith(".html"))
             return null;
-        String className = path.substring(0, path.length() - 5).replace('/', '.');
         int slash = path.indexOf('/');
         // JDK 9 and later put each module's pages under its own directory.
-        String withoutModule = slash < 0 ? null : className.substring(slash + 1);
-        File page = withoutModule != null ? find(withoutModule, null) : null;
+        File page = slash < 0 ? null : page(path.substring(slash + 1));
         if (page == null)
-            page = find(className, null);
+            page = page(path);
         if (page == null)
             return null;
         return target(page, anchor == null ? null : DocLinks.decodeField(anchor));
+    }
+
+    // The page at a path below one of the documentation directories, or null.
+    private static File page(String relative) {
+        for (File dir : directories(null)) {
+            File file = File.getInstance(dir, relative);
+            if (file != null && file.isFile())
+                return file;
+        }
+        return null;
     }
 
     /** A javadoc: link target for page, at anchor when it is not null, its fields encoded as DocLinks says. */
@@ -435,7 +502,8 @@ public final class JdkDocs {
         return out.toString();
     }
 
-    // A link's target: an absolute URL as it is, else a javadoc: target below page's directory.
+    // A link's target: an absolute URL as it is, else a javadoc: target below
+    // page's directory, or the page online when it isn't here.
     private static String resolve(File page, String href) {
         if (href.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*"))
             return href.replace(" ", "%20").replace("(", "%28").replace(")", "%29");
@@ -443,7 +511,74 @@ public final class JdkDocs {
         String path = DocLinks.decodeField(hash < 0 ? href : href.substring(0, hash));
         String anchor = hash < 0 ? null : DocLinks.decodeField(href.substring(hash + 1));
         File target = path.isEmpty() ? page : File.getInstance(page.getParentFile(), path);
-        return target == null ? null : target(target, anchor);
+        if (target == null)
+            return null;
+        if (!Files.exists(Path.of(target.canonicalPath()))) {
+            // {@docRoot}/../specs and the like, and modules generateJdkDocs leaves out.
+            String url = online(apiRoot(Path.of(page.canonicalPath()).getParent()), target, anchor);
+            if (url != null)
+                return url;
+        }
+        return target(target, anchor);
+    }
+
+    /**
+     * The online page for a documentation page that isn't here, as a link to
+     * a module or specification left out of it, at anchor when it is not
+     * null; null when its release can't be told.
+     */
+    public static String online(File page, String anchor) {
+        return online(apiRoot(Path.of(page.canonicalPath()).getParent()), page, anchor);
+    }
+
+    // The API directory documenting from: its element-list or package-list
+    // marks it, from or an ancestor of from or an ancestor's api subdirectory.
+    private static Path apiRoot(Path from) {
+        for (Path dir = from; dir != null; dir = dir.getParent()) {
+            if (isApiRoot(dir))
+                return dir;
+            if (isApiRoot(dir.resolve("api")))
+                return dir.resolve("api");
+        }
+        return null;
+    }
+
+    private static boolean isApiRoot(Path dir) {
+        return Files.isRegularFile(dir.resolve("element-list")) || Files.isRegularFile(dir.resolve("package-list"));
+    }
+
+    private static final Pattern TITLE_RELEASE = Pattern.compile("<title>[^<]*\\bJava(?: Platform)? SE (\\d+)");
+
+    // Oracle's copy of page below api, docs/api/... or, above it, docs/specs/... and the like.
+    private static String online(Path api, File page, String anchor) {
+        if (api == null)
+            return null;
+        Path file = Path.of(page.canonicalPath());
+        Path docs = api.getParent();
+        String relative;
+        if (file.startsWith(api))
+            relative = "api/" + api.relativize(file);
+        else if (docs != null && file.startsWith(docs))
+            relative = docs.relativize(file).toString();
+        else
+            return null;
+        // generateJdkDocs names its directory for the release; a JDK's own docs say it in their titles.
+        String name = api.getFileName() == null ? "" : api.getFileName().toString();
+        String release = name.matches("\\d+(\\..*)?") ? feature(name) : null;
+        if (release == null) {
+            File index = File.getInstance(api.resolve("index.html").toString());
+            String html = index == null ? null : read(index);
+            Matcher m = html == null ? null : TITLE_RELEASE.matcher(html);
+            if (m == null || !m.find())
+                return null;
+            release = m.group(1);
+        }
+        String base = Integer.parseInt(release) >= 11 ? "https://docs.oracle.com/en/java/javase/" + release + "/docs/"
+                : "https://docs.oracle.com/javase/" + release + "/docs/";
+        String url = base + DocLinks.encodeField(relative.replace(java.io.File.separatorChar, '/'));
+        if (anchor == null || anchor.isEmpty())
+            return url;
+        return url + "#" + DocLinks.encodeField(anchor).replace("<", "%3C").replace(">", "%3E");
     }
 
     static String decode(String text) {
@@ -473,7 +608,8 @@ public final class JdkDocs {
             m.appendReplacement(out, Matcher.quoteReplacement(value));
         }
         m.appendTail(out);
-        return out.toString();
+        // A zero-width space, as JDK 11 to 16 put in signatures, only says where a line may break.
+        return out.toString().replace("\u200B", "");
     }
 
     // ------------------------------------------------------------------ generation

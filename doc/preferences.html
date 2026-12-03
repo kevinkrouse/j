@@ -687,6 +687,22 @@ mode, as <code>ClojureMode.completeAsYouTypeDelay=400</code>.
 <b>Default value:</b> 200
 </dl>
 
+<code><a name="completionDocumentation">completionDocumentation</a></code>
+<dl>
+<dd>
+If true, the <a href="commands.html#completeAtPoint">completion popup</a>
+shows the highlighted candidate's documentation beside the list, in a mode
+that provides it; otherwise the documentation stays hidden until you press
+Ctrl-Q in the popup. Ctrl-Q hides or shows it for that popup either way.
+May be set for one mode, as
+<code>ClojureMode.completionDocumentation=false</code>; the Clojure REPL
+follows Clojure mode's setting.
+<p>
+<b>Default value:</b> true
+<p>
+<b>See also:</b> <a href="#completeAsYouType">completeAsYouType</a>
+</dl>
+
 <code><a name="conceal">conceal</a></code>
 <dl>
 <dd>
@@ -1605,7 +1621,10 @@ The directories of the JDK's HTML documentation that <a href="commands.html#jdkH
 and Clojure documentation lookups search, one for each module, as
 <code>docs/api/java.base</code>. They are searched first, then the
 documentation <a href="commands.html#generateJdkDocs">generateJdkDocs</a>
-builds in the cache directory.
+builds in the cache directory. Documentation from JDK 11 or later is read.
+A link to a page the local copy doesn't have opens Oracle's online page for
+the same release, which j tells from the documentation's titles; when it
+can't tell, the status bar names the missing page.
 <p>
 <b>See also:</b> <a href="commands.html#jdkHelp">jdkHelp</a>,
 <a href="commands.html#generateJdkDocs">generateJdkDocs</a>

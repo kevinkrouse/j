@@ -87,6 +87,11 @@ public interface Mode extends Folds {
         return Math.max(0, getIntegerProperty(Property.COMPLETE_AS_YOU_TYPE_DELAY));
     }
 
+    /** Whether a completion popup starts out showing documentation: completionDocumentation. */
+    default boolean showsCompletionDocumentation() {
+        return getBooleanProperty(Property.COMPLETION_DOCUMENTATION);
+    }
+
     /**
      * The JDK the project in editor runs on, for generateJdkDocs: by default
      * $JAVA_HOME, else the JDK running j. A mode whose project runs elsewhere

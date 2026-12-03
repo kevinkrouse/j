@@ -108,6 +108,11 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean showsCompletionDocumentation() {
+        return ClojureMode.getMode().showsCompletionDocumentation();
+    }
+
+    @Override
     public CompletionRequest getCompletionRequest(Editor editor) {
         if (!(editor.getBuffer() instanceof ClojureReplBuffer repl) || !repl.hasLiveInput()
                 || repl.inputMode() != ClojureReplBuffer.InputMode.CODE)

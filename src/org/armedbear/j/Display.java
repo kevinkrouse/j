@@ -3919,9 +3919,14 @@ public final class Display extends JComponent implements ActionListener, FocusLi
             return 0;
         int maxCols = getMaxCols();
         formatLine(line, shift, maxCols);
+        // Hidden markup takes no width: search as many columns as cover
+        // maxCols of what shows, padding included.
+        int end = 0;
+        for (int visible = 0; end < textArray.length && visible < maxCols; end++)
+            if ((formatArray[end] & HIDDEN) == 0)
+                visible++;
         Graphics2D g2d = (Graphics2D) getGraphics();
         int begin = 0;
-        int end = maxCols;
         while (end - begin > 4) {
             int pivot = (begin + end) / 2;
             int width = measureLine(g2d, textArray, pivot, formatArray);

@@ -391,6 +391,7 @@ public final class CompletionCommands {
         private volatile boolean closed;
         private boolean prefixEdit;
         private boolean retain;
+        private boolean documented;
         private List<CompletionCandidate> candidates = List.of();
         private final Consumer<Editor> watcher;
         private final Buffer.Follower follower;
@@ -415,6 +416,8 @@ public final class CompletionCommands {
             keys.mapKey(KeyEvent.VK_PAGE_DOWN, 0, "completionPageDown", () -> navigate(1, true));
             keys.mapKey(KeyEvent.VK_PAGE_UP, 0, "completionPageUp", () -> navigate(-1, true));
             keys.mapKey(KeyEvent.VK_ESCAPE, 0, "completionDismiss", this::dismiss);
+            keys.mapKey(KeyEvent.VK_Q, CTRL_MASK, "completionToggleDocumentation", this::toggleDocumentation);
+            documented = mode.showsCompletionDocumentation();
             // An automatic popup is invisible until candidates arrive, so it must
             // not take Escape away from the input handler (e.g. leaving Vim insert).
             if (explicit)
@@ -593,6 +596,9 @@ public final class CompletionCommands {
             }
             model.addAll(prefixes);
             model.addAll(fuzzy);
+            // An automatic popup offering only what is typed would just take Enter and Tab.
+            if (!explicit && prefixes.isEmpty() && fuzzy.isEmpty())
+                model.clear();
             if (!model.isEmpty()) {
                 list.setSelectedIndex(0);
                 if (selected != null && model.contains(selected))
@@ -623,8 +629,26 @@ public final class CompletionCommands {
                 if (!model.isEmpty())
                     attach();
             }
-            if (selected != null)
+            if (selected != null && documented)
                 previewDelay.restart();
+        }
+
+        // Ctrl-Q: the preview shown at once for the highlighted candidate, or hidden.
+        private void toggleDocumentation() {
+            if (!current(context)) {
+                editor.closeCaretPopup();
+                return;
+            }
+            documented = !documented;
+            previewContext = null;
+            previewCandidate = null;
+            updatePreview();
+            if (documented) {
+                previewDelay.stop();
+                requestPreview();
+            }
+            retain = true;
+            editor.replacingCaretPopup();
         }
 
         private void requestPreview() {
