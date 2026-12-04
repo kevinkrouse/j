@@ -30,7 +30,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Accepted — slices 1–5 and phase-level pair complete | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Macroexpand-1/Macroexpand show an expansion read-only without evaluating it; Inspect Region and Inspect Last Result open CIDER's inspector on the user session, navigable with Enter, Backspace and `n`/`p`. |
 | Independent | 0 — shared electric pairs | Existing core implementation | Tracked separately in `ELECTRIC-PAIRS.md`; Clojure integration remains 1p. |
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
-| 7 | 4b — jack-in, reload and test runner | In progress — slice 1 accepted | Clojure evaluation keys in both edit modes: Lisp-mode Ctrl Alt keys and Conjure's local-leader mappings in a buffer-local mode table, with vim-visible selections and `cljEvalCurrentForm`. Reload, test runner and jack-in remain. |
+| 7 | 4b — jack-in, reload and test runner | In progress — slices 1 and 4 accepted | Clojure evaluation keys in both edit modes (Lisp-mode Ctrl Alt keys, Conjure's local-leader mappings, vim-visible selections, `cljEvalCurrentForm`); `cljJackIn`/`cljRestart`/`cljShowProcess` launch and own a project's nREPL server. Reload and the test runner remain. |
 | 8 | 2 — structural editing | Not started | Requires Phase 1. |
 | 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 
@@ -1156,6 +1156,32 @@ merely narrate the code, restate names or duplicate nearby documentation.
   leader change, and key tests that bypassed the extension's registrations.
   Verification: Xvfb drives against a live nREPL ran `,ee`, `,er`, visual
   `,E` and simple-mode Ctrl Alt X.
+- **4b slice 4 — jack-in and the owned runtime; accepted** (delivered before
+  slices 2 and 3, which share no code with it): `ClojureLaunchPlan` lists a
+  project's targets from its root markers (a `bb.edn` beside a JVM project is
+  never offered) and builds exact argv: the Clojure CLI with a collision-free
+  `-Sdeps` alias activated last, Leiningen through `update-in`, Babashka's own
+  server, and `npx shadow-cljs server` with top-level `:deps`/`:lein`
+  delegation, its `:cache-root` port file and refusal of a server already
+  running. Precedence: the project's own command, its remembered target for the
+  buffer kind (`clj`/`cljs`), `ClojureMode.jackInCommand`, a sole target;
+  choices are saved in the state directory only after confirmation.
+  `OwnedClojureProcess` drains both pipes in 4 KiB chunks to EOF, trusts only a
+  fresh port file or announcement, and stops its tree TERM then KILL, through a
+  `setsid` process group on Linux. `ClojureRuntime` keeps one launch per project,
+  serialized across replacement, restart, disconnect and shutdown.
+  Review rounds repaired: a failing console sink stopping the drain; wrapper
+  orphans escaping the tree; global-command and frontend-choice precedence;
+  choices saved before confirmation; an unreadable store being overwritten;
+  shadow delegation read from comments and nested maps, character literals and
+  dangling `#_`; EDT file and socket I/O; process-group pid reuse; and test gaps
+  (bounded queue under a held EDT, cancel during startup, override timeout,
+  backend/frontend classpaths). Recorded P3s: the flood test's throughput bound
+  catches per-chunk sleeps of about 2 ms or more, not 1 ms; process-group
+  ownership is Linux-only, and elsewhere a wrapper's orphans are not owned.
+  Verification: real Clojure CLI jack-in with a conflicting user alias in the
+  cider and bare profiles (advertised operations checked), and an Xvfb drive of
+  `cljJackIn`, Ctrl Alt X, `cljShowProcess` and `cljDisconnect` leaving no process.
 
 
 ### Phase 1 work slices

@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -54,6 +56,9 @@ public final class ClojureRuntime implements AutoCloseable {
     }
 
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
+    // Launches include the startup interval, before there is a socket to disconnect.
+    private final Map<String, ClojureLaunch> launches = new java.util.HashMap<>();
+    private final Map<String, CompletableFuture<Void>> launchTails = new java.util.HashMap<>();
     private final Consumer<Runnable> consoleScheduler;
     private final int lineCap;
     // Null when nothing persists (tests, or no state directory): profiles then
@@ -117,6 +122,24 @@ public final class ClojureRuntime implements AutoCloseable {
      * callbacks are serialized there. Protocol and journal threads are not.
      */
     public synchronized NreplSession connect(String projectKey, NreplConnection.Endpoint endpoint,
+            RuntimeProfile profile, EndpointSource source) {
+        ClojureLaunch owner = launches.get(projectKey);
+        if (owner != null && (owner.stopped.isDone() || !sameEndpoint(endpoint, owner.endpoint))) {
+            forgetLaunch(projectKey);
+            owner = null;
+        }
+        NreplSession session = connectSession(projectKey, endpoint, profile, owner != null ? owner.plan.source() : source);
+        if (owner != null)
+            observeOwned(projectKey, owner, session);
+        return session;
+    }
+
+    private static boolean sameEndpoint(NreplConnection.Endpoint a, NreplConnection.Endpoint b) {
+        return a != null && b != null && a.port() == b.port() && (a.host().equalsIgnoreCase(b.host())
+                || ClojureConnect.isLoopback(a.host()) && ClojureConnect.isLoopback(b.host()));
+    }
+
+    private NreplSession connectSession(String projectKey, NreplConnection.Endpoint endpoint,
             RuntimeProfile profile, EndpointSource source) {
         java.util.Objects.requireNonNull(projectKey);
         java.util.Objects.requireNonNull(endpoint);
@@ -226,6 +249,74 @@ public final class ClojureRuntime implements AutoCloseable {
                 });
         });
         return session;
+    }
+
+    synchronized CompletionStage<NreplSession> launch(ClojureLaunchPlan plan, Duration timeout) {
+        if (closed)
+            throw new IllegalStateException("Clojure runtime is closed");
+        String key = ProjectDiscovery.key(plan.directory());
+        forgetLaunch(key);
+        disconnectSession(key);
+        ClojureConsole console = new ClojureConsole("Clojure Process [" + key + "]", lineCap, consoleScheduler);
+        console.setProjectKey(key);
+        ClojureLaunch launch = new ClojureLaunch(plan, console);
+        launches.put(key, launch);
+        var previous = launchTails.put(key, launch.stopped);
+        launch.stopped.whenComplete((ignored, failure) -> {
+            synchronized (this) {
+                launchTails.remove(key, launch.stopped);
+            }
+        });
+        launch.start(previous == null ? CompletableFuture.completedFuture(null) : previous, timeout,
+                endpoint -> consoleScheduler.accept(() -> attachLaunch(key, launch, endpoint)));
+        return launch.connected.minimalCompletionStage();
+    }
+
+    private synchronized void attachLaunch(String key, ClojureLaunch launch, NreplConnection.Endpoint endpoint) {
+        if (closed || launches.get(key) != launch || launch.stopped.isDone() || connections.containsKey(key))
+            return;
+        try {
+            observeOwned(key, launch, connectSession(key, endpoint, null, launch.plan.source()));
+        } catch (RuntimeException failure) {
+            launch.failed(failure);
+        }
+    }
+
+    private void observeOwned(String key, ClojureLaunch launch, NreplSession session) {
+        session.ready().whenComplete((ready, failure) -> consoleScheduler.accept(() -> {
+            if (!isCurrent(key, session))
+                return;
+            if (failure == null)
+                launch.connected.complete(ready);
+            else
+                launch.failed(failure);
+        }));
+        session.closed().whenComplete((ignored, failure) -> consoleScheduler.accept(() -> {
+            if (isCurrent(key, session))
+                launch.failed(new IOException("Owned nREPL disconnected"));
+        }));
+    }
+
+    synchronized Optional<ClojureLaunchPlan> ownedPlan(String key) {
+        return Optional.ofNullable(launches.get(key)).map(launch -> launch.plan);
+    }
+
+    /** Whether the project's owned launch is still starting or serving, not merely remembered after it ended. */
+    synchronized boolean ownedRunning(String key) {
+        ClojureLaunch launch = launches.get(key);
+        return launch != null && !launch.stopped.isDone();
+    }
+
+    synchronized Optional<ClojureConsole> processConsole(String key) {
+        return Optional.ofNullable(launches.get(key)).map(launch -> launch.console);
+    }
+
+    private void forgetLaunch(String key) {
+        ClojureLaunch launch = launches.remove(key);
+        if (launch != null) {
+            launch.cancel();
+            consoleScheduler.accept(launch.console::retire);
+        }
     }
 
     /** A namespace setup notice, shown only while its connection is the project's current one. */
@@ -424,6 +515,11 @@ public final class ClojureRuntime implements AutoCloseable {
     }
 
     public synchronized void disconnect(String projectKey) {
+        forgetLaunch(projectKey);
+        disconnectSession(projectKey);
+    }
+
+    private void disconnectSession(String projectKey) {
         Connection connection = connections.remove(projectKey);
         if (connection != null) {
             ClojureEldoc.routeChanged(this);
@@ -502,11 +598,18 @@ public final class ClojureRuntime implements AutoCloseable {
             timer.shutdownNow();
         setupTimer.shutdownNow();
         List<Connection> all;
+        List<ClojureLaunch> processes;
+        CompletableFuture<?>[] stopped;
         synchronized (this) {
             closed = true;
             all = new java.util.ArrayList<>(connections.values());
             connections.clear();
+            processes = List.copyOf(launches.values());
+            launches.clear();
+            stopped = launchTails.values().toArray(CompletableFuture<?>[]::new);
         }
+        for (ClojureLaunch launch : processes)
+            launch.cancel();
         for (Connection connection : all)
             retire(connection);
         // close() only queues the nREPL close ops on the writer thread; the JVM
@@ -530,5 +633,8 @@ public final class ClojureRuntime implements AutoCloseable {
         }
         for (Connection connection : all)
             dispose(connection);
+        CompletableFuture.allOf(stopped).join();
+        for (ClojureLaunch launch : processes)
+            launch.console.dispose();
     }
 }

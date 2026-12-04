@@ -326,6 +326,71 @@ are bounded by <code>ClojureMode.logMessagesMaxBytes</code> (default 2097152),
 snippet, <code>ClojureMode.logMessagesMaxSnippetBytes</code> (default 16384).
 These preferences apply to the next connection.
 <p>
+<h2><a name="jack-in">Starting a Runtime</a></h2>
+<p>
+<code>cljJackIn</code> starts the project's nREPL server and connects to it.
+It looks at the markers in the project's root: <code>deps.edn</code> offers the
+Clojure CLI (<code>clj</code>), <code>project.clj</code> Leiningen
+(<code>lein</code>), <code>shadow-cljs.edn</code> a shadow-cljs server
+(<code>shadow</code>), and a <code>bb.edn</code> with no other marker Babashka
+(<code>bb</code>); a <code>bb.edn</code> beside a JVM project is its task
+runner and is never offered. With one target it is used; with several, you are
+asked, and the answer is remembered for the project and for the kind of buffer
+you asked from, so a shadow-cljs frontend chosen from a <code>.cljs</code>
+buffer is never what a backend buffer jacks in to. j shows the target, profile
+and the exact command and asks before starting it; a choice is remembered only
+once you confirm.
+<ul>
+<li><code>cljJackIn clj</code> (or <code>lein</code>, <code>shadow</code>,
+<code>bb</code>) launches that target.</li>
+<li><code>cljJackIn command ARGS...</code> launches ARGS and makes it the
+project's own command, split into words as a shell would but never run through
+one; the server must write <code>.nrepl-port</code> in the project or announce
+its port. The project's own command wins over everything, then its remembered
+target, then <code>ClojureMode.jackInCommand</code>, a command for every
+project.</li>
+<li><code>cljJackIn auto</code> forgets the project's command and remembered
+targets.</li>
+</ul>
+For the Clojure CLI, j supplies nREPL through a dynamically named alias given
+with <code>-Sdeps</code>, activated last after
+<code>ClojureMode.jackInAliases</code> (for example <code>dev test</code>), so
+its main options win over an alias's own; the project's
+<code>deps.edn</code> is never edited. Leiningen runs <code>repl
+:headless</code> with the dependencies added through <code>update-in</code>,
+under <code>ClojureMode.jackInLeinProfiles</code> (for example
+<code>+dev</code>). <code>ClojureMode.jackInProfile</code> is
+<code>cider</code> (the default: nREPL with cider-nrepl's middleware) or
+<code>bare</code> (nREPL alone); <code>ClojureMode.jackInNreplVersion</code>
+and <code>ClojureMode.jackInCiderNreplVersion</code> override the pinned 1.3.1
+and 0.50.2. Babashka uses its built-in server. shadow-cljs runs
+<code>npx shadow-cljs server</code>, which builds its own classpath as
+<code>shadow-cljs.edn</code>'s <code>:deps</code> or <code>:lein</code> says,
+and reports its port under its <code>:cache-root</code>; it selects no
+ClojureScript build, and ClojureScript evaluation is not supported yet. A
+shadow-cljs server already running is connected to with
+<code>cljConnect</code>, never launched again. The executables are
+<code>clojure</code>, <code>lein</code>, <code>bb</code> and <code>npx</code>
+from the <code>PATH</code>, or <code>ClojureMode.clojureExecutable</code>,
+<code>leinExecutable</code>, <code>bbExecutable</code> and
+<code>npxExecutable</code>. On Windows the defaults are <code>lein.bat</code>,
+<code>bb.exe</code> and <code>npx.cmd</code>; the Clojure CLI there is a
+PowerShell module, so set <code>ClojureMode.clojureExecutable</code> or use
+<code>cljJackIn command</code>.
+<p>
+j owns the server it starts, and every process the server starts; on Linux,
+where the server runs in its own process group, that includes a server a
+wrapper script starts and leaves behind, elsewhere only the processes seen
+while the launcher runs. Its output
+is kept, bounded, in a console that <code>cljShowProcess</code> opens; a
+launch that fails or does not report its port within two minutes shows why,
+with the output's last lines. <code>cljDisconnect</code> and leaving j stop the
+server: politely first, then forcibly, and the port file it wrote is removed.
+<code>cljRestart</code> stops it and starts the same target again, with a new
+connection; a server started outside j, connected with
+<code>cljConnect</code>, is never stopped or restarted. The server's
+capabilities are read when it connects, whatever profile it was started with.
+
 <h2><a name="evaluation">Evaluating Source</a></h2>
 <p>
 Connect the current project with <code>cljConnect</code> before evaluating.
@@ -452,6 +517,7 @@ definition as everywhere.
 <tr><td>&lt;localleader&gt;ef, &lt;localleader&gt;eb</td><td><code>cljLoadFile</code>: both load the buffer's text, saved or not</td></tr>
 <tr><td>&lt;localleader&gt;ei</td><td><code>cljInterrupt</code></td></tr>
 <tr><td>&lt;localleader&gt;cf, &lt;localleader&gt;cd</td><td><code>cljConnect</code>, <code>cljDisconnect</code></td></tr>
+<tr><td>&lt;localleader&gt;car</td><td><code>cljRestart</code></td></tr>
 <tr><td>&lt;localleader&gt;ls, &lt;localleader&gt;lv</td><td><code>cljShowRepl</code></td></tr>
 <tr><td>&lt;localleader&gt;gd</td><td><code>findDefinitionAtDot</code></td></tr>
 <tr><td>&lt;localleader&gt;x1, &lt;localleader&gt;xr</td><td><code>cljMacroexpand1</code>, <code>cljMacroexpand</code></td></tr>

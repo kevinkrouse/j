@@ -152,7 +152,7 @@ public final class ClojureCommands {
         // Clean up whenever the runtime still holds the connection, even if the
         // session already dropped: otherwise its consoles and journal leak until
         // a reconnect.
-        if (runtime.outputConsole(key.get()).isEmpty()) {
+        if (runtime.outputConsole(key.get()).isEmpty() && runtime.processConsole(key.get()).isEmpty()) {
             editor.status("Not connected: " + key.get());
             return;
         }

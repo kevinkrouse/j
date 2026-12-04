@@ -22,7 +22,9 @@ public final class ClojureMenus {
         boolean connected = project && runtime.isConnected(key.get());
         boolean attached = project && runtime.outputConsole(key.get()).isPresent();
         menu.add(editor, "Connect...", 'C', "cljConnect", runtime != null);
-        menu.add(editor, "Disconnect", 'D', "cljDisconnect", attached);
+        menu.add(editor, "Disconnect", 'D', "cljDisconnect", attached || project && runtime.processConsole(key.get()).isPresent());
+        menu.add(editor, "Jack In...", 'J', "cljJackIn", project);
+        menu.add(editor, "Restart Runtime", 'K', "cljRestart", project && runtime.ownedPlan(key.get()).isPresent());
         if (source) {
             menu.addSeparator();
             menu.add(editor, "Eval Region", 'R', "cljEvalRegion", connected && editor.getMark() != null);
@@ -48,6 +50,7 @@ public final class ClojureMenus {
         menu.add(editor, "Show REPL", 'P', "cljShowRepl", attached);
         menu.add(editor, "Show Output", 'O', "cljShowOutput", attached);
         menu.add(editor, "Show Messages", 'M', "cljShowMessages", attached);
+        menu.add(editor, "Show Process", 'H', "cljShowProcess", project && runtime.processConsole(key.get()).isPresent());
         menu.addSeparator();
         String dialect = connected
                 ? " [" + runtime.session(key.get()).map(s -> s.dialect(NreplSession.Role.USER).label()).orElse("?") + "]"

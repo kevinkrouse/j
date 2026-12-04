@@ -60,13 +60,16 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljInspectLastResult">cljInspectLastResult</a></li>
     <li><a href="commands.html#cljInspectRegion">cljInspectRegion</a></li>
     <li><a href="commands.html#cljInterrupt">cljInterrupt</a></li>
+    <li><a href="commands.html#cljJackIn">cljJackIn</a></li>
     <li><a href="commands.html#cljLoadFile">cljLoadFile</a></li>
     <li><a href="commands.html#cljMacroexpand">cljMacroexpand</a></li>
     <li><a href="commands.html#cljMacroexpand1">cljMacroexpand1</a></li>
+    <li><a href="commands.html#cljRestart">cljRestart</a></li>
     <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
     <li><a href="commands.html#cljSetSessionDialect">cljSetSessionDialect</a></li>
     <li><a href="commands.html#cljShowMessages">cljShowMessages</a></li>
     <li><a href="commands.html#cljShowOutput">cljShowOutput</a></li>
+    <li><a href="commands.html#cljShowProcess">cljShowProcess</a></li>
     <li><a href="commands.html#cljShowRepl">cljShowRepl</a></li>
     <li><a href="commands.html#cljSwitchNamespace">cljSwitchNamespace</a></li>
     <li><a href="commands.html#cljVerifySession">cljVerifySession</a></li>
@@ -992,6 +995,14 @@ still waiting for its namespace setup, cancels that setup instead, like
 <a href="commands.html#cljCancelNamespaceSetup">cljCancelNamespaceSetup</a>.
 <br><br></dl><!--<hr>-->
 
+<a name="cljJackIn">cljJackIn</a><dl><dd>
+Starts the current project's nREPL server and connects to it. Takes a launch target
+(<code>clj</code>, <code>lein</code>, <code>shadow</code>, <code>bb</code>),
+<code>command ARGS...</code> to set the project's own launch command, or
+<code>auto</code> to forget the project's choices. The server is owned by j and stopped
+with the connection. See <a href="mode-clojure.html#jack-in">Starting a Runtime</a>.
+<br><br></dl><!--<hr>-->
+
 <a name="cljLoadFile">cljLoadFile</a><dl><dd>
 Loads the current Clojure source buffer through the connected server.
 <br><br></dl><!--<hr>-->
@@ -1007,6 +1018,13 @@ Expands the enclosing Clojure list by one macro step and shows the result in a r
 See <a href="#cljMacroexpand">cljMacroexpand</a> for repeated outer expansion.
 </dd></dl>
 
+<a name="cljRestart">cljRestart</a><dl><dd>
+Stops the nREPL server j started for the current project and starts the same target
+again with a new connection. A server j did not start is never restarted.
+<br><br>
+<b>Default key mapping:</b> &lt;localleader&gt;car in Clojure buffers in vim edit mode
+<br><br></dl><!--<hr>-->
+
 <a name="cljSetRuntimeProfile">cljSetRuntimeProfile</a><dl><dd>
 Sets the runtime profile for the current project's nREPL endpoint.
 <br><br></dl><!--<hr>-->
@@ -1021,6 +1039,10 @@ Shows the current project's nREPL protocol-message console.
 
 <a name="cljShowOutput">cljShowOutput</a><dl><dd>
 Shows the current project's nREPL output console.
+<br><br></dl><!--<hr>-->
+
+<a name="cljShowProcess">cljShowProcess</a><dl><dd>
+Shows the output of the nREPL server j started for the current project.
 <br><br></dl><!--<hr>-->
 
 <a name="cljShowRepl">cljShowRepl</a><dl><dd>

@@ -44,6 +44,9 @@ public final class ClojureExtension implements Extension {
         ClojureEldoc.install(instance);
         context.registerCommand("cljConnect", ClojureCommands.class, "connect");
         context.registerCommand("cljDisconnect", ClojureCommands.class, "disconnect");
+        context.registerCommand("cljJackIn", ClojureJackIn.class, "jackIn");
+        context.registerCommand("cljRestart", ClojureJackIn.class, "restart");
+        context.registerCommand("cljShowProcess", ClojureJackIn.class, "showProcess");
         context.registerCommand("cljShowOutput", ClojureCommands.class, "showOutput");
         context.registerCommand("cljShowMessages", ClojureCommands.class, "showMessages");
         context.registerCommand("cljShowRepl", ClojureReplCommands.class, "showRepl");
