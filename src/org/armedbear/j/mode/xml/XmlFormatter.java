@@ -23,6 +23,7 @@ package org.armedbear.j.mode.xml;
 
 import static org.armedbear.j.Constants.*;
 
+import java.util.Optional;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Escapes;
 import org.armedbear.j.FormatTable;
@@ -32,7 +33,6 @@ import org.armedbear.j.LexicalCursor;
 import org.armedbear.j.Line;
 import org.armedbear.j.LineSegmentList;
 import org.armedbear.j.Position;
-import java.util.Optional;
 
 public final class XmlFormatter extends Formatter {
     private static final byte XML_FORMAT_TEXT = 0;
@@ -46,6 +46,9 @@ public final class XmlFormatter extends Formatter {
     private static final byte XML_FORMAT_CDATA = 8;
     private static final byte XML_FORMAT_ESCAPE = 9;
     private static final byte XML_FORMAT_ESCAPE_ERROR = 10;
+    private static final byte XML_FORMAT_TODO_ERROR = 11;
+    private static final byte XML_FORMAT_TODO_WARN = 12;
+    private static final byte XML_FORMAT_TODO_INFO = 13;
 
     // The carried markup state is the low byte; the high bits mark a line
     // that starts inside a construct whose text takes no references: a
@@ -136,14 +139,9 @@ public final class XmlFormatter extends Formatter {
                 final char first = sb.charAt(0);
                 final char last = sb.charAt(sb.length() - 1);
                 final boolean opensHere = first == '"' || first == '\'';
-                final boolean closesHere = (last == '"' || last == '\'')
-                        && !(opensHere && sb.length() == 1);
-                addReferences(begin, end,
-                        opensHere ? begin + 1 : begin,
-                        closesHere ? end - 1 : end,
-                        format);
-            }
-            else
+                final boolean closesHere = (last == '"' || last == '\'') && !(opensHere && sb.length() == 1);
+                addReferences(begin, end, opensHere ? begin + 1 : begin, closesHere ? end - 1 : end, format);
+            } else
                 addSegment(text, begin, end, format);
             sb.setLength(0);
         }
@@ -159,9 +157,14 @@ public final class XmlFormatter extends Formatter {
             addSegment(text, emitBegin, emitEnd, base);
             return;
         }
-        addEscapedSegment(text, emitBegin, emitEnd,
+        addEscapedSegment(
+            text,
+            emitBegin,
+            emitEnd,
             Escapes.scanReferences(text, scanBegin, scanEnd, Escapes.Reference.XML),
-            base, XML_FORMAT_ESCAPE, XML_FORMAT_ESCAPE_ERROR);
+            base,
+            XML_FORMAT_ESCAPE,
+            XML_FORMAT_ESCAPE_ERROR);
     }
 
     private static boolean hasAmpersand(String s, int from, int to) {
@@ -240,9 +243,11 @@ public final class XmlFormatter extends Formatter {
             // suppression for the rest of the line. Flush the text
             // accumulated before the closer while still suppressed, so a
             // reference in the same token is not picked up.
-            if ((suppressed & XML_DTD) != 0 && (suppressed & XML_PI) == 0
+            if ((suppressed & XML_DTD) != 0
+                    && (suppressed & XML_PI) == 0
                     && c == ']'
-                    && state != STATE_QUOTE && state != STATE_SINGLEQUOTE
+                    && state != STATE_QUOTE
+                    && state != STATE_SINGLEQUOTE
                     && text.regionMatches(i, "]>", 0, 2)) {
                 endToken(state);
                 suppressed &= ~XML_DTD;
@@ -255,10 +260,8 @@ public final class XmlFormatter extends Formatter {
             // with the PI instead of leaking over the rest of the
             // document. A bare `>` stays content, keeping the tag state
             // so the `?>` handlers below remain reachable.
-            if ((suppressed & XML_PI) != 0
-                    && state != STATE_QUOTE && state != STATE_SINGLEQUOTE) {
-                if (state == STATE_NEUTRAL && c == '?'
-                        && text.regionMatches(i, "?>", 0, 2)) {
+            if ((suppressed & XML_PI) != 0 && state != STATE_QUOTE && state != STATE_SINGLEQUOTE) {
+                if (state == STATE_NEUTRAL && c == '?' && text.regionMatches(i, "?>", 0, 2)) {
                     endToken(state);
                     suppressed &= ~XML_PI;
                     sb.append("?>");
@@ -533,15 +536,16 @@ public final class XmlFormatter extends Formatter {
                 // lines, while its inner markup still colors as tags.
                 // The marker is a bitmask: a PI inside a subset sets
                 // both bits, and each closer clears only its own.
-                if ((marker & XML_DTD) != 0 && (marker & XML_PI) == 0
+                if ((marker & XML_DTD) != 0
+                        && (marker & XML_PI) == 0
                         && c == ']'
-                        && state != STATE_QUOTE && state != STATE_SINGLEQUOTE) {
+                        && state != STATE_QUOTE
+                        && state != STATE_SINGLEQUOTE) {
                     pos.moveTo(line, i);
                     if (pos.lookingAt("]>"))
                         marker &= ~XML_DTD;
                 }
-                if ((marker & XML_PI) != 0 && c == '?'
-                        && state != STATE_QUOTE && state != STATE_SINGLEQUOTE) {
+                if ((marker & XML_PI) != 0 && c == '?' && state != STATE_QUOTE && state != STATE_SINGLEQUOTE) {
                     pos.moveTo(line, i);
                     if (pos.lookingAt("?>"))
                         marker &= ~XML_PI;
@@ -622,8 +626,7 @@ public final class XmlFormatter extends Formatter {
     }
 
     private static boolean isDoctypeState(int state) {
-        return state == STATE_DOCTYPE || state == STATE_DOCTYPE_QUOTE
-                || state == STATE_DOCTYPE_SINGLEQUOTE;
+        return state == STATE_DOCTYPE || state == STATE_DOCTYPE_QUOTE || state == STATE_DOCTYPE_SINGLEQUOTE;
     }
 
     // DOCTYPE external identifiers are quoted literals: quotes protect '>'
@@ -786,8 +789,10 @@ public final class XmlFormatter extends Formatter {
                 return LexicalContext.COMMENT;
             if (state == STATE_CDATA)
                 return LexicalContext.OPAQUE;
-            if (state == STATE_QUOTE || state == STATE_SINGLEQUOTE
-                    || state == STATE_DOCTYPE_QUOTE || state == STATE_DOCTYPE_SINGLEQUOTE)
+            if (state == STATE_QUOTE
+                    || state == STATE_SINGLEQUOTE
+                    || state == STATE_DOCTYPE_QUOTE
+                    || state == STATE_DOCTYPE_SINGLEQUOTE)
                 return LexicalContext.STRING;
             return LexicalContext.NEUTRAL;
         }
@@ -799,6 +804,9 @@ public final class XmlFormatter extends Formatter {
             formatTable = new FormatTable("XmlMode");
             formatTable.addEntryFromPrefs(XML_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(XML_FORMAT_COMMENT, "comment");
+            formatTable.addEntryFromPrefs(XML_FORMAT_TODO_ERROR, "todoError");
+            formatTable.addEntryFromPrefs(XML_FORMAT_TODO_WARN, "todoWarn");
+            formatTable.addEntryFromPrefs(XML_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(XML_FORMAT_DELIMITER, "delimiter");
             formatTable.addEntryFromPrefs(XML_FORMAT_NAMESPACE, "namespace");
             formatTable.addEntryFromPrefs(XML_FORMAT_TAG, "tag");

@@ -62,6 +62,9 @@ public final class LispFormatter extends Formatter {
     private static final int LISP_FORMAT_PUNCTUATION = 7;
     private static final int LISP_FORMAT_SUBSTITUTION = 8;
     private static final int LISP_FORMAT_SECONDARY_KEYWORD = 9;
+    private static final int LISP_FORMAT_TODO_ERROR = 10;
+    private static final int LISP_FORMAT_TODO_WARN = 11;
+    private static final int LISP_FORMAT_TODO_INFO = 12;
 
     private static final Pattern condRE = Pattern.compile("\\([ \t]*cond[ \t]*\\(\\(");
 
@@ -840,6 +843,9 @@ public final class LispFormatter extends Formatter {
             formatTable = new FormatTable("LispMode");
             formatTable.addEntryFromPrefs(LISP_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(LISP_FORMAT_COMMENT, "comment");
+            formatTable.addEntryFromPrefs(LISP_FORMAT_TODO_ERROR, "todoError");
+            formatTable.addEntryFromPrefs(LISP_FORMAT_TODO_WARN, "todoWarn");
+            formatTable.addEntryFromPrefs(LISP_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(LISP_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(LISP_FORMAT_KEYWORD, "keyword");
             formatTable.addEntryFromPrefs(LISP_FORMAT_DEFUN, "keyword");
