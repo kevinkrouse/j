@@ -6,7 +6,7 @@ mode Markdown
 3: text"Some " markup"*" emphasis"emphasis" markup"*" text", " markup"**" strong"strong" markup"**" text" and " codeMarker"`" code"code" codeMarker"`" text"."
 4: text""
 5: listMarker"-" text" item one"
-6: listMarker"-" text" " todo"[ ]" text" task"
+6: listMarker"-" text" " todoItem"[ ]" text" task"
 7: text""
 8: fence"```java"
 9: embed#4"int" embed#0" " embed#3"x" embed#0" " embed#6"=" embed#0" " embed#8"0XFF" embed#0";"

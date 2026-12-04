@@ -55,14 +55,8 @@ public class FormatTableTest {
     public void parsesNumbersAndWords() {
         assertEquals(TextStyle.BOLD, TextStyle.parse("1"));
         assertEquals(TextStyle.BOLD | TextStyle.ITALIC, TextStyle.parse("3"));
-        assertEquals(
-            TextStyle.BOLD | TextStyle.ITALIC,
-            TextStyle.parse("bold italic")
-        );
-        assertEquals(
-            TextStyle.UNDERLINE | TextStyle.STRIKETHROUGH,
-            TextStyle.parse(" underline, strikethrough ")
-        );
+        assertEquals(TextStyle.BOLD | TextStyle.ITALIC, TextStyle.parse("bold italic"));
+        assertEquals(TextStyle.UNDERLINE | TextStyle.STRIKETHROUGH, TextStyle.parse(" underline, strikethrough "));
         assertEquals(TextStyle.PLAIN, TextStyle.parse("plain"));
         assertEquals(-1, TextStyle.parse("loud"));
         assertEquals(TextStyle.BOLD | TextStyle.SMALL, TextStyle.parse("bold small"));
@@ -149,24 +143,18 @@ public class FormatTableTest {
 
     @Test
     public void aFallbacksPreferencesBeatDefaultTheme() {
-        // As before links: "todo" has a DefaultTheme color, but the
+        // As before links: "todoItem" has a DefaultTheme color, but the
         // fallback's preference is asked first.
         set("color.operator", "1 1 1");
-        assertEquals(new Color(1, 1, 1), entry("todo", "operator").getColor());
+        assertEquals(new Color(1, 1, 1), entry("todoItem", "operator").getColor());
     }
 
     @Test
     public void wordsAndBitsInTheme() {
         set("style.cancelled", "strikethrough italic");
-        assertEquals(
-            TextStyle.STRIKETHROUGH | TextStyle.ITALIC,
-            entry("cancelled").getStyle()
-        );
+        assertEquals(TextStyle.STRIKETHROUGH | TextStyle.ITALIC, entry("cancelled").getStyle());
         set("style.keyword", "3");
-        assertEquals(
-            TextStyle.BOLD | TextStyle.ITALIC,
-            entry("keyword").getStyle()
-        );
+        assertEquals(TextStyle.BOLD | TextStyle.ITALIC, entry("keyword").getStyle());
     }
 
     @Test
@@ -175,10 +163,7 @@ public class FormatTableTest {
         set(MODE + ".link.heading1", "heading");
         Editor.preferences().killTheme();
         assertNull(Editor.preferences().getStringProperty("link.heading1"));
-        assertNull(
-            Editor.preferences()
-                .getStringProperty(MODE + ".link.heading1")
-        );
+        assertNull(Editor.preferences().getStringProperty(MODE + ".link.heading1"));
     }
 
     @Test
