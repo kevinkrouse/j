@@ -191,6 +191,7 @@ scrollbar's background (`ScrollBar.track`):
 | search | `color.scrollMarkSearch` | `color.searchMatchBackground` with its saturation raised |
 | added, changed, deleted | existing `color.vcsAdded`, `color.vcsChanged`, `color.vcsDeleted` | `Signs.color(kind, track)` |
 | conflict | `color.scrollMarkConflict` | orange |
+| todo error, warn, info | `color.scrollMarkTodoError`, `color.scrollMarkTodoWarn`, `color.scrollMarkTodoInfo` | the `todoError`, `todoWarn` and `todoInfo` shared colors, their saturation raised |
 
 Search highlight backgrounds are pale, chosen to sit behind text; on a light
 gray track they need more saturation to be seen.

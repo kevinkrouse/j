@@ -198,14 +198,15 @@ VHDL, Scheme) are out of scope: their comments keep the comment color.
 **Scrollbar marks (phase 2).** Three new `Kind`s, `TODO_ERROR`, `TODO_WARN`,
 `TODO_INFO`, inserted before `SEARCH` so search hits paint on top, full width
 like SEARCH and BOOKMARK (added to `changeLane()`'s exclusion list). `Walk`
-gets its own source: per line, run the severity regexes; when a keyword
-matches, confirm it's inside a comment via `Mode.lexicalContext` at the match
-offset (modes without a lexicalContexts answer fall back to accepting the
-match — the highlight is the authority, the marks are a locator). Guard it
-with its own 20 ms deadline and its own too-slow flag, separate from the
-search source's, so a slow todo scan never suppresses search marks. One mark
-per line per severity, keyword as tooltip text. Colors: `case TODO_ERROR ->
-preference("color.scrollMarkTodoError", ...)` mirroring `scrollMarkSearch`.
+gets its own source: per line, `TodoKeywords.scan` the line text; when a
+keyword matches, confirm it's inside a comment via `Mode.lexicalContexts`
+(one bulk pass up to the last hit; modes without a lexicalContexts answer
+fall back to accepting the match — the highlight is the authority, the marks
+are a locator). Guard it with its own 20 ms deadline (`TODO_TIME`) and its
+own too-slow flag, separate from the search source's, so a slow todo scan
+never suppresses search marks. One mark per hit, the keyword and colon as
+tooltip text. Colors: `case TODO_ERROR -> todoColor("color.scrollMarkTodoError",
+"todoError", dark)`, the shared severity color made vivid like a search mark.
 Edits already invalidate the snapshot through `modCount`; no new repaint
 trigger is needed.
 
