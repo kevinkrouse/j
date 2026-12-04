@@ -27,6 +27,7 @@ import java.awt.AWTEvent;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Cursor;
+import java.awt.Dialog;
 import java.awt.Dimension;
 import java.awt.Image;
 import java.awt.Insets;
@@ -1537,6 +1538,10 @@ public final class Frame extends JFrame
     @Override
     public void windowDeactivated(WindowEvent e) {
         active = false;
+        // Not when one of j's own modal dialogs takes focus: the answer it
+        // is waiting for might be "no".
+        if (!(e.getOppositeWindow() instanceof Dialog d && d.isModal()))
+            AutoSave.onWindowChange();
         // Show/hide caret.
         for (Editor editor : editors)
             editor.repaint();

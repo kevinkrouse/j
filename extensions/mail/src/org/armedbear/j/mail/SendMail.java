@@ -293,8 +293,8 @@ public final class SendMail extends Buffer {
     }
 
     @Override
-    public boolean save() {
-        boolean result = super.save();
+    public boolean save(boolean backup) {
+        boolean result = super.save(backup);
         for (Buffer buf : Editor.getBufferList()) {
             if (buf instanceof DraftsBuffer draftsBuffer) {
                 draftsBuffer.reload();

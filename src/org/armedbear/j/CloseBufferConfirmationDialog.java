@@ -70,6 +70,7 @@ public final class CloseBufferConfirmationDialog extends ConfirmDialog {
     // Don't save the changes.
     @Override
     protected void no() {
+        AutoSave.discard(buffer);
         confirmed = true;
         dispose();
     }
