@@ -90,6 +90,8 @@ public final class Property implements Comparable<Property> {
     public static final Property ANTIALIAS = createProperty("antialias", true);
     public static final Property ATTRIBUTES_REQUIRE_QUOTES = createProperty("attributesRequireQuotes", true);
     public static final Property AUTOSAVE_NAMED_SESSIONS = createProperty("autosaveNamedSessions", false);
+    // Real saves beside the shadow copies in Autosave; see AutoSave.
+    public static final Property AUTO_SAVE = createProperty("autoSave", "onIdle");
     public static final Property AUTO_INDENT = createProperty("autoIndent", true);
     public static final Property AUTO_NEWLINE = createProperty("autoNewline", false);
     public static final Property AUTO_PASTE_LINES = createProperty("autoPasteLines", true);

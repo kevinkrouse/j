@@ -892,7 +892,7 @@ public final class WebBuffer extends Buffer implements WebConstants {
     }
 
     @Override
-    public boolean save() {
+    public boolean save(boolean backup) {
         // We shouldn't be trying to save a WebBuffer.
         Debug.bug();
         return true;

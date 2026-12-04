@@ -40,8 +40,12 @@ disposition at your leisure.
 
 <p>
 
-Whenever you explicitly save a file, a backup of the file is written to the
-backup directory, which by default is <code>backup</code> below j's data
+Whenever a file is saved, a backup of the previous version is written to
+the backup directory, replacing the last backup. Auto saves are the
+exception: they back a file up only the first time after you save it
+yourself, so the backup holds the version from before auto save began, not
+the version from 15 seconds ago. The backup directory is by default
+<code>backup</code> below j's data
 directory (i.e. <code>~/.local/share/j/backup</code>; see
 <a href="filelocations.html">Where J Keeps Its Files</a>).
 
@@ -86,6 +90,21 @@ set it to 0 to keep backups forever:
 <pre>
     backupExpirationDays=90
 </pre>
+
+<p>
+
+<h2>Auto save</h2>
+
+<p>
+
+Separately from the autosave copies above, j can save your files themselves
+for you, the way VS Code's auto save does. The
+<code><a href="preferences.html#autoSave">autoSave</a></code> property picks
+the trigger: after a period of idleness (the default, 15 seconds), when you
+switch away from a buffer, or when a j window loses focus
+(<code>none</code> turns auto save off). Whatever the setting, the autosave
+copies described above are still made: auto save reduces how often they are
+needed, it does not replace them.
 
 </body>
 

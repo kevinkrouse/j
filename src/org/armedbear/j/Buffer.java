@@ -919,6 +919,9 @@ public class Buffer extends SystemBuffer {
         File oldFile = getFile();
         String oldName = oldFile != null ? oldFile.canonicalPath() : null;
         setFile(f);
+        // A new file has no auto backup yet: a Save As counts as the user
+        // saving it themselves.
+        autoBackedUp = false;
         setCompression(null);
         type = TYPE_NORMAL;
         title = null;
@@ -1459,6 +1462,24 @@ public class Buffer extends SystemBuffer {
     }
 
     public boolean save() {
+        // A deliberate save re-arms the auto backup.
+        autoBackedUp = false;
+        return save(true);
+    }
+
+    // A real save that backs up only the first time since the last
+    // deliberate save: a save every 15 seconds should not churn the backup
+    // directory.
+    public boolean saveAuto() {
+        boolean succeeded = save(!autoBackedUp);
+        if (succeeded)
+            autoBackedUp = true;
+        return succeeded;
+    }
+
+    private boolean autoBackedUp;
+
+    public boolean save(boolean backup) {
         Debug.assertTrue(SwingUtilities.isEventDispatchThread());
         if (!isModified())
             return true;
@@ -1467,25 +1488,25 @@ public class Buffer extends SystemBuffer {
         final File file = getFile();
         if (file != null) {
             if (file.isLocal())
-                succeeded = saveLocal(file);
+                succeeded = saveLocal(file, backup);
             if (file instanceof FtpFile)
-                succeeded = saveFtp();
+                succeeded = saveFtp(backup);
             if (file instanceof SshFile sshFile)
-                succeeded = saveSsh(sshFile);
+                succeeded = saveSsh(sshFile, backup);
         }
         if (succeeded)
             Extensions.hooks().afterSave(this);
         return succeeded;
     }
 
-    private boolean saveLocal(final File file) {
+    private boolean saveLocal(final File file, boolean backup) {
         Debug.assertTrue(file.isLocal());
 
         if (compression != null && compression.getType() == COMPRESSION_GZIP)
-            return saveLocalCompressed(file);
+            return saveLocalCompressed(file, backup);
 
         try {
-            writeBuffer();
+            writeBuffer(backup);
             renumberOriginal();
             saved();
             lastModified = file.lastModified();
@@ -1581,11 +1602,11 @@ public class Buffer extends SystemBuffer {
         return true;
     }
 
-    private boolean saveLocalCompressed(File file) {
+    private boolean saveLocalCompressed(File file, boolean backup) {
         final String dialogTitle = "Save";
         final Editor editor = Editor.currentEditor();
         // Do this before saving changes to cache!
-        if (!maybeWriteBackupFromCache()) {
+        if (backup && !maybeWriteBackupFromCache()) {
             StringBuilder sb = new StringBuilder("Unable to write backup file for ");
             sb.append(file.getName());
             sb.append(". Save anyway?");
@@ -1633,7 +1654,7 @@ public class Buffer extends SystemBuffer {
         return Utilities.deleteRename(tempFile, destination);
     }
 
-    private boolean saveFtp() {
+    private boolean saveFtp(boolean backup) {
         Debug.assertTrue(SwingUtilities.isEventDispatchThread());
         Debug.assertTrue(getFile() instanceof FtpFile);
         final FtpFile file = (FtpFile) getFile();
@@ -1650,7 +1671,7 @@ public class Buffer extends SystemBuffer {
         final Editor editor = Editor.currentEditor();
         editor.setWaitCursor();
         // Do this before saving changes to cache!
-        if (!maybeWriteBackupFromCache()) {
+        if (backup && !maybeWriteBackupFromCache()) {
             editor.setDefaultCursor();
             String message = "Unable to write backup file for " + file.getName() + ". Save anyway?";
             if (!editor.confirm("Save", message)) {
@@ -1696,14 +1717,14 @@ public class Buffer extends SystemBuffer {
         return true;
     }
 
-    private boolean saveSsh(final SshFile file) {
+    private boolean saveSsh(final SshFile file, boolean backup) {
         final String title = "Save";
         final Editor editor = Editor.currentEditor();
         boolean succeeded = false;
         String message = null;
 
         // Do this before saving changes to cache!
-        if (!maybeWriteBackupFromCache()) {
+        if (backup && !maybeWriteBackupFromCache()) {
             message = "Unable to write backup file for " + file.getName() + ". Save anyway?";
             if (!editor.confirm(title, message))
                 return false;
@@ -1949,6 +1970,13 @@ public class Buffer extends SystemBuffer {
 
     // Removes tabs and spaces only.
     public void removeTrailingWhitespace() {
+        removeTrailingWhitespace(false);
+    }
+
+    // With keepCaretLines, lines carrying an editor's caret are left alone:
+    // an automatic save must not trim whitespace the user just typed, or
+    // yank the caret out from under them mid-word.
+    public void removeTrailingWhitespace(boolean keepCaretLines) {
         boolean bufferChanged = false;
         CompoundEdit compoundEdit = null;
         try {
@@ -1960,6 +1988,8 @@ public class Buffer extends SystemBuffer {
         }
         try {
             for (Line line = getFirstLine(); line != null; line = line.next()) {
+                if (keepCaretLines && isCaretLine(line))
+                    continue;
                 final String text = line.getText();
                 final int originalLength = text.length();
                 int length = originalLength;
@@ -2008,6 +2038,14 @@ public class Buffer extends SystemBuffer {
                 }
             }
         }
+    }
+
+    private boolean isCaretLine(Line line) {
+        for (Editor ed : Editor.getEditorList()) {
+            if (ed.getBuffer() == this && ed.getDotLine() == line)
+                return true;
+        }
+        return false;
     }
 
     // At most one autosave thread per buffer: a slow write never piles up

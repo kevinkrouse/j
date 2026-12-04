@@ -74,6 +74,7 @@ public class IdleThread extends Thread {
         addTask(updateSidebarTask);
         addTask(gcTask);
         addTask(autosaveTask);
+        addTask(autoSaveTask);
         addTask(pruneBackupsTask);
         addTask(saveStateTask);
         addTask(tagCurrentDirectoryTask);
@@ -185,6 +186,14 @@ public class IdleThread extends Thread {
     };
 
     private IdleThreadTask autosaveTask = new IdleThreadTask(autosaveRunnable, 2000, false);
+
+    // Real saves: the task runs once the user has stopped for a second,
+    // and AutoSave.onIdle() applies each buffer's own onIdle time.
+    private Runnable autoSaveRunnable = () -> {
+        AutoSave.onIdle();
+    };
+
+    private IdleThreadTask autoSaveTask = new IdleThreadTask(autoSaveRunnable, 1000, false);
 
     private Runnable pruneBackupsRunnable = new Runnable() {
         private long lastRun = 0;

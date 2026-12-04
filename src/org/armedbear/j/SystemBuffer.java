@@ -491,6 +491,12 @@ public class SystemBuffer {
     }
 
     public void writeBuffer() throws SaveException {
+        writeBuffer(true);
+    }
+
+    // With backup false the old version is not copied: auto saves do not
+    // churn the backup.
+    public void writeBuffer(boolean backup) throws SaveException {
         if (file.isFile() && !file.canWrite()) {
             Log.error("writeFile: file is not writable: " + file);
             throw new SaveException(file, file.canonicalPath() + " is not writable");
@@ -499,7 +505,7 @@ public class SystemBuffer {
             // writeTemporaryFile() throws a SaveException if an error occurs.
             File tempFile = writeTemporaryFile();
             if (!makePatchFile()) {
-                if (!Utilities.makeBackup(file, false)) {
+                if (backup && !Utilities.makeBackup(file, false)) {
                     Log.error("backup failed");
                     throw new SaveException(file, "Unable to write backup file for " + file.canonicalPath());
                 }
@@ -512,7 +518,7 @@ public class SystemBuffer {
             // Save in place on Unix to preserve permissions and ownership of
             // file. Keep original (instead of renaming it) when making backup.
             if (!makePatchFile()) {
-                if (!Utilities.makeBackup(file, true)) {
+                if (backup && !Utilities.makeBackup(file, true)) {
                     Log.error("backup failed");
                     throw new SaveException(file, "Unable to write backup file for ".concat(file.canonicalPath()));
                 }

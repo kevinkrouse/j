@@ -2802,6 +2802,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         if (handler != null)
             handler.editorDeactivated(this);
         buffer.autosave();
+        AutoSave.onFocusChange(buffer);
         saveView();
         RecentFiles.getInstance().bufferDeactivated(buffer, dot);
         buffer.windowClosing();

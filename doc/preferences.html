@@ -254,6 +254,32 @@ particular mode) are discarded.
 <b>See also:</b> <a href="keys.html">Key Mappings</a>
 </dl>
 
+<code><a name="autoSave">autoSave</a></code>
+<dl>
+<dd>
+How j saves modified files automatically, without you asking. These are real
+saves, to the files themselves; the crash-recovery copies described in
+<a href="autosave.html">Autosave, Crash Recovery and Backups</a> are made in
+addition, whatever this property says. The value is one of:
+<pre>
+    none                never save automatically
+    onIdle              save all modified files after 15 seconds idle
+    onIdle:millis       the same, with the idle time in milliseconds
+    onFocusChange       save a file when you switch away from its buffer
+    onWindowChange      save all modified files when a j window loses focus
+</pre>
+A blank value means <code>onIdle</code>; anything unrecognized means
+<code>none</code>. Idle means no keyboard or mouse input anywhere in j, so a
+buffer is saved once you have stopped for its time. Untitled buffers,
+read-only buffers, and buffers whose local file changed on disk since j last
+read or wrote it are never saved automatically: an external edit is yours to
+notice, not j's to overwrite.
+<p>
+<b>Default value:</b> onIdle
+<p>
+<b>See also:</b> <a href="autosave.html">Autosave, Crash Recovery and Backups</a>
+</dl>
+
 <code><a name="autosaveNamedSessions">autosaveNamedSessions</a></code>
 <dl>
 <dd>
