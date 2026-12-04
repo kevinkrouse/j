@@ -220,6 +220,7 @@
 - [ ] xml
     - [x] fix attribute indentation
     - [x] fix Ctrl-E 'xmlInsertMatchingEndTag' mapping shadowing Ctrl-E switch buffer popup
+    - [x] close element when typing '/'. e.g. typing "<foo a='b' /" should insert the closing ">".
 - [ ] new modes
     - [ ] Nix
     - [ ] Yaml

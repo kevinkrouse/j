@@ -51,6 +51,7 @@ import org.armedbear.j.InputDialog;
 import org.armedbear.j.InsertTagDialog;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.KillRing;
+import org.armedbear.j.LexicalContext;
 import org.armedbear.j.Line;
 import org.armedbear.j.Log;
 import org.armedbear.j.Menu;
@@ -1038,10 +1039,98 @@ public final class XmlMode extends AbstractMode implements Mode {
                 });
                 return;
             }
-
+        } else if (offset == 0 || dot.getLine().charAt(offset - 1) != '/') {
+            // A '/' right after a '/' is not a self-close request: the tag
+            // is either already self-closed or malformed.
+            if (lexicalContextAt(buffer, dot) == LexicalContext.NEUTRAL && inUnclosedElementTag(dot)) {
+                // Inside an unclosed element tag, '/' closes it: insert
+                // "/>" and leave the caret after the '>'.
+                buffer.withWriteLock(() -> {
+                    editor.fillToCaret();
+                    editor.addUndo(SimpleEdit.LINE_EDIT);
+                    editor.insertStringInternal("/>");
+                    buffer.modified();
+                    editor.moveCaretToDotCol();
+                });
+                return;
+            }
         }
         // Not electric.
         EditCommands.insertNormalChar(editor, '/');
+    }
+
+    // True when the caret sits inside an unclosed element start tag: the
+    // '<' that opens the tag the caret is in is followed by a name, and no
+    // '>' closes the tag after the caret. A '>' inside a quoted attribute
+    // value doesn't close the tag. The caller has already ruled out a caret
+    // in a comment, CDATA or quoted value, so '<!', '<?' and '<%' are the
+    // only non-element constructs left to exclude.
+    private static boolean inUnclosedElementTag(Position start) {
+        final Line line = start.getLine();
+        final String text = line.getText();
+        final int flags = line.flags() & XmlFormatter.XML_STATE_MASK;
+        // Scan the line up to the caret from the state it starts in, as the
+        // formatter does: lt is the '<' of the open tag, -1 if it opened on
+        // an earlier line.
+        boolean inTag = isInTagState(flags);
+        char quote = flags == STATE_QUOTE ? '"' : flags == STATE_SINGLEQUOTE ? '\'' : 0;
+        int lt = -1;
+        int i = 0;
+        if (flags == STATE_COMMENT || flags == STATE_CDATA) {
+            final String end = flags == STATE_COMMENT ? COMMENT_END : CDATA_END;
+            final int close = text.indexOf(end);
+            if (close < 0)
+                return false;
+            i = close + end.length();
+        }
+        for (; i < start.getOffset(); i++) {
+            final char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote)
+                    quote = 0;
+            } else if (inTag) {
+                if (c == '"' || c == '\'')
+                    quote = c;
+                else if (c == '>')
+                    inTag = false;
+            } else if (text.startsWith(COMMENT_START, i) || text.startsWith(CDATA_START, i)) {
+                final boolean comment = text.startsWith(COMMENT_START, i);
+                final String end = comment ? COMMENT_END : CDATA_END;
+                final int close = text.indexOf(end, i + (comment ? COMMENT_START : CDATA_START).length());
+                if (close < 0)
+                    return false;
+                i = close + end.length() - 1;
+            } else if (c == '<') {
+                inTag = true;
+                lt = i;
+            }
+        }
+        if (!inTag)
+            return false;
+        final Position tagStart = lt >= 0 ? new Position(line, lt) : findTagStart(line);
+        if (tagStart == null)
+            return false;
+        tagStart.next();
+        final char c = tagStart.getChar();
+        if (!Character.isLetter(c) && c != '_' && c != ':')
+            return false;
+        // The tag must not close at or after the caret, e.g. the caret in
+        // <e|>; a '<' outside quotes means it never closes.
+        final Position ahead = start.copy();
+        do {
+            final char a = ahead.getChar();
+            if (quote != 0) {
+                if (a == quote)
+                    quote = 0;
+            } else if (a == '"' || a == '\'') {
+                quote = a;
+            } else if (a == '>') {
+                return false;
+            } else if (a == '<') {
+                break;
+            }
+        } while (ahead.next());
+        return true;
     }
 
     // Scan backward for "<!--".

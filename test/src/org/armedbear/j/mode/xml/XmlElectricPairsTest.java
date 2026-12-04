@@ -224,4 +224,178 @@ public class XmlElectricPairsTest {
             }
         }
     }
+
+    @Test
+    public void slashSelfClosesUnclosedTag() {
+        EditorHarness h = EditorHarness.create("<e").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 2).keys("/");
+            assertEquals("<e/>", h.value());
+            h.assertCursorAt(0, 4);
+            EditCommands.undo(h.editor());
+            assertEquals("<e", h.value());
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashSelfClosesTagWithAttributes() {
+        EditorHarness h = EditorHarness.create("<e a=\"x\" ").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 9).keys("/");
+            assertEquals("<e a=\"x\" />", h.value());
+            h.assertCursorAt(0, 11);
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashSelfClosesTagMidLine() {
+        EditorHarness h = EditorHarness.create("<root><e").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 8).keys("/");
+            assertEquals("<root><e/>", h.value());
+            h.assertCursorAt(0, 10);
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashSelfClosesTagOnLaterLine() {
+        EditorHarness h = EditorHarness.create("<e\n  a=\"x\"").mode(XmlMode.getMode());
+        try {
+            h.cursor(1, 7).keys("/");
+            assertEquals("<e\n  a=\"x\"/>", h.value());
+            h.assertCursorAt(1, 9);
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashInClosedTagInsertsPlain() {
+        EditorHarness h = EditorHarness.create("<e></e>").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 2).keys("/");
+            assertEquals("<e/></e>", h.value());
+            h.assertCursorAt(0, 3);
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashInAttributeValueInsertsPlain() {
+        EditorHarness h = EditorHarness.create("<e href=\"http://").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 16).keys("/");
+            assertEquals("<e href=\"http:///", h.value());
+            h.assertCursorAt(0, 17);
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashInCommentAndCdataInsertsPlain() {
+        for (String prefix : new String[] { "<!-- a", "<![CDATA[ a" }) {
+            EditorHarness h = EditorHarness.create(prefix).mode(XmlMode.getMode());
+            try {
+                h.cursor(0, prefix.length()).keys("/");
+                assertEquals(prefix + "/", h.value());
+            }
+            finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    public void slashInProcessingInstructionInsertsPlain() {
+        EditorHarness h = EditorHarness.create("<?xml version=\"1.0\"").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 19).keys("/");
+            assertEquals("<?xml version=\"1.0\"/", h.value());
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashAfterSlashInsertsPlain() {
+        EditorHarness h = EditorHarness.create("<e/").mode(XmlMode.getMode());
+        try {
+            h.cursor(0, 3).keys("/");
+            assertEquals("<e//", h.value());
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashAfterAngleInsertsEndTag() {
+        EditorHarness h = EditorHarness.create("<a>").mode(XmlMode.getMode());
+        try {
+            h.value("<a>\n");
+            h.cursor(1, 0).keys("<").keys("/");
+            assertEquals("<a>\n</a>", h.value());
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void slashSelfClosesTagFollowedByMarkup() {
+        EditorHarness h = EditorHarness.create("<root>\n  <e\n</root>").mode(XmlMode.getMode());
+        try {
+            h.cursor(1, 4).keys("/");
+            assertEquals("<root>\n  <e/>\n</root>", h.value());
+            h.assertCursorAt(1, 6);
+        }
+        finally {
+            h.close();
+        }
+    }
+
+    @Test
+    public void quotedAngleDoesNotCloseTag() {
+        String[] texts = { "<e a=\"x>y\" ", "<e\n  a='x>y' ", "<!-- don't > --><e " };
+        for (String text : texts) {
+            EditorHarness h = EditorHarness.create(text).mode(XmlMode.getMode());
+            try {
+                Line last = h.buffer().getLastLine();
+                h.cursor(last.lineNumber(), last.length()).keys("/");
+                assertEquals(text + "/>", h.value(), text);
+            }
+            finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    public void slashInEndTagOrDoctypeInsertsPlain() {
+        for (String text : new String[] { "<e></e", "<!DOCTYPE e " }) {
+            EditorHarness h = EditorHarness.create(text).mode(XmlMode.getMode());
+            try {
+                h.cursor(0, text.length()).keys("/");
+                assertEquals(text + "/", h.value(), text);
+            }
+            finally {
+                h.close();
+            }
+        }
+    }
 }
