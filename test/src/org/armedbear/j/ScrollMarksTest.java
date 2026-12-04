@@ -20,12 +20,14 @@
 
 package org.armedbear.j;
 
+import static org.armedbear.j.Constants.JAVA_MODE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Color;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
@@ -410,6 +412,79 @@ public class ScrollMarksTest {
 
     private static List<Mark> searchMarks(ScrollMarks marks) {
         return marks.marks.stream().filter(m -> m.kind() == Kind.SEARCH).toList();
+    }
+
+    private static List<Mark> todoMarks(ScrollMarks marks) {
+        return marks.marks.stream()
+                .filter(m -> m.kind() == Kind.TODO_ERROR || m.kind() == Kind.TODO_WARN || m.kind() == Kind.TODO_INFO)
+                .toList();
+    }
+
+    @Test
+    public void aTodoInACommentIsMarkedAtItsLine() {
+        h = EditorHarness.create("x\n// TODO: fix\ny\n").mode(Editor.getModeList().getMode(JAVA_MODE));
+        ch = Display.getCharHeight();
+        final List<Mark> marks = todoMarks(marks());
+        assertEquals("TODO_INFO@1+1", describe(marks));
+        assertEquals(3, marks.get(0).offset(), "at the keyword");
+        assertEquals("TODO:", marks.get(0).text());
+    }
+
+    @Test
+    public void todoMarksFollowSeverity() {
+        h = EditorHarness.create("// FIXME: a\n// HACK: b\n// NOTE: c\n").mode(Editor.getModeList().getMode(JAVA_MODE));
+        ch = Display.getCharHeight();
+        assertEquals("TODO_ERROR@0+1 TODO_WARN@1+1 TODO_INFO@2+1", describe(todoMarks(marks())));
+    }
+
+    @Test
+    public void aTodoOutsideACommentIsNotMarked() {
+        h = EditorHarness.create("String s = \"TODO: fix\";\nint TODO_VAR = 2;\n")
+                .mode(Editor.getModeList().getMode(JAVA_MODE));
+        ch = Display.getCharHeight();
+        assertEquals("", describe(todoMarks(marks())));
+    }
+
+    @Test
+    public void aTodoScanTooSlowIsNotTriedAgainUntilAnEdit() {
+        h = EditorHarness.create("// TODO: fix\n").mode(Editor.getModeList().getMode(JAVA_MODE));
+        ch = Display.getCharHeight();
+        final ScrollMarks slow = ScrollMarks.build(h.editor(), null, 1_000_000_000, 0);
+        assertTrue(slow.todoTooSlow);
+        assertEquals("", describe(todoMarks(slow)));
+        assertFalse(slow.searchTooSlow, "its own budget: the search's is untouched");
+        h.cursor(0, 0).keys("x");
+        assertTrue(ScrollMarks.of(h.editor(), slow).todoTooSlow, "not tried again after an edit");
+    }
+
+    @Test
+    public void aSlowTodoScanDoesNotSuppressSearchMarks() {
+        h = EditorHarness.create("// TODO: fix line\n").mode(Editor.getModeList().getMode(JAVA_MODE));
+        h.buffer().setProperty(Property.HIGHLIGHT_SEARCH_MATCHES, true);
+        h.editor().setLastSearch(new Search("fix", false, false));
+        ch = Display.getCharHeight();
+        final ScrollMarks slow = ScrollMarks.build(h.editor(), null, 1_000_000_000, 0);
+        assertTrue(slow.todoTooSlow);
+        assertEquals("SEARCH@0+1", describe(searchMarks(slow)));
+    }
+
+    @Test
+    public void todoMarksPaintAcrossTheBarNotTheLane() {
+        assertFalse(Kind.TODO_ERROR.changeLane());
+        assertFalse(Kind.TODO_WARN.changeLane());
+        assertFalse(Kind.TODO_INFO.changeLane());
+        assertTrue(Kind.CHANGED.changeLane());
+    }
+
+    @Test
+    public void todoMarkColorsComeFromTheSeverities() {
+        h = EditorHarness.create("x\n").mode(Editor.getModeList().getMode(JAVA_MODE));
+        final Color[] colors = ScrollMarks.colors(h.editor(), Color.WHITE);
+        // The shared severity colors, vivid and translucent, not the track.
+        final Color expected = ScrollMarks.vivid(DefaultTheme.getColor(null, "todoError", false), false);
+        final Color actual = colors[Kind.TODO_ERROR.ordinal()];
+        assertEquals(expected.getRGB() & 0xffffff, actual.getRGB() & 0xffffff);
+        assertTrue(actual.getAlpha() < 255, "translucent on the track");
     }
 
     @Test

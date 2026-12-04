@@ -47,6 +47,9 @@ final class ScrollMarks {
         CHANGED("Changed"),
         DELETED("Deleted"),
         CONFLICT("Conflict"),
+        TODO_ERROR("TODO"),
+        TODO_WARN("TODO"),
+        TODO_INFO("TODO"),
         SEARCH("Search"),
         BOOKMARK("Bookmark");
 
@@ -58,7 +61,7 @@ final class ScrollMarks {
 
         /** Whether it is drawn in the narrow lane beside the text, as the gutter's change bar. */
         boolean changeLane() {
-            return this != SEARCH && this != BOOKMARK;
+            return this != SEARCH && this != BOOKMARK && this != TODO_ERROR && this != TODO_WARN && this != TODO_INFO;
         }
     }
 
@@ -75,6 +78,9 @@ final class ScrollMarks {
 
     // How long finding a search's matches may take, on the event thread.
     private static final long SEARCH_TIME = 20_000_000;
+    // The same for finding the todo keywords, its own budget so a slow
+    // todo scan never suppresses the search marks.
+    private static final long TODO_TIME = 20_000_000;
 
     private static final Comparator<Mark> PAINT_ORDER =
             Comparator.comparingInt((Mark m) -> m.kind().ordinal()).thenComparingInt(Mark::y);
@@ -104,9 +110,17 @@ final class ScrollMarks {
      * marked: not tried again until the search changes.
      */
     final boolean searchTooSlow;
+    /** The same for finding the todo keywords. */
+    final boolean todoTooSlow;
     private final List<Mark> paintOrder;
 
-    private ScrollMarks(Editor editor, List<Mark> marks, int height, Object searchKey, boolean searchTooSlow) {
+    private ScrollMarks(
+            Editor editor,
+            List<Mark> marks,
+            int height,
+            Object searchKey,
+            boolean searchTooSlow,
+            boolean todoTooSlow) {
         buffer = editor.getBuffer();
         firstLine = buffer.getFirstLine();
         modCount = buffer.getModCount();
@@ -121,6 +135,7 @@ final class ScrollMarks {
         openers = openers(buffer);
         this.searchKey = searchKey;
         this.searchTooSlow = searchTooSlow;
+        this.todoTooSlow = todoTooSlow;
         this.marks = marks;
         this.height = height;
         paintOrder = new ArrayList<>(marks);
@@ -133,7 +148,7 @@ final class ScrollMarks {
             return null;
         if (last != null && last.current(editor))
             return last;
-        return build(editor, last, SEARCH_TIME);
+        return build(editor, last, SEARCH_TIME, TODO_TIME);
     }
 
     /** Whether marks made from last would be made again, or made at all, for editor. */
@@ -194,7 +209,7 @@ final class ScrollMarks {
     }
 
     static ScrollMarks build(Editor editor) {
-        return build(editor, null, SEARCH_TIME);
+        return build(editor, null, SEARCH_TIME, TODO_TIME);
     }
 
     /**
@@ -204,6 +219,17 @@ final class ScrollMarks {
      *     nanoseconds
      */
     static ScrollMarks build(Editor editor, ScrollMarks last, long searchTime) {
+        return build(editor, last, searchTime, TODO_TIME);
+    }
+
+    /**
+     * @param last the marks before, whose search, if too slow, is not tried
+     *     again
+     * @param searchTime how long finding the search's matches may take, in
+     *     nanoseconds
+     * @param todoTime the same for finding the todo keywords
+     */
+    static ScrollMarks build(Editor editor, ScrollMarks last, long searchTime, long todoTime) {
         final Buffer buffer = editor.getBuffer();
         try {
             buffer.lockRead();
@@ -213,7 +239,7 @@ final class ScrollMarks {
             return null;
         }
         try {
-            return new Walk(editor, last, searchTime).run();
+            return new Walk(editor, last, searchTime, todoTime).run();
         }
         finally {
             buffer.unlockRead();
@@ -240,6 +266,13 @@ final class ScrollMarks {
         private boolean searching;
         private boolean searchTooSlow;
         private final List<Mark> searchMarks = new ArrayList<>();
+        // The todo keyword scan: its own budget and too-slow flag, so a
+        // slow scan never suppresses the search marks.
+        private final long todoTime;
+        private final String todoKeywords;
+        private boolean todoing;
+        private boolean todoTooSlow;
+        private final List<Mark> todoMarks = new ArrayList<>();
         // A comparison side's changes, and the next not yet passed.
         private final List<Buffer.ChangeSpan> changeSpans;
         private int nextChange;
@@ -257,9 +290,10 @@ final class ScrollMarks {
         private int spanTop;
         private int spanBottom;
 
-        Walk(Editor editor, ScrollMarks last, long searchTime) {
+        Walk(Editor editor, ScrollMarks last, long searchTime, long todoTime) {
             this.editor = editor;
             this.searchTime = searchTime;
+            this.todoTime = todoTime;
             buffer = editor.getBuffer();
             matcher = editor.getSearchMatcher();
             searchTooSlow = matcher != null
@@ -268,6 +302,9 @@ final class ScrollMarks {
                     && last.searchTooSlow
                     && matcher.key().equals(last.searchKey);
             searching = matcher != null && !searchTooSlow;
+            todoKeywords = buffer.getStringProperty(Property.TODO_KEYWORDS);
+            todoTooSlow = last != null && last.buffer == buffer && last.todoTooSlow;
+            todoing = !todoTooSlow;
             changes = changesShown(buffer);
             signs = changes ? buffer.getSigns() : null;
             changeSpans = buffer.getChangeSpans();
@@ -296,6 +333,7 @@ final class ScrollMarks {
         ScrollMarks run() {
             final Line first = buffer.firstVisibleLine();
             final long searchDeadline = System.nanoTime() + searchTime;
+            final long todoDeadline = System.nanoTime() + todoTime;
             int y = 0;
             // A hidden line is marked on its fold's visible first line.
             int shownTop = 0;
@@ -324,6 +362,14 @@ final class ScrollMarks {
                     } else
                         search(line, n, shownTop, shownBottom);
                 }
+                if (todoing) {
+                    if ((n & 15) == 0 && System.nanoTime() > todoDeadline) {
+                        todoing = false;
+                        todoTooSlow = true;
+                        todoMarks.clear();
+                    } else
+                        todo(line, n, shownTop, shownBottom);
+                }
                 List<Integer> indices = bookmarks.isEmpty() ? null : bookmarks.get(line);
                 if (indices == null && !closedBookmarks.isEmpty())
                     indices = closedBookmarks.get(n);
@@ -346,9 +392,34 @@ final class ScrollMarks {
                     if (changeSpans.get(nextChange).count() == 0)
                         point(changeSpans.get(nextChange), buffer.getLastLine(), n - 1, shownBottom);
             marks.addAll(searchMarks);
+            marks.addAll(todoMarks);
             // By y within a line too: near() stops at the first mark past the pointer.
             marks.sort(Comparator.comparingInt(Mark::lineNumber).thenComparingInt(Mark::y));
-            return new ScrollMarks(editor, marks, y, searchKey(matcher), searchTooSlow);
+            return new ScrollMarks(editor, marks, y, searchKey(matcher), searchTooSlow, todoTooSlow);
+        }
+
+        // A line's todo keywords, marked when they are inside a comment;
+        // a mode that cannot say keeps the mark, the highlight being the
+        // authority and the marks a locator.
+        private void todo(Line line, int n, int top, int bottom) {
+            final String text = line.getText();
+            final List<TodoKeywords.Hit> hits = TodoKeywords.scan(text, 0, text.length(), todoKeywords);
+            if (hits == null)
+                return;
+            // One bulk pass over the line, up to the last hit.
+            final LexicalContext[] contexts =
+                    editor.getMode().lexicalContexts(buffer, line, hits.get(hits.size() - 1).begin + 1).orElse(null);
+            for (TodoKeywords.Hit hit : hits) {
+                if (contexts != null && contexts[hit.begin] != LexicalContext.COMMENT)
+                    continue;
+                final Kind kind = switch (hit.severity) {
+                    case TodoKeywords.ERROR -> Kind.TODO_ERROR;
+                    case TodoKeywords.WARN -> Kind.TODO_WARN;
+                    default -> Kind.TODO_INFO;
+                };
+                todoMarks.add(
+                    new Mark(kind, line, hit.begin, n, 1, top, bottom - top, text.substring(hit.begin, hit.end)));
+            }
         }
 
         private void search(Line line, int n, int top, int bottom) {
@@ -649,6 +720,9 @@ final class ScrollMarks {
                 case DELETED -> Signs.color(Signs.Kind.DELETED, track);
                 case CONFLICT ->
                         preference("color.scrollMarkConflict", dark ? new Color(0xf0883e) : new Color(0xbc4c00));
+                case TODO_ERROR -> todoColor("color.scrollMarkTodoError", "todoError", dark);
+                case TODO_WARN -> todoColor("color.scrollMarkTodoWarn", "todoWarn", dark);
+                case TODO_INFO -> todoColor("color.scrollMarkTodoInfo", "todoInfo", dark);
                 case SEARCH -> preference(
                     "color.scrollMarkSearch",
                     vivid(editor.getFormatter().getSearchMatchBackgroundColor(), dark));
@@ -665,9 +739,16 @@ final class ScrollMarks {
         return orElse(prefs != null ? prefs.getColorProperty(key) : null, fallback);
     }
 
+    // A todo mark: its own preference, else the severity's shared color,
+    // made vivid enough to show on the track.
+    private static Color todoColor(String key, String thing, boolean dark) {
+        final Color c = preference(key, DefaultTheme.getColor(null, thing, dark));
+        return vivid(c, dark);
+    }
+
     // A search highlight is pale, to sit behind text; on the track it would
     // not show.
-    private static Color vivid(Color highlight, boolean dark) {
+    static Color vivid(Color highlight, boolean dark) {
         final float[] hsb = highlight == null
                 ? null
                 : Color.RGBtoHSB(highlight.getRed(), highlight.getGreen(), highlight.getBlue(), null);
