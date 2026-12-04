@@ -13,12 +13,12 @@ final class RealNreplServer implements AutoCloseable {
     private static final String READY = "j-test-nrepl-port=";
     private static final String START = """
             (require '[nrepl.server :as nrepl])
-            (with-open [server (nrepl/start-server :bind "127.0.0.1" :port 0)]
+            (with-open [server (nrepl/start-server :bind "127.0.0.1" :port 0 %s)]
               (println (str "%s" (:port server))) (flush)
               (.read System/in)
               nil)
             (shutdown-agents)
-            """.formatted(READY);
+            """;
 
     private final Process process;
     private final NreplConnection.Endpoint endpoint;
@@ -29,11 +29,17 @@ final class RealNreplServer implements AutoCloseable {
     }
 
     static RealNreplServer start(Path directory) throws Exception {
+        return start(directory, false);
+    }
+
+    static RealNreplServer start(Path directory, boolean cider) throws Exception {
         String classpath = System.getProperty("j.test.nrepl.classpath");
         if (classpath == null || classpath.isBlank())
             throw new IllegalStateException("Missing server classpath; run bb test RealNreplTest");
+        String handler = cider ? ":handler (nrepl/default-handler (requiring-resolve 'cider.nrepl/wrap-inspect)"
+                + " (requiring-resolve 'cider.nrepl/wrap-macroexpand))" : "";
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", classpath, "clojure.main", "-e", START)
+                "-cp", classpath, "clojure.main", "-e", START.formatted(handler, READY))
                 .directory(directory.toFile()).redirectErrorStream(true).start();
         try {
             var port = new CompletableFuture<Integer>();

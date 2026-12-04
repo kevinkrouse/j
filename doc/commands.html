@@ -56,8 +56,12 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljFollowLink">cljFollowLink</a></li>
     <li><a href="commands.html#cljGoToDefinition">cljGoToDefinition</a></li>
     <li><a href="commands.html#cljInitializeNamespace">cljInitializeNamespace</a></li>
+    <li><a href="commands.html#cljInspectLastResult">cljInspectLastResult</a></li>
+    <li><a href="commands.html#cljInspectRegion">cljInspectRegion</a></li>
     <li><a href="commands.html#cljInterrupt">cljInterrupt</a></li>
     <li><a href="commands.html#cljLoadFile">cljLoadFile</a></li>
+    <li><a href="commands.html#cljMacroexpand">cljMacroexpand</a></li>
+    <li><a href="commands.html#cljMacroexpand1">cljMacroexpand1</a></li>
     <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
     <li><a href="commands.html#cljSetSessionDialect">cljSetSessionDialect</a></li>
     <li><a href="commands.html#cljShowMessages">cljShowMessages</a></li>
@@ -961,6 +965,20 @@ Runs its complete <code>ns</code> form on the project's tooling session, even
 when the namespace is already set up, and reports whether it is ready.
 <br><br></dl><!--<hr>-->
 
+<a name="cljInspectLastResult">cljInspectLastResult</a><dl><dd>
+Inspects the user REPL's last result without rerunning the code that produced it.
+This evaluates <code>*1</code> with the CIDER inspector enabled: <code>*1</code>
+stays the same, <code>*2</code> becomes the old <code>*1</code>,
+<code>*3</code> becomes the old <code>*2</code>, and the old <code>*3</code> is lost.
+See <a href="mode-clojure.html#inspector">Inspecting values</a>.
+</dd></dl>
+
+<a name="cljInspectRegion">cljInspectRegion</a><dl><dd>
+Evaluates the selected Clojure code on the user session and opens the resulting value in the CIDER inspector.
+In a source file the namespace setup and selection rules are the same as for
+<a href="#cljEvalRegion">cljEvalRegion</a>; in the REPL select only live code.
+</dd></dl>
+
 <a name="cljInterrupt">cljInterrupt</a><dl><dd>
 Interrupts the current project's active evaluation. When the evaluation is
 still waiting for its namespace setup, cancels that setup instead, like
@@ -970,6 +988,17 @@ still waiting for its namespace setup, cancels that setup instead, like
 <a name="cljLoadFile">cljLoadFile</a><dl><dd>
 Loads the current Clojure source buffer through the connected server.
 <br><br></dl><!--<hr>-->
+
+<a name="cljMacroexpand">cljMacroexpand</a><dl><dd>
+Expands the enclosing Clojure list until its outer form is no longer a macro call.
+Shows the expansion in a read-only buffer. Macro functions run on the project's
+tooling session; the expanded code is not evaluated.
+</dd></dl>
+
+<a name="cljMacroexpand1">cljMacroexpand1</a><dl><dd>
+Expands the enclosing Clojure list by one macro step and shows the result in a read-only buffer.
+See <a href="#cljMacroexpand">cljMacroexpand</a> for repeated outer expansion.
+</dd></dl>
 
 <a name="cljSetRuntimeProfile">cljSetRuntimeProfile</a><dl><dd>
 Sets the runtime profile for the current project's nREPL endpoint.

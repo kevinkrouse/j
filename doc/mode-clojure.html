@@ -149,6 +149,35 @@ symbol's definition, shown as a link yet or not, and always looks it up
 again, so a definition a reload has moved is found where it is now.
 <a href="commands.html#jumpBack">jumpBack</a> returns.
 
+<h3><a name="macroexpand">Macroexpansion</a></h3>
+<p>
+Place the caret in a macro call in source or live REPL input. On the Clojure
+menu, <a href="commands.html#cljMacroexpand1">Macroexpand-1</a> expands it
+once; <a href="commands.html#cljMacroexpand">Macroexpand</a> repeats until
+the outer form is no longer a macro. The read-only panel shows the expansion
+without changing your code or REPL history. Expansion runs the macro function
+in the captured namespace on the tooling session; it does not evaluate the
+expanded form.
+
+<h3><a name="inspector">Inspecting values</a></h3>
+<p>
+With CIDER inspector middleware on the connected server, use
+<a href="commands.html#cljInspectRegion">Inspect Region</a> to evaluate a
+selection and explore the resulting value. To inspect the last value without
+repeating its computation, use
+<a href="commands.html#cljInspectLastResult">Inspect Last Result</a>.
+Both run on the user session. Inspect Last Result evaluates <code>*1</code>:
+the value stays in <code>*1</code> and is also now in <code>*2</code>;
+the previous <code>*2</code> moves to <code>*3</code>.
+Navigation explores that inspection on the same session, without another eval:
+<ul>
+<li><b>Enter</b> opens the value under the caret.
+<li><b>Backspace</b> returns to the value it was opened from.
+<li><b>n</b> and <b>p</b> show the next and previous page of a long collection.
+<li><b>q</b> or <b>Escape</b> closes the inspector.
+</ul>
+These keys work in Vim normal mode too.
+
 <h3><a name="expressions">Expression Motions</a></h3>
 <p>
 Expression commands use the formatter's incremental reader index. Lists,

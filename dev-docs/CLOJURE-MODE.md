@@ -27,7 +27,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 2 | 1 — Clojure/EDN modes, reader, motions, indentation and tags | Accepted — slices 1–5 and final phase-level pair complete | 1,357 Clojure/EDN, 163 affected core, 66 Scheme and 17 ABCL tests pass; 1,231 core classes are isolated. Actual editor/fence, runtime isolation, lifecycle and 5,000-line checks pass. The current full-core prerequisite timed out at 300 seconds; the earlier 3,321-test core result and current targeted checks remain recorded below. |
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
-| 5 | 5b — Clojure completion, eldoc, docs and navigation | In progress — completion, docs, eldoc, popup UX and definition lookup delivered | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Next: macroexpansion and inspection. |
+| 5 | 5b — Clojure completion, eldoc, docs and navigation | Accepted — slices 1–5 and phase-level pair complete | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Macroexpand-1/Macroexpand show an expansion read-only without evaluating it; Inspect Region and Inspect Last Result open CIDER's inspector on the user session, navigable with Enter, Backspace and `n`/`p`. |
 | 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
 | 7 | 2 — structural editing | Not started | Requires Phase 1. |
 | 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
@@ -1076,6 +1076,38 @@ merely narrate the code, restate names or duplicate nearby documentation.
   left. Suites: core 3,471; Clojure extension 1,863 plus the new tests; the
   games extension's pure Clojure tests fail on origin/master too (core
   classes are not on their classpath).
+- **5b slice 5 — macroexpansion and inspection; phase accepted:**
+  `cljMacroexpand1`/`cljMacroexpand` expand the innermost complete list at
+  the caret in source or live REPL code on the tooling session, after the
+  read-only namespace probe: CIDER's `cider/macroexpand`, then legacy
+  `macroexpand` (qualified symbols), else a bare-server eval that reads the
+  text as data (read-eval off, reader conditionals allowed), refuses anything
+  but one form and runs only the expander. A read-only panel shows the
+  result; editing or leaving the buffer, or expanding again, interrupts the
+  request so a never-ending expansion cannot hold the tooling session.
+  `cljInspectRegion` sends a selection through Eval Region's ordered queue
+  and namespace setup with CIDER's `inspect` flag on the user session;
+  `cljInspectLastResult` evaluates `*1` itself, queued behind earlier
+  submissions; both refuse before any setup or send without an advertised
+  inspector. Each inspector start or navigation takes the session's next
+  generation, so only the newest is current, navigation from a replaced
+  rendering is refused, and a rendering is never a REPL value. The panel
+  reads modern vector and legacy list directives; Enter, Backspace, `n`, `p`
+  and `q` work in Vim normal mode too. Verification: fake-server tests for
+  op negotiation, cancellation interrupts, generation ownership, refusal and
+  queue order; a real CIDER 0.50.2 test for session ownership, `*1/*2/*3`
+  and navigation paths; a real bare nREPL test running the generated
+  expander (qualified vars, `.cljc` branch, two forms and `#=` refused,
+  nothing evaluated); Xvfb drives in simple and Vim modes. The phase-level
+  pair found nothing in slices 1–4 and repaired the `*1` queue bypass and
+  raw-stdin acceptance. The slice pair and its re-reviews repaired
+  macroexpansion cancellation (explicit and on leaving the buffer), the
+  inspector caret's window and column, Vim keys, the key docs and `.cljc`
+  reads; the final check confirmed both last repairs and found that
+  navigation left unfocused inspector windows without a caret, repaired as
+  it proposed. Suites: core
+  3,471 plus 11 real-server tests; Clojure extension 1,885; every other
+  extension passes.
 
 
 ### Phase 1 work slices
@@ -1199,8 +1231,8 @@ phase-level two-review gate.
      candidate set: re-ranking prefix-filtered results alone cannot do this.
 4. **Definition lookup:** local/cached hover links, asynchronous explicit
    navigation and invalidation when the buffer or runtime changes.
-5. **Macroexpansion and inspection:** explicit commands, correct session
-   ownership and inspection history, then the phase-level review.
+5. **Macroexpansion and inspection — delivered:** explicit commands, correct
+   session ownership and inspection history, then the phase-level review.
 
 ## What others do
 

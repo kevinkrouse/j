@@ -162,6 +162,62 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
+    void missingInspectorDoesNotBootstrapTheNamespaceOrRunTheSelection(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "demo.clj", APP_SOURCE, null)) {
+            f.caret(2, 0);
+            f.editor().setMark(new Position(f.buffer().getLine(2), 9));
+            f.run(ClojureSourceCommands::inspectRegion);
+            f.awaitStatus("CIDER inspector");
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
+    void inspectLastResultWaitsBehindEarlierSubmissions(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.addAll(List.of("cider/inspect-push", "cider/inspect-pop"));
+        server.operations = Set.copyOf(ops);
+        try (Fixture f = new Fixture(directory, "src/app/core.clj", APP_SOURCE, null, server)) {
+            evalDefnAt(f, 2);
+            f.run(ClojureSourceCommands::inspectLastResult);
+            // *1 must name the defn's value, so it cannot overtake the eval waiting for setup.
+            done(f.server, tooling(f.server, NS), "nil");
+            Map<String, Object> defn = fileEval(f.server, "(defn f [] 1)");
+            Map<String, Object> inspect = f.server.next("eval");
+            assertEquals("*1", inspect.get("code"));
+            assertEquals("true", inspect.get("inspect"));
+            assertEquals(FakeNreplServer.USER, inspect.get("session"));
+            assertNull(inspect.get("ns"), "*1 is the user session's own history, never scoped");
+            done(f.server, defn, "#'app.core/f");
+            f.server.send(FakeNreplServer.reply(inspect, Map.of("status", List.of("done"))));
+            f.awaitStatus("Inspector: The server returned no inspector rendering");
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
+    void editingDuringAnExpansionInterruptsItOnTheToolingSession(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/demo.clj", "(when true (+ 2 3))\n", null)) {
+            f.caret(0, 1);
+            f.run(ClojureMacroexpansion::expand);
+            Map<String, Object> probe = f.server.next("eval");
+            assertEquals("true", probe.get("code"));
+            done(f.server, probe, "true");
+            Map<String, Object> expansion = f.server.next("eval");
+            assertEquals(FakeNreplServer.TOOL, expansion.get("session"));
+            assertTrue(((String) expansion.get("code")).contains("(clojure.core/macroexpand f)"));
+            // A never-ending expansion would otherwise hold every later tooling request.
+            // A typed key runs through the dispatcher, which tells view watchers after the edit.
+            f.run(() -> f.harness.keys("x"));
+            Map<String, Object> interrupt = f.server.next("interrupt");
+            assertEquals(expansion.get("id"), interrupt.get("interrupt-id"));
+            assertEquals(FakeNreplServer.TOOL, interrupt.get("session"));
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
     void evalDefnSendsExactTopLevelFormWithCapturedContextAndQuickStatus(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory, "src/demo.clj", DEFN_SOURCE, null)) {
             // Caret inside the discarded (debug): the live defn is sent whole,

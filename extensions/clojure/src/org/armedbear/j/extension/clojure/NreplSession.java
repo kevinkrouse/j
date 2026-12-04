@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
@@ -84,11 +85,33 @@ public final class NreplSession implements AutoCloseable {
         public CompletionStage<Reply> result() { return result; }
     }
 
+    /**
+     * One inspector rendering: the server's EDN-valued document, unread, and
+     * its navigation path from the root, null when the server sends none.
+     * The connection, user session and generation identify the server-side
+     * inspector state it shows; only the newest is current.
+     */
+    public record Inspection(String connectionId, String sessionId, long generation, String rendering, String path) {
+        public Inspection {
+            Objects.requireNonNull(connectionId);
+            Objects.requireNonNull(sessionId);
+            Objects.requireNonNull(rendering);
+        }
+    }
+
+    /**
+     * An inspector start: its user eval request, returned before anything can
+     * ask for input so the caller can register it, and its rendering.
+     */
+    public record InspectionStart(Request request, CompletionStage<Inspection> result) {}
+
     private enum Operation {
-        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC, JAVA;
+        CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC, JAVA,
+        MACROEXPAND, INSPECT;
 
         boolean scopedTooling() {
-            return this == PROBE || this == COMPLETION || this == DOCUMENTATION || this == ELDOC || this == JAVA;
+            return this == PROBE || this == COMPLETION || this == DOCUMENTATION || this == ELDOC || this == JAVA
+                    || this == MACROEXPAND;
         }
     }
 
@@ -136,6 +159,14 @@ public final class NreplSession implements AutoCloseable {
         final StringBuilder stderr; // namespace setup only: the tail of this request's err stream
         boolean stderrTruncated;
         List<Object> completionItems; // completion only: candidates streamed by reply messages
+        // Inspector start or navigation only: each reply's value is a whole
+        // rendering, never printed output; the newest wins, as the server's
+        // inspector holds the last value of a multi-form eval. The generation
+        // is the session's inspection token this request was dispatched under.
+        boolean inspector;
+        String rendering;
+        String inspectorPath;
+        long generation = -1;
 
         Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup) {
             this.role = role;
@@ -178,14 +209,26 @@ public final class NreplSession implements AutoCloseable {
             }
             if (completionItems != null)
                 data.put("completions", List.copyOf(completionItems));
+            if (inspector) {
+                if (rendering != null)
+                    data.put("rendering", rendering);
+                if (inspectorPath != null)
+                    data.put("path", inspectorPath);
+                data.put("inspection", generation);
+            }
             if (stderr != null && !stderr.isEmpty())
                 data.put("err", (stderrTruncated ? "\u2026" : "") + stderr);
             return new Reply(status, data, value, exception, error, interrupted);
         }
 
+        /**
+         * Event-silent requests. Inspector navigation answers only its stage; an
+         * inspector-starting eval is a user eval and keeps its namespace, input,
+         * error and done events, but never its rendering as a value.
+         */
         boolean internal() {
             return operation == Operation.CLONE || operation == Operation.DESCRIBE || operation == Operation.MIDDLEWARE
-                    || operation.scopedTooling();
+                    || operation == Operation.INSPECT || operation.scopedTooling();
         }
 
         /** Completion replies stream their candidates in one or more messages; keep them bounded. */
@@ -207,6 +250,20 @@ public final class NreplSession implements AutoCloseable {
 
     /** The most completion candidates kept, however many messages a server streams them in. */
     static final int COMPLETION_ITEMS_LIMIT = 2048;
+
+    /** The longest inspector rendering or macroexpansion accepted; a larger one fails rather than truncates EDN. */
+    static final int INSPECTOR_TEXT_LIMIT = 1 << 20;
+
+    /** The longest inspector path kept; a longer one is cut with an ellipsis, as it is display text only. */
+    static final int INSPECTOR_PATH_LIMIT = 4096;
+
+    // send's inspection argument: a plain request, an inspector start, or
+    // (any non-negative value) navigation from that generation.
+    private static final long NOT_INSPECTION = -2, INSPECTION_START = -1;
+
+    /** Navigation the inspector supports, by its unprefixed op name; the wire name is negotiated. */
+    private static final Set<String> INSPECTOR_NAVIGATION =
+            Set.of("inspect-push", "inspect-pop", "inspect-next-page", "inspect-prev-page");
 
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private final Object lock = new Object();
@@ -235,6 +292,9 @@ public final class NreplSession implements AutoCloseable {
     private boolean toolingPending = true; // the current tooling peer's clone/describe is unsettled
     private boolean toolingReplaced;       // the stop-cloning limit: one replacement per connection
     private IOException toolingUnavailable;
+    // The user session's inspector token: each accepted inspector start or
+    // navigation takes the next one, so only the newest result is current.
+    private long inspectionGeneration;
 
     private NreplSession(RuntimeProfile profile, EndpointSource source, NreplJournal journal, Consumer<Event> events,
             int handshakeMillis) {
@@ -603,6 +663,189 @@ public final class NreplSession implements AutoCloseable {
         return send(role, Operation.STDIN, message, false);
     }
 
+    /** The advertised wire name of an unprefixed inspector op: CIDER's modern prefixed name first, then legacy. */
+    private static String inspectorOperation(Set<String> ops, String op) {
+        String modern = "cider/" + op;
+        return ops.contains(modern) ? modern : ops.contains(op) ? op : null;
+    }
+
+    /**
+     * Whether the ready user session advertises CIDER's inspector, the
+     * middleware that answers an eval's {@code inspect} flag; a server without
+     * it would just evaluate and print. A preflight only: the user session's
+     * dialect is gated when the request is dispatched.
+     */
+    public boolean supportsInspection() {
+        synchronized (lock) {
+            Peer user = peers.get(Role.USER);
+            return state == State.READY && user.id != null
+                    && inspectorOperation(user.capabilities, "inspect-push") != null;
+        }
+    }
+
+    /**
+     * Starts an inspection on the user session {@code expectedUserId} names:
+     * an ordinary user eval of {@code code} carrying the inspector middleware's
+     * {@code inspect} flag, so the server loads the value into the session's
+     * inspector and answers its rendering in place of the printed value. It
+     * is a user eval in every other respect: stdin, interrupt, an explicit
+     * namespace or none (an unscoped eval moves the persistent namespace),
+     * the shift of {@code *1/*2/*3}, verification invalidation on a
+     * switch-capable endpoint, and its namespace, input, error and done
+     * events; the rendering is never a value event. Line is one-based and
+     * column zero-based as in {@link Evaluation}. The request is returned
+     * synchronously; nothing is sent, and both request and result fail, when
+     * the session is not ready, is not that session, does not advertise the
+     * inspector, is not verified CLJ, or the file is {@code .cljs}. Bad
+     * coordinates throw {@link IllegalArgumentException}.
+     */
+    public InspectionStart inspect(String expectedUserId, String ns, String code, String file, int line, int column) {
+        Evaluation evaluation = new Evaluation(code, ns, file, line, column);
+        IOException refusal = null;
+        Peer user;
+        synchronized (lock) {
+            user = peers.get(Role.USER);
+            if (state != State.READY)
+                refusal = new IOException("nREPL session is not ready");
+            else if (expectedUserId == null || !expectedUserId.equals(user.id))
+                refusal = new IOException("The REPL session changed; inspect again");
+            else if (inspectorOperation(user.capabilities, "inspect-push") == null)
+                refusal = new IOException("The server does not advertise CIDER's inspector; "
+                        + "start the REPL with cider-nrepl middleware to inspect values");
+        }
+        Request request;
+        if (refusal != null) {
+            CompletableFuture<Reply> failed = new CompletableFuture<>();
+            failed.completeExceptionally(refusal);
+            request = new Request(connection.rejected(refusal).id(), null, dialect(Role.USER), failed);
+        } else {
+            Map<String, Object> message = evalMessage(evaluation);
+            message.put("inspect", "true");
+            // Automatic gating: only a verified CLJ user session, checked where it is sent.
+            request = send(Role.USER, Operation.EVAL, message, false, true, cljsSource(file), false, user, -1,
+                    INSPECTION_START);
+        }
+        return new InspectionStart(request, inspection(request));
+    }
+
+    /**
+     * Navigates the inspection {@code previous} shows with {@code op}, one of
+     * {@code inspect-push} (into the value numbered {@code idx}),
+     * {@code inspect-pop}, {@code inspect-next-page} or
+     * {@code inspect-prev-page}, sent as the advertised modern or legacy op
+     * on the user session that started it. Fails without sending when that
+     * session is gone or not verified CLJ, the op is not advertised, or
+     * {@code previous} is no longer the current inspection: a newer start or
+     * navigation, even one still in flight, owns the server's inspector.
+     */
+    public CompletionStage<Inspection> inspectNavigation(Inspection previous, String op, int idx) {
+        Objects.requireNonNull(previous);
+        if (!INSPECTOR_NAVIGATION.contains(op))
+            throw new IllegalArgumentException("Unknown inspector navigation: " + op);
+        if (op.equals("inspect-push") && idx < 0)
+            throw new IllegalArgumentException("Inspector index is negative");
+        IOException refusal = null;
+        Peer user;
+        String wire;
+        synchronized (lock) {
+            user = peers.get(Role.USER);
+            wire = inspectorOperation(user.capabilities, op);
+            if (state != State.READY)
+                refusal = new IOException("nREPL session is not ready");
+            else if (!previous.connectionId().equals(connectionId()) || !previous.sessionId().equals(user.id))
+                refusal = new IOException("This inspection belongs to another REPL session; inspect again");
+            else if (wire == null)
+                refusal = new IOException("nREPL session does not advertise " + op);
+        }
+        if (refusal != null)
+            return CompletableFuture.failedStage(refusal);
+        Map<String, Object> message = message(wire);
+        if (op.equals("inspect-push"))
+            message.put("idx", (long) idx);
+        return inspection(send(Role.USER, Operation.INSPECT, message, false, true, false, false, user, -1,
+                previous.generation()));
+    }
+
+    /** Whether inspection is still what the user session's inspector shows: no newer start or navigation was sent. */
+    public boolean isCurrentInspection(Inspection inspection) {
+        if (inspection == null)
+            return false;
+        synchronized (lock) {
+            return state == State.READY && inspection.generation() == inspectionGeneration
+                    && inspection.sessionId().equals(peers.get(Role.USER).id)
+                    && inspection.connectionId().equals(connectionId());
+        }
+    }
+
+    private CompletionStage<Inspection> inspection(Request request) {
+        return request.result().thenApply(reply -> {
+            if (reply.interrupted())
+                throw new CompletionException(new IOException("Inspection was interrupted"));
+            if (reply.error())
+                throw new CompletionException(new IOException(reply.status().contains("namespace-not-found")
+                        ? "Inspection failed: namespace not found"
+                        : reply.exception() != null ? "Inspection failed: " + reply.exception()
+                        : "Inspection failed: " + String.join(", ", new java.util.TreeSet<>(reply.status()))));
+            if (!(reply.data().get("rendering") instanceof String rendering))
+                throw new CompletionException(new IOException("The server returned no inspector rendering"));
+            if (rendering.length() > INSPECTOR_TEXT_LIMIT)
+                throw new CompletionException(new IOException(
+                        "Inspector rendering exceeds " + INSPECTOR_TEXT_LIMIT + " characters"));
+            return new Inspection(connectionId(), request.sessionId(), (Long) reply.data().get("inspection"),
+                    rendering, (String) reply.data().get("path"));
+        });
+    }
+
+    /**
+     * Macroexpands {@code form}, exact source text holding one form, in
+     * {@code ns} on the tooling session {@code expectedToolingId} names, once
+     * ({@code macroexpand-1}) or fully ({@code macroexpand}). The namespace is
+     * checked first like completion, so a missing one fails with
+     * {@link MissingCompletionNamespace} instead of expanding elsewhere.
+     * CIDER's modern {@code cider/macroexpand}, then legacy {@code macroexpand},
+     * is preferred, with symbols namespace-qualified; a bare server reads the
+     * text as data, without read-eval, refuses anything but exactly one form,
+     * and prints its expansion as Clojure does, so the form itself is never
+     * evaluated. A stale tooling ID, or a USER or TOOLING session that is not
+     * CLJ, fails without sending. Cancelling {@code token} interrupts the
+     * request in flight, so an expansion that never ends cannot hold the
+     * tooling session.
+     */
+    public CompletionStage<String> macroexpand(String expectedToolingId, String ns, String form, boolean once,
+            CancellationToken token) {
+        return scopedQuery(Operation.MACROEXPAND, expectedToolingId, ns, form, token,
+                once ? "macroexpand-1" : "macroexpand").thenApply(reply -> {
+                    if (reply == null)
+                        throw new CompletionException(new IOException(
+                                "Macroexpansion needs a ready CLJ tooling session, which changed; macroexpand again"));
+                    String expansion = reply.data().get("expansion") instanceof String text ? text : reply.value();
+                    if (expansion == null)
+                        throw new CompletionException(new IOException("The server returned no macroexpansion"));
+                    if (expansion.length() > INSPECTOR_TEXT_LIMIT)
+                        throw new CompletionException(new IOException(
+                                "Macroexpansion exceeds " + INSPECTOR_TEXT_LIMIT + " characters"));
+                    return expansion;
+                });
+    }
+
+    /**
+     * The bare-server expansion: the text is read as data in the target
+     * namespace with read-eval off and reader conditionals allowed, as a
+     * {@code .cljc} form's are and as nREPL's eval reads them; exactly one
+     * form is required, and only the expander runs. Every var is qualified,
+     * as the namespace may exclude or never refer clojure.core.
+     */
+    private static String macroexpansionCode(String form, String expander) {
+        return "(clojure.core/let [r (java.io.PushbackReader. (java.io.StringReader. " + literal(form) + "))"
+                + " f (clojure.core/binding [clojure.core/*read-eval* false]"
+                + " (clojure.core/read {:read-cond :allow} r))]"
+                + " (clojure.core/when-not (clojure.core/identical? r"
+                + " (clojure.core/binding [clojure.core/*read-eval* false]"
+                + " (clojure.core/read {:read-cond :allow :eof r} r)))"
+                + " (throw (java.lang.IllegalArgumentException. \"Macroexpand exactly one form\")))"
+                + " (clojure.core/" + expander + " f))";
+    }
+
     /**
      * Remote prefix completion on the tooling session {@code expectedToolingId}
      * names, in {@code namespace}. The advertised-op preference is CIDER's
@@ -796,6 +1039,12 @@ public final class NreplSession implements AutoCloseable {
     /** Both requests are pinned to the same tooling peer. Null means the original route was retired. */
     private CompletionStage<Reply> scopedQuery(Operation query, String expectedToolingId, String namespace,
             String symbol, CancellationToken token) {
+        return scopedQuery(query, expectedToolingId, namespace, symbol, token, null);
+    }
+
+    /** {@code expander}: macroexpansion only, {@code macroexpand-1} or {@code macroexpand}. */
+    private CompletionStage<Reply> scopedQuery(Operation query, String expectedToolingId, String namespace,
+            String symbol, CancellationToken token, String expander) {
         Objects.requireNonNull(expectedToolingId);
         Objects.requireNonNull(namespace);
         Objects.requireNonNull(symbol);
@@ -820,6 +1069,9 @@ public final class NreplSession implements AutoCloseable {
                 case ELDOC -> tooling.capabilities.contains("cider/eldoc") ? "cider/eldoc"
                         : tooling.capabilities.contains("eldoc") ? "eldoc"
                         : tooling.capabilities.contains("lookup") ? "lookup" : null;
+                // A bare server expands through a read-only eval built here.
+                case MACROEXPAND -> tooling.capabilities.contains("cider/macroexpand") ? "cider/macroexpand"
+                        : tooling.capabilities.contains("macroexpand") ? "macroexpand" : "eval";
                 default -> throw new IllegalArgumentException(query.name());
             };
             if (operation == null && query == Operation.ELDOC)
@@ -878,8 +1130,10 @@ public final class NreplSession implements AutoCloseable {
                     closeQuietly(unsubscribe);
                     return;
                 }
-                completion = send(Role.TOOLING, query, toolingMessage(operation, namespace, symbol),
-                        false, false, false, false, peer, -1);
+                Map<String, Object> message = query == Operation.MACROEXPAND
+                        ? macroexpandMessage(operation, namespace, symbol, expander)
+                        : toolingMessage(operation, namespace, symbol);
+                completion = send(Role.TOOLING, query, message, false, false, false, false, peer, -1);
                 inFlight.set(completion);
             }
             completion.result().whenComplete((answer, completionFailure) -> {
@@ -888,7 +1142,8 @@ public final class NreplSession implements AutoCloseable {
                 else if (answer.status().contains("namespace-not-found"))
                     failQuery(stage, unsubscribe, new MissingCompletionNamespace(namespace));
                 else if (answer.interrupted() || answer.error())
-                    failQuery(stage, unsubscribe, new IOException(namespace + ": " + operation + " failed"));
+                    failQuery(stage, unsubscribe, new IOException(namespace + ": " + operation + " failed"
+                            + (answer.exception() != null ? ": " + answer.exception() : "")));
                 else {
                     stage.complete(answer);
                     closeQuietly(unsubscribe);
@@ -933,6 +1188,21 @@ public final class NreplSession implements AutoCloseable {
             case "completions", "cider/complete" -> "prefix";
             default -> throw new IllegalArgumentException(operation);
         }, symbol);
+        message.put("ns", namespace);
+        return message;
+    }
+
+    /** CIDER's op takes the form as {@code code}; a bare server evaluates the expander built here instead. */
+    private static Map<String, Object> macroexpandMessage(String operation, String namespace, String form,
+            String expander) {
+        Map<String, Object> message = message(operation);
+        if (operation.equals("eval")) {
+            message.put("code", macroexpansionCode(form, Objects.requireNonNull(expander)));
+        } else {
+            message.put("code", form);
+            message.put("expander", Objects.requireNonNull(expander));
+            message.put("display-namespaces", "qualified");
+        }
         message.put("ns", namespace);
         return message;
     }
@@ -1051,8 +1321,21 @@ public final class NreplSession implements AutoCloseable {
      */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
             boolean automatic, boolean cljsSource, boolean setup, Peer target, long describeSeq) {
+        return send(role, operation, message, internal, automatic, cljsSource, setup, target, describeSeq,
+                NOT_INSPECTION);
+    }
+
+    /**
+     * {@code inspection}: {@link #NOT_INSPECTION}, {@link #INSPECTION_START},
+     * or the generation a navigation continues, refused once a newer start or
+     * navigation owns the server's inspector. An accepted inspector request
+     * takes the next generation.
+     */
+    private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
+            boolean automatic, boolean cljsSource, boolean setup, Peer target, long describeSeq, long inspection) {
         Objects.requireNonNull(role);
         Pending item = new Pending(role, operation, message.containsKey("ns"), setup);
+        item.inspector = inspection != NOT_INSPECTION;
         NreplConnection.Request raw;
         boolean dialectChanged = false;
         Dialect dispatched;
@@ -1079,6 +1362,8 @@ public final class NreplSession implements AutoCloseable {
                 failure = new StaleCompletionRoute();
             else if (target != null && target != current)
                 failure = new IOException("nREPL session was retired");
+            else if (inspection >= 0 && inspection != inspectionGeneration)
+                failure = new IOException("A newer inspection replaced this one; inspect again");
             else if (!internal && role == Role.TOOLING && (operation == Operation.EVAL || operation == Operation.LOAD)
                     && (toolingPending || toolingUnavailable != null))
                 failure = toolingUnavailable != null ? new IOException(toolingUnavailable.getMessage())
@@ -1099,6 +1384,8 @@ public final class NreplSession implements AutoCloseable {
                 if (raw.accepted()) {
                     sessionId = (String) message.get("session");
                     outstanding.put(raw.id(), item);
+                    if (item.inspector)
+                        item.generation = ++inspectionGeneration;
                     // A completion probe or query is read-only: it cannot switch the
                     // evaluator, so it never invalidates the session's verification.
                     if ((operation == Operation.EVAL || operation == Operation.LOAD)
@@ -1410,11 +1697,21 @@ public final class NreplSession implements AutoCloseable {
                     if (info.get("class") instanceof List<?> classes && classes.size() == 1
                             && classes.getFirst() instanceof String cls && cls.length() <= SIGNATURE_TEXT_LIMIT)
                         item.control("class", cls);
+                } else if (item.operation == Operation.MACROEXPAND) {
+                    if (fields.get("expansion") instanceof String expansion)
+                        item.control("expansion", expansion);
                 } else if (namespace != null && item.operation == Operation.EVAL) {
                     observed = namespace;
                     persistent = !item.explicitNamespace && observe(peer, item, namespace);
                 }
-                if (value != null)
+                // An inspector's value is its whole rendering, never printed output; the newest wins.
+                if (item.inspector) {
+                    if (value != null)
+                        item.rendering = value;
+                    if (fields.get("path") instanceof String path)
+                        item.inspectorPath = path.length() > INSPECTOR_PATH_LIMIT
+                                ? path.substring(0, INSPECTOR_PATH_LIMIT) + "\u2026" : path;
+                } else if (value != null)
                     item.value = value;
                 if (exception != null) {
                     item.exception = exception;
@@ -1422,7 +1719,7 @@ public final class NreplSession implements AutoCloseable {
                 }
                 // A CLJS signature contradicts a CLJ classification; a CLJS declaration stays.
                 if ((item.operation == Operation.EVAL || item.operation == Operation.LOAD)
-                        && peer.dialect == Dialect.CLJ && cljsResponse(value, exception)) {
+                        && peer.dialect == Dialect.CLJ && cljsResponse(item.inspector ? null : value, exception)) {
                     peer.dialect = Dialect.UNKNOWN;
                     peer.declared = false;
                     dialectChanged = peer == peers.get(item.role);
@@ -1454,7 +1751,7 @@ public final class NreplSession implements AutoCloseable {
             if (observed != null)
                 emit(message, item.role, Kind.NAMESPACE, observed, persistent);
             if (!item.internal()) {
-                if (value != null)
+                if (value != null && !item.inspector)
                     emit(message, item.role, Kind.VALUE, value, false);
                 if (exception != null || message.status().contains("done") && item.error && item.exception == null)
                     emit(message, item.role, Kind.ERROR, exception == null ? "nREPL request failed" : exception, false);

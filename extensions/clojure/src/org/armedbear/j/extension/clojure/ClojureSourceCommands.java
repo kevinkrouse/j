@@ -13,8 +13,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
+import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
 import org.armedbear.j.InputDialog;
+import org.armedbear.j.Position;
+import org.armedbear.j.Region;
+import org.armedbear.j.mode.clojure.ClojureMode;
 import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
 
 /**
@@ -115,8 +119,8 @@ public final class ClojureSourceCommands {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
             }
-            NreplSession.Request request = session.loadFileSource(NreplSession.Role.USER,
-                    source.source(), source.path(), source.filename());
+            NreplSession.Request request = report(editor, t, session.loadFileSource(NreplSession.Role.USER,
+                    source.source(), source.path(), source.filename()), label);
             setup.get().loadDispatched(request);
             return request;
         });
@@ -188,8 +192,8 @@ public final class ClojureSourceCommands {
         CompletionStage<String> prerequisite = setup.get()
                 .ensureForEval(namespace, declared.form(), finished).thenApply(ignored -> namespace);
         enqueue(editor, t, setup.get(), "Switch to " + namespace, namespace, finished, true, prerequisite, name ->
-                t.session().evalSource(NreplSession.Role.USER, new NreplSession.Evaluation(
-                        "(clojure.core/ns-name (clojure.core/in-ns '" + name + "))")));
+                report(editor, t, t.session().evalSource(NreplSession.Role.USER, new NreplSession.Evaluation(
+                        "(clojure.core/ns-name (clojure.core/in-ns '" + name + "))")), "Switch to " + namespace));
     }
 
     /**
@@ -395,7 +399,92 @@ public final class ClojureSourceCommands {
     // Internals
     // ------------------------------------------------------------------
 
+    /** Inspect the selection through the same user-session queue and namespace setup as Eval Region. */
+    public static void inspectRegion() {
+        Editor editor = Editor.currentEditor();
+        if (editor.getBuffer() instanceof ClojureReplBuffer repl) {
+            if (!repl.hasLiveInput() || repl.inputMode() != ClojureReplBuffer.InputMode.CODE
+                    || editor.getMark() == null || editor.isColumnSelection() || editor.getMark().equals(editor.getDot())) {
+                editor.status("Select a region of live REPL code to inspect");
+                return;
+            }
+            Region region = new Region(editor);
+            if (region.getBegin().isBefore(new Position(repl.promptLine(), repl.promptOrigin()))) {
+                editor.status("Only live REPL input can be inspected as code");
+                return;
+            }
+            target(editor).ifPresent(t -> inspect(editor, t, repl, new NreplSession.Evaluation(region.toString())));
+        } else {
+            evalSource(ClojureSourceCapture.Kind.REGION, true);
+        }
+    }
+
+    /**
+     * Explicitly evaluate *1 itself, never the code that produced the last
+     * value. It waits in the ordered source queue, so *1 is the result of
+     * every submission made before it; it changes no namespace, so it
+     * reserves none.
+     */
+    public static void inspectLastResult() {
+        Editor editor = Editor.currentEditor();
+        var buffer = editor.getBuffer();
+        if (buffer instanceof ClojureReplBuffer repl) {
+            if (repl.inputMode() != ClojureReplBuffer.InputMode.CODE) {
+                editor.status("The REPL is reading input; answer or interrupt it before inspecting");
+                return;
+            }
+        } else if (!(buffer.getMode() instanceof ClojureMode) || buffer.getFile() == null
+                || cljsSource(buffer.getFile().getName())) {
+            editor.status("Inspect Last Result requires JVM Clojure source or a Clojure REPL");
+            return;
+        }
+        Optional<Target> target = target(editor);
+        if (target.isEmpty())
+            return;
+        Target t = target.get();
+        if (!t.session().supportsInspection()) {
+            editor.status("Inspect Last Result requires a connected CIDER inspector");
+            return;
+        }
+        Optional<NamespaceSetup> setup = setup(editor, t);
+        if (setup.isEmpty())
+            return;
+        enqueue(editor, t, setup.get(), "Inspect Last Result", null, null, false,
+                CompletableFuture.<Void>completedStage(null),
+                ignored -> inspect(editor, t, buffer, new NreplSession.Evaluation("*1")));
+    }
+
+    private static NreplSession.Request inspect(Editor editor, Target target, Buffer origin,
+            NreplSession.Evaluation eval) {
+        NreplSession session = target.session();
+        NreplSession.InspectionStart start;
+        try {
+            start = session.inspect(session.sessionId(NreplSession.Role.USER).orElse(null),
+                    eval.namespace(), eval.code(), eval.file(), eval.line(), eval.column());
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            editor.status("Inspector: " + cause(failure));
+            return null;
+        }
+        var request = start.request();
+        trackInput(target, request);
+        editor.status("Inspecting ...");
+        start.result().whenComplete((result, failure) -> SwingUtilities.invokeLater(() -> {
+            if (!current(target) || Editor.currentEditor() != editor || editor.getBuffer() != origin
+                    || failure == null && !session.isCurrentInspection(result))
+                return;
+            if (failure != null)
+                editor.status("Inspector: " + cause(failure));
+            else
+                ClojureInspectorBuffer.show(editor, session, result);
+        }));
+        return request;
+    }
+
     private static void evalSource(ClojureSourceCapture.Kind kind) {
+        evalSource(kind, false);
+    }
+
+    private static void evalSource(ClojureSourceCapture.Kind kind, boolean inspecting) {
         Editor editor = Editor.currentEditor();
         Optional<ClojureSourceCapture.Captured> captured = capture(editor, kind);
         if (captured.isEmpty())
@@ -418,6 +507,12 @@ public final class ClojureSourceCommands {
         if (setup.isEmpty())
             return;
         NreplSession session = t.session();
+        // Never bootstrap an ns or evaluate the selection on a server without an inspector.
+        if (inspecting && (cljsSource(source.path()) || !session.supportsInspection())) {
+            editor.status(cljsSource(source.path()) ? "Inspect Region requires JVM Clojure source"
+                    : "Inspect Region requires a connected CIDER inspector");
+            return;
+        }
         boolean cljs = cljsSource(source.path());
         String needed = declared == null || cljs ? null : declared.name();
         // A .cljs file goes straight to the dialect gate, which refuses it at dispatch.
@@ -440,8 +535,9 @@ public final class ClojureSourceCommands {
                         + "(evaluate clojure.core/*ns* in the REPL, or use cljSwitchNamespace in a file with an ns form)");
                 return null;
             }
-            return session.evalSource(NreplSession.Role.USER, new NreplSession.Evaluation(
-                    source.source(), namespace, source.path(), source.line(), source.column()));
+            var eval = new NreplSession.Evaluation(source.source(), namespace, source.path(), source.line(), source.column());
+            return inspecting ? inspect(editor, t, source.buffer(), eval)
+                    : report(editor, t, session.evalSource(NreplSession.Role.USER, eval), label);
         });
     }
 
@@ -555,7 +651,6 @@ public final class ClojureSourceCommands {
             if (finished != null)
                 request.result().whenComplete((reply, failure) -> finished.complete(
                         request.sessionId() == null ? null : failure == null && !reply.error() && !reply.interrupted()));
-            report(editor, target, request, label);
         }, failure -> {
             if (finished != null)
                 finished.complete(null);
@@ -587,22 +682,27 @@ public final class ClojureSourceCommands {
      * and its message is the status. A superseded session's outcome is not
      * reported over the newer connection's state.
      */
-    private static void report(Editor editor, Target target, NreplSession.Request request, String label) {
+    private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label) {
         String prefix = "[" + request.dialect().label() + "] " + label;
         editor.status(prefix + " ...");
-        // The project's REPL may open a raw stdin prompt for this request's
-        // need-input; register its id before the EDT can deliver the event.
-        ClojureExtension.runtime().replConsole(target.key())
-                .ifPresent(repl -> repl.trackSourceRequest(request.id()));
+        trackInput(target, request);
         request.result().whenComplete((reply, failure) -> SwingUtilities.invokeLater(() -> {
-            ClojureRuntime runtime = ClojureExtension.runtime();
-            if (runtime == null)
-                return;
-            runtime.replConsole(target.key()).ifPresent(repl -> repl.clearSourceRequest(request.id()));
-            if (!runtime.isCurrent(target.key(), target.session()))
+            if (!current(target))
                 return;
             editor.status(outcome(prefix, reply, failure));
         }));
+        return request;
+    }
+
+    /** Register before the EDT can deliver need-input; a retired request only clears its own prompt. */
+    private static void trackInput(Target target, NreplSession.Request request) {
+        if (request.sessionId() == null)
+            return;
+        ClojureExtension.runtime().replConsole(target.key()).ifPresent(repl -> {
+            repl.trackSourceRequest(request.id());
+            request.result().whenComplete((reply, failure) ->
+                    SwingUtilities.invokeLater(() -> repl.clearSourceRequest(request.id())));
+        });
     }
 
     static String outcome(String prefix, NreplSession.Reply reply, Throwable failure) {

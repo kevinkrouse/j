@@ -982,7 +982,7 @@
 
 (defn test-extensions "Build and run the extensions' unit tests."
   [opts]
-  (println "Real nREPL integration tests not selected; run bb test RealNreplTest")
+  (println "Real nREPL integration tests not selected; run bb test RealNreplTest RealCiderTest")
   (extensions opts)
   (core-tests! (class-selectors (test-classes test-src-dir)))
   (doseq [name (extension-names)]

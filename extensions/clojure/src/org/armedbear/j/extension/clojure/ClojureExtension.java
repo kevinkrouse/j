@@ -50,6 +50,10 @@ public final class ClojureExtension implements Extension {
         context.registerCommand("cljDoc", ClojureDocumentation.class, "show");
         context.registerCommand("cljGoToDefinition", ClojureDefinitions.class, "goTo");
         context.registerCommand("cljFollowLink", ClojureDefinitions.class, "followLink");
+        context.registerCommand("cljMacroexpand1", ClojureMacroexpansion.class, "expandOnce");
+        context.registerCommand("cljMacroexpand", ClojureMacroexpansion.class, "expand");
+        context.registerCommand("cljInspectLastResult", ClojureSourceCommands.class, "inspectLastResult");
+        context.registerCommand("cljInspectRegion", ClojureSourceCommands.class, "inspectRegion");
         context.registerCommand("cljInterrupt", ClojureReplCommands.class, "interrupt");
         context.registerCommand("cljEvalRegion", ClojureSourceCommands.class, "evalRegion");
         context.registerCommand("cljEvalDefn", ClojureSourceCommands.class, "evalDefn");

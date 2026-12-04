@@ -13,11 +13,9 @@
  {:test
   {:extra-deps {org.junit.platform/junit-platform-console-standalone {:mvn/version "6.1.3"}}}
 
-  ;; The pinned runtime for the real-server integration test
-  ;; (`bb test RealNreplTest`): Clojure and nREPL for the fixture's own
-  ;; server JVM, which build.clj hands it as j.test.nrepl.classpath.
-  ;; nREPL's crypto-random and crypto-equality come from Clojars. These
-  ;; jars never join the editor's or any test JVM's classpath.
+  ;; Only the fixture JVM loads these. RealNreplTest starts bare nREPL;
+  ;; RealCiderTest installs the pinned inspector and macroexpand middleware.
   :nrepl-it
   {:extra-deps {org.clojure/clojure {:mvn/version "1.11.3"}
-                nrepl/nrepl {:mvn/version "1.3.0"}}}}}
+                nrepl/nrepl {:mvn/version "1.3.0"}
+                cider/cider-nrepl {:mvn/version "0.50.2"}}}}}

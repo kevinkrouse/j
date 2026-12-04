@@ -38,6 +38,10 @@ public final class ClojureMenus {
                     editor.getBuffer() instanceof ClojureReplBuffer repl && repl.hasLiveInput());
         }
         menu.add(editor, "Go to Definition", 'G', "cljGoToDefinition", source || connected);
+        menu.add(editor, "Macroexpand-1", '1', "cljMacroexpand1", connected);
+        menu.add(editor, "Macroexpand", 'X', "cljMacroexpand", connected);
+        menu.add(editor, "Inspect Last Result", 'A', "cljInspectLastResult", connected);
+        menu.add(editor, "Inspect Region", '\0', "cljInspectRegion", connected && editor.getMark() != null);
         menu.add(editor, "Interrupt", 'I', "cljInterrupt", connected);
         menu.addSeparator();
         menu.add(editor, "Show REPL", 'P', "cljShowRepl", attached);
