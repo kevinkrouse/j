@@ -48,6 +48,7 @@ public final class VimrcParser {
     private final VimKeyMap keyMap;
     private final VimOptions options;
     private String leader = "\\";
+    private String localLeader = "\\";
 
     public VimrcParser(VimKeyMap keyMap, VimOptions options) {
         this.keyMap = keyMap;
@@ -91,16 +92,25 @@ public final class VimrcParser {
         return false;
     }
 
-    /** {@code let mapleader = ","} -- the only let there is. */
+    /** {@code let mapleader = ","} and {@code let maplocalleader = ","} -- the only lets there are. */
     private boolean let(String rest) {
         final int eq = rest.indexOf('=');
         if (eq < 0)
             return false;
         final String name = rest.substring(0, eq).trim();
-        if (!name.equals("mapleader") && !name.equals("g:mapleader"))
+        final String value = letValue(rest.substring(eq + 1));
+        if (value == null)
             return false;
-        leader = unquote(rest.substring(eq + 1).trim());
-        return true;
+        if (name.equals("mapleader") || name.equals("g:mapleader")) {
+            leader = VimKeyMap.notation(value);
+            return true;
+        }
+        if (name.equals("maplocalleader") || name.equals("g:maplocalleader")) {
+            localLeader = VimKeyMap.notation(value);
+            keyMap.setLocalLeader(value);
+            return true;
+        }
+        return false;
     }
 
     private boolean set(String rest) {
@@ -219,13 +229,23 @@ public final class VimrcParser {
     }
 
     private String expandLeader(String keys) {
-        return keys.replace("<leader>", leader).replace("<Leader>", leader);
+        return keys.replace("<leader>", leader).replace("<Leader>", leader)
+                .replace("<localleader>", localLeader).replace("<LocalLeader>", localLeader);
     }
 
-    private static String unquote(String s) {
-        if (s.length() >= 2 && (s.charAt(0) == '"' || s.charAt(0) == '\'') && s.charAt(s.length() - 1) == s.charAt(0))
-            return s.substring(1, s.length() - 1);
-        return s;
+    static String letValue(String rest) {
+        String s = rest.strip();
+        if (s.isEmpty())
+            return null;
+        char first = s.charAt(0);
+        if (first == '"' || first == '\'') {
+            int close = s.indexOf(first, 1);
+            return close < 0 ? null : s.substring(1, close);
+        }
+        int end = 0;
+        while (end < s.length() && !Character.isWhitespace(s.charAt(end)))
+            end++;
+        return s.substring(0, end);
     }
 
     String getLeader() {

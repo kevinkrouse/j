@@ -344,6 +344,21 @@ public final class ClojureMode extends AbstractMode implements Mode {
         km.mapKey(KeyEvent.VK_PERIOD, ALT_MASK, "findDefinitionAtDot");
         km.mapKey(VK_MOUSE_1, CTRL_MASK, "cljFollowLink");
         km.mapKey(KeyEvent.VK_L, CTRL_MASK | SHIFT_MASK, "listTags");
+        // Evaluation as Lisp mode binds it: Ctrl Alt X and R are its evalDefunLisp
+        // and evalRegionLisp, Ctrl Alt C the REPL's interrupt, Alt F1 its hyperspec.
+        km.mapKey(KeyEvent.VK_X, CTRL_MASK | ALT_MASK, "cljEvalDefn");
+        km.mapKey(KeyEvent.VK_R, CTRL_MASK | ALT_MASK, "cljEvalRegion");
+        km.mapKey(KeyEvent.VK_E, CTRL_MASK | ALT_MASK, "cljEvalLastExpression");
+        km.mapKey(KeyEvent.VK_K, CTRL_MASK | ALT_MASK, "cljLoadFile");
+        km.mapKey(KeyEvent.VK_C, CTRL_MASK | ALT_MASK, "cljInterrupt");
+        km.mapKey(KeyEvent.VK_Z, CTRL_MASK | ALT_MASK, "cljShowRepl");
+        km.mapKey(KeyEvent.VK_F1, ALT_MASK, "cljDoc");
+    }
+
+    /** Conjure's mappings under the local leader, in vim's modal editing. */
+    @Override
+    public String getVimKeyMapResource() {
+        return "clojure-vim-keymap.conf";
     }
 
     @Override

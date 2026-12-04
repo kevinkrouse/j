@@ -23,7 +23,7 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
 
 /**
  * The source-evaluation commands ({@code cljEvalRegion}, {@code cljEvalDefn},
- * {@code cljEvalLastExpression}, {@code cljLoadFile}), namespace setup,
+ * {@code cljEvalCurrentForm}, {@code cljEvalLastExpression}, {@code cljLoadFile}), namespace setup,
  * cancellation and switching ({@code cljInitializeNamespace},
  * {@code cljCancelNamespaceSetup}, {@code cljSwitchNamespace}) and
  * the runtime classification commands ({@code cljSetRuntimeProfile},
@@ -81,6 +81,11 @@ public final class ClojureSourceCommands {
      */
     public static void evalDefn() {
         evalSource(ClojureSourceCapture.Kind.DEFN);
+    }
+
+    /** {@code cljEvalCurrentForm}: send the innermost complete form containing the caret. */
+    public static void evalCurrentForm() {
+        evalSource(ClojureSourceCapture.Kind.CURRENT_FORM);
     }
 
     /** {@code cljEvalLastExpression}: send the complete reader form immediately before the caret. */

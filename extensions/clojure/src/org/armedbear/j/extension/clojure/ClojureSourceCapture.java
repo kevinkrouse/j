@@ -8,6 +8,7 @@ import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
 import org.armedbear.j.File;
 import org.armedbear.j.Position;
+import org.armedbear.j.Region;
 import org.armedbear.j.mode.clojure.ClojureIndex;
 import org.armedbear.j.mode.clojure.ClojureMode;
 import org.armedbear.j.mode.clojure.ClojureReader;
@@ -19,7 +20,7 @@ import org.armedbear.j.mode.clojure.ClojureSourceSelection;
  * form before any asynchronous work, all from one buffer text snapshot.
  */
 final class ClojureSourceCapture {
-    enum Kind { REGION, DEFN, LAST_EXPRESSION, FILE, NAMESPACE }
+    enum Kind { REGION, DEFN, CURRENT_FORM, LAST_EXPRESSION, FILE, NAMESPACE }
 
     /**
      * {@code namespace} is the ns form governing {@code source}'s start, or null
@@ -52,11 +53,14 @@ final class ClojureSourceCapture {
             Position dot = editor.getDot();
             if (dot == null)
                 throw new IllegalArgumentException("No source position");
-            if (kind == Kind.REGION && (editor.getMark() == null || editor.isColumnSelection()))
+            // The selection as the user sees it: vim's includes the character
+            // under the caret, or whole lines.
+            Region region = kind == Kind.REGION ? Region.ofSelection(editor) : null;
+            if (kind == Kind.REGION && region == null)
                 throw new IllegalArgumentException("Select a contiguous source region first");
             text = buffer.getText();
-            caret = buffer.getAbsoluteOffset(dot);
-            anchor = kind == Kind.REGION ? buffer.getAbsoluteOffset(editor.getMark()) : caret;
+            caret = region == null ? buffer.getAbsoluteOffset(dot) : buffer.getAbsoluteOffset(region.getEnd());
+            anchor = region == null ? caret : buffer.getAbsoluteOffset(region.getBegin());
         } finally {
             buffer.unlockRead();
         }
@@ -71,10 +75,12 @@ final class ClojureSourceCapture {
                     throw new IllegalArgumentException("Select a non-empty source region first");
             }
             case FILE, NAMESPACE -> { start = 0; end = text.length(); }
-            case DEFN, LAST_EXPRESSION -> {
-                ClojureSourceSelection.Selection selected = kind == Kind.DEFN
-                        ? ClojureSourceSelection.defn(index, caret)
-                        : ClojureSourceSelection.lastExpression(index, caret);
+            case DEFN, CURRENT_FORM, LAST_EXPRESSION -> {
+                ClojureSourceSelection.Selection selected = switch (kind) {
+                    case DEFN -> ClojureSourceSelection.defn(index, caret);
+                    case CURRENT_FORM -> ClojureSourceSelection.currentForm(index, caret);
+                    default -> ClojureSourceSelection.lastExpression(index, caret);
+                };
                 start = selected.start();
                 end = selected.end();
             }

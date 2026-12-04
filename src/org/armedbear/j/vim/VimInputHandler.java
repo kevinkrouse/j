@@ -62,6 +62,8 @@ public final class VimInputHandler implements InputHandler {
     // completes a longer one. See KeyStrokeTrie.Match.fallback.
     private VimCommand fallback;
     private String fallbackCharacter;
+    private int fallbackKeys;
+    private int fallbackRecordingEnd;
 
     // What '.' repeats. The keys of a change are recorded as they are typed,
     // including everything typed in insert mode, and replayed verbatim -- so
@@ -135,6 +137,14 @@ public final class VimInputHandler implements InputHandler {
     @Override
     public boolean isBlockSelection() {
         return state.getMode() == VimMode.VISUAL_BLOCK;
+    }
+
+    @Override
+    public Position[] getSelectionRange(Editor editor) {
+        if (!state.getMode().isVisual() || state.getMode() == VimMode.VISUAL_BLOCK)
+            return null;
+        final VimRange range = VimVisual.toRange(editor, state);
+        return range == null ? null : new Position[] { range.start, range.end };
     }
 
     @Override
@@ -649,29 +659,51 @@ public final class VimInputHandler implements InputHandler {
         builder.pushKey(key);
         final MappingMode mappingMode =
                 builder.hasOperator() ? MappingMode.OP_PENDING : MappingMode.forVimMode(state.getMode());
-        final KeyStrokeTrie<VimCommand> trie = (builtInOnly ? keyMap.getBuiltIn() : keyMap).getTrie(mappingMode);
-        final KeyStrokeTrie.Match<VimCommand> match = trie.match(builder.getKeys());
+        // The mode's own table first, as vim's buffer-local mappings are; a
+        // noremap's keys mean only what they do built in.
+        final VimKeyMap global = builtInOnly ? keyMap.getBuiltIn() : keyMap;
+        final VimKeyMap local = builtInOnly ? null : keyMap.forMode(editor.getMode());
+        final KeyStrokeTrie.Match<VimCommand> match = KeyStrokeTrie.matchLayered(
+                local == null ? null : local.getTrie(mappingMode), global.getTrie(mappingMode), builder.getKeys());
 
         switch (match.status) {
             case PARTIAL:
                 if (match.fallback != null) {
                     fallback = match.fallback;
                     fallbackCharacter = match.character;
+                    fallbackKeys = builder.getKeys().size();
+                    fallbackRecordingEnd = recording.length();
                 }
                 return true;
             case FULL:
                 break;
             default:
                 if (fallback != null) {
-                    // The longer command never arrived. Run the shorter one
-                    // the earlier keys spelled, then start again with the key
-                    // that broke the match.
+                    // Replay everything after the shorter binding, not just
+                    // the key that finally ruled out the longer mapping.
+                    List<String> keys = builder.getKeys();
+                    List<String> suffix = List.copyOf(keys.subList(fallbackKeys, keys.size()));
                     final VimCommand held = fallback;
                     final String heldCharacter = fallbackCharacter;
                     fallback = null;
-                    builder.dropLastKey();
+                    for (int i = 0; i < suffix.size(); i++)
+                        builder.dropLastKey();
+                    if (depth == 0 && !replaying)
+                        recording.setLength(fallbackRecordingEnd);
                     execute(editor, held, heldCharacter, depth);
-                    return dispatch(editor, key, depth);
+                    if (depth == 0)
+                        afterCommand();
+                    boolean handled = true;
+                    for (String next : suffix) {
+                        if (state.getMode().isInsert() || typedLine != null) {
+                            if (depth == 0 && !replaying && recordingEdit)
+                                recording.append(next);
+                            dispatchReplay(editor, next);
+                        } else {
+                            handled = dispatch(editor, next, depth);
+                        }
+                    }
+                    return handled;
                 }
                 builder.reset();
                 return false;
@@ -1791,6 +1823,9 @@ public final class VimInputHandler implements InputHandler {
                 }
                 if (!ran)
                     editor.status("E492: Not an editor command: " + command.getCommand());
+                // A command that took the selection, as an eval of it, is done with it.
+                if (ran && command.getBoolean("endVisual") && state.getMode().isVisual())
+                    VimVisual.leave(editor, state);
                 break;
             case IDLE:
                 break;

@@ -27,6 +27,7 @@ public final class ClojureMenus {
             menu.addSeparator();
             menu.add(editor, "Eval Region", 'R', "cljEvalRegion", connected && editor.getMark() != null);
             menu.add(editor, "Eval Top-Level Form", 'T', "cljEvalDefn", connected);
+            menu.add(editor, "Eval Current Form", 'N', "cljEvalCurrentForm", connected);
             menu.add(editor, "Eval Last Expression", 'E', "cljEvalLastExpression", connected);
             menu.add(editor, "Load File", 'L', "cljLoadFile", connected);
             menu.add(editor, "Initialize Namespace", 'Z', "cljInitializeNamespace", connected);

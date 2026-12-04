@@ -153,6 +153,18 @@ public class VimrcTest {
     }
 
     @Test
+    public void missingThreeKeyMappingReplaysTheEntireSuffix() {
+        vim("alpha bravo\n", "nnoremap ,ee dl\n").keys(",ex");
+        h.assertText("alph bravo\n"); // ',' has no previous find; e reaches the final 'a'.
+    }
+
+    @Test
+    public void missingMappingKeepsTheTypedSuffixWhenFallbackEntersInsert() {
+        vim("ok\n", "nnoremap iee dl\n").keys("iex<Esc>");
+        h.assertText("exok\n");
+    }
+
+    @Test
     public void escapeDropsAHeldBackCommand() {
         vim("a-b-c\n", "nnoremap ,d dl\n").cursor(0, 0).keys("f-,<Esc>");
         h.assertText("a-b-c\n");

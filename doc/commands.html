@@ -50,6 +50,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljConnect">cljConnect</a></li>
     <li><a href="commands.html#cljDisconnect">cljDisconnect</a></li>
     <li><a href="commands.html#cljDoc">cljDoc</a></li>
+    <li><a href="commands.html#cljEvalCurrentForm">cljEvalCurrentForm</a></li>
     <li><a href="commands.html#cljEvalDefn">cljEvalDefn</a></li>
     <li><a href="commands.html#cljEvalLastExpression">cljEvalLastExpression</a></li>
     <li><a href="commands.html#cljEvalRegion">cljEvalRegion</a></li>
@@ -924,6 +925,12 @@ Disconnects the current project's nREPL session.
 Shows documentation for the Clojure symbol under the caret.
 See <a href="#showDocumentationAtPoint">showDocumentationAtPoint</a>.
 </dd></dl>
+
+<a name="cljEvalCurrentForm">cljEvalCurrentForm</a><dl><dd>
+Evaluates the innermost collection containing the caret, including reader prefixes.
+In a Clojure source buffer, type <code>&lt;localleader&gt;ee</code> in Vim normal mode.
+See <a href="mode-clojure.html#keys">Clojure key bindings</a>.
+<br><br></dl><!--<hr>-->
 
 <a name="cljEvalDefn">cljEvalDefn</a><dl><dd>
 Evaluates the outermost form at the caret, or the containing child of a core

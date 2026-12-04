@@ -72,6 +72,23 @@ public final class Region {
     }
 
     /**
+     * The contiguous text editor's selection covers as the user sees it:
+     * mark to dot, or vim's visual selection with the character under the
+     * caret or whole lines in it. Null without a mark, and for a column or
+     * block selection, which is not one span of text.
+     */
+    public static Region ofSelection(Editor editor) {
+        final Position mark = editor.getMark();
+        final InputHandler handler = editor.getInputHandler();
+        if (mark == null || editor.getDot() == null || editor.isColumnSelection()
+                || handler != null && handler.isBlockSelection())
+            return null;
+        final Position[] range = handler == null ? null : handler.getSelectionRange(editor);
+        return range != null ? new Region(editor.getBuffer(), range[0], range[1])
+                : new Region(editor.getBuffer(), mark, editor.getDot());
+    }
+
+    /**
      * Whether editor has a selection that takes a line, as selectedLines:
      * a mark apart from the caret, not just over the break after a line's
      * text, or vim's

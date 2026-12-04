@@ -299,6 +299,14 @@ To replace the whole table, copy it and set:
 <pre>
     vimKeyMap=/home/you/.config/j/vim-keymap.conf
 </pre>
+<p>
+A language mode may add a table of its own for its buffers, as vim's
+filetype plugins add buffer-local mappings: <a href="mode-clojure.html#keys">Clojure
+mode</a> has Conjure's. Its keys are tried before the table above. A
+complete mode binding wins, and keys that start nothing in the mode's table
+are the table above's, so the two can share a prefix. A mode's keys may use
+<code>&lt;localleader&gt;</code>, vim's backslash unless your vimrc sets
+<code>let maplocalleader</code>.
 
 <h3>Your vimrc</h3>
 <p>
@@ -319,7 +327,7 @@ To change a few bindings rather than all of them, put them in
 <code>/</code> prompt) are understood, with their
 <code>noremap</code> and <code>unmap</code> forms (a <code>noremap</code>'s
 keys mean what they do built in, a <code>map</code>'s may be mappings too), along with
-<code>set</code> and <code>let mapleader</code>. A right-hand side that begins
+<code>set</code>, <code>let mapleader</code> and <code>let maplocalleader</code>. A right-hand side that begins
 with <code>:</code> and ends with <code>&lt;CR&gt;</code> runs one of
 <a href="commands.html">j's own commands</a>, which is how a key reaches
 something the modal layer knows nothing about; a name j has no command for

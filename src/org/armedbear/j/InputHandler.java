@@ -132,6 +132,17 @@ public interface InputHandler {
     }
 
     /**
+     * The text the selection covers as the user sees it, as [start, end),
+     * when that is not simply mark to dot: vim's characterwise selection
+     * includes the character under the caret and a linewise one the whole of
+     * its lines. Null to take mark to dot, and for a block, which callers
+     * needing contiguous text refuse through {@link #isBlockSelection}.
+     */
+    default Position[] getSelectionRange(Editor editor) {
+        return null;
+    }
+
+    /**
      * The spans of a line to paint as search matches, as offsets in pairs --
      * start, end, start, end -- or null for none. An empty span is painted
      * one character wide, and a span past the end of the line one character

@@ -217,6 +217,86 @@ public class ClojureSourceCommandsTest {
         }
     }
 
+    /** The extension's own registrations, so a missing or mistyped command fails the key tests. */
+    private static void registerEvalCommands() throws Exception {
+        var context = (org.armedbear.j.extension.ExtensionContext) java.lang.reflect.Proxy.newProxyInstance(
+                ClojureExtension.class.getClassLoader(), new Class<?>[] {org.armedbear.j.extension.ExtensionContext.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "registerCommand" -> {
+                        org.armedbear.j.CommandTable.registerCommand((String) args[0], (Class<?>) args[1], (String) args[2]);
+                        if (args.length == 4)
+                            org.armedbear.j.CommandTable.registerCommand((String) args[3], (Class<?>) args[1], (String) args[2]);
+                        yield null;
+                    }
+                    case "getClassLoader" -> ClojureExtension.class.getClassLoader();
+                    case "getPreferences" -> Editor.preferences();
+                    default -> throw new AssertionError("unexpected extension registration: " + method.getName());
+                });
+        Field runtime = ClojureExtension.class.getDeclaredField("runtime");
+        runtime.setAccessible(true);
+        Object previous = runtime.get(null);
+        ClojureExtension extension = new ClojureExtension();
+        try {
+            extension.initialize(context);
+        } finally {
+            extension.shutdown();
+            runtime.set(null, previous);
+        }
+    }
+
+    private static String evaluated(Fixture f) throws Exception {
+        Map<String, Object> eval = f.server.next("eval");
+        done(f.server, eval, "nil");
+        return (String) eval.get("code");
+    }
+
+    // A local leader can contain whitespace without splitting the mode table's key column.
+    @Test
+    void vimLocalLeaderBindingsSendTheCurrentFormRootFormAndVisibleSelection(@TempDir Path directory)
+            throws Exception {
+        registerEvalCommands();
+        try (Fixture f = new Fixture(directory, "src/keys.clj", "(defn f []\n  (+ 1 2))\n", null)) {
+            f.run(() -> f.harness.vim("let mapleader = \";\"\nlet maplocalleader = \"  \"  \" two spaces\n"));
+            try {
+                f.caret(1, 3);
+                f.run(() -> f.harness.keys("<Space><Space>ee"));
+                assertEquals("(+ 1 2)", evaluated(f), "the innermost form under the cursor");
+                f.run(() -> f.harness.keys("<Space><Space>er"));
+                assertEquals("(defn f []\n  (+ 1 2))", evaluated(f), "the root form");
+                f.run(() -> f.harness.keys("v4l<Space><Space>E"));
+                assertEquals("+ 1 2", evaluated(f), "the selection with the character under the cursor");
+                assertNull(f.editor().getMark(), "visual mode ends with the eval");
+                // The mode's bindings sit beside vim's own keys, not over them.
+                f.caret(1, 3);
+                f.run(() -> f.harness.keys("x"));
+                assertEquals("  ( 1 2))", f.buffer().getLine(1).getText());
+                f.assertNoEarlierEval();
+            } finally {
+                org.armedbear.j.vim.VimKeyMap.reset();
+            }
+        }
+    }
+
+    // Lisp mode's Ctrl Alt bindings, in j's own editing.
+    @Test
+    void simpleModeBindingsFollowLispMode(@TempDir Path directory) throws Exception {
+        registerEvalCommands();
+        try (Fixture f = new Fixture(directory, "src/keys.clj", "(defn f []\n  (+ 1 2))\n", null)) {
+            f.caret(1, 3);
+            f.run(() -> f.harness.keys("<C-A-x>"));
+            assertEquals("(defn f []\n  (+ 1 2))", evaluated(f), "Ctrl Alt X: the top-level form");
+            f.caret(1, 9);
+            f.run(() -> f.harness.keys("<C-A-e>"));
+            assertEquals("(+ 1 2)", evaluated(f), "Ctrl Alt E: the form before the caret");
+            f.run(() -> {
+                f.editor().setMark(new Position(f.buffer().getLine(1), 3));
+                f.harness.keys("<C-A-r>");
+            });
+            assertEquals("+ 1 2)", evaluated(f), "Ctrl Alt R: mark to caret, exactly");
+            f.assertNoEarlierEval();
+        }
+    }
+
     @Test
     void evalDefnSendsExactTopLevelFormWithCapturedContextAndQuickStatus(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory, "src/demo.clj", DEFN_SOURCE, null)) {

@@ -162,6 +162,25 @@ public final class KeyStrokeTrie<T> {
                 : new Match<T>(Status.NONE, null, null, null);
     }
 
+    /**
+     * What keys amount to with local bindings matched before global ones, as
+     * vim matches a buffer-local mapping before a global one. A complete
+     * local binding wins. A partial one waits, falling back to its own
+     * shorter binding or else to what the keys are globally, so a local
+     * table sharing a prefix with the global one keeps the global commands.
+     * Keys that start nothing locally are the global table's.
+     */
+    public static <T> Match<T> matchLayered(KeyStrokeTrie<T> local, KeyStrokeTrie<T> global, List<String> keys) {
+        final Match<T> own = local == null ? null : local.match(keys);
+        if (own == null || own.status == Status.NONE)
+            return global.match(keys);
+        if (own.status == Status.FULL || own.fallback != null)
+            return own;
+        final Match<T> shared = global.match(keys);
+        final T fallback = shared.status == Status.FULL ? shared.value : shared.fallback;
+        return fallback == null ? own : new Match<>(Status.PARTIAL, null, shared.character, fallback);
+    }
+
     private static boolean hasChildren(Node<?> node) {
         return !node.children.isEmpty() || node.anyCharacter != null;
     }

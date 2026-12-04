@@ -211,6 +211,16 @@ public interface Mode extends Folds {
         return null;
     }
 
+    /**
+     * A vim key table for this mode's buffers, as a resource beside the mode's
+     * class in the format of the built-in table, or null for none. Its rows are
+     * matched before the global table, as vim's buffer-local mappings are, and
+     * may use {@code <localleader>}.
+     */
+    public default String getVimKeyMapResource() {
+        return null;
+    }
+
     /** The key map of this mode in buffer: its own, unless the mode gives some buffers others, as a pane of a view. */
     public default KeyMap getKeyMap(Buffer buffer) {
         return getKeyMap();

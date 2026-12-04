@@ -20,7 +20,8 @@ import java.util.Map;
  *
  * <p>{@link #lastExpression} selects the complete reader form immediately
  * before the caret, skipping only whitespace and comments, including its
- * reader prefixes.
+ * reader prefixes. {@link #currentForm} selects the innermost collection
+ * containing the caret.
  *
  * <p>A selection that is itself discarded data (a {@code #_} wrapper, its
  * operand, or anything inside one) is refused; a discard nested inside a
@@ -109,6 +110,42 @@ public final class ClojureSourceSelection {
         if (!before.complete())
             throw new IllegalArgumentException("form before caret " + caret + " is not complete");
         return new Selection(before.start(), before.end());
+    }
+
+    /**
+     * The innermost complete collection form containing {@code caret}, with
+     * its reader prefixes, as Conjure's current form: a caret on an opening
+     * delimiter or prefix belongs to that form, as vim's cursor on it does,
+     * and one just past a closer does not. An atom under the caret selects
+     * its enclosing form.
+     *
+     * @throws IllegalArgumentException when no collection contains the
+     *         caret, or the innermost one is incomplete or discarded
+     */
+    public static Selection currentForm(ClojureIndex index, int caret) {
+        checkOffset(index, caret);
+        ClojureForms forms = index.logicalForms();
+        ClojureForms.Value innermost = null;
+        ClojureForms.Cursor cursor = forms.cursor(index.root());
+        for (;;) {
+            ClojureForms.Value value;
+            do {
+                value = cursor.nextRaw();
+            } while (value != null && value.end() <= caret);
+            if (value == null || caret < value.start())
+                break;
+            if (isDiscarded(value))
+                throw new IllegalArgumentException("form at caret " + caret + " is discarded");
+            if (value.form() == null || value.form().open() == null)
+                break;
+            innermost = value;
+            cursor.reset(value.form());
+        }
+        if (innermost == null)
+            throw new IllegalArgumentException("no form contains caret " + caret);
+        if (!innermost.complete())
+            throw new IllegalArgumentException("form at caret " + caret + " is not complete");
+        return new Selection(innermost.start(), innermost.end());
     }
 
     private static void checkOffset(ClojureIndex index, int caret) {

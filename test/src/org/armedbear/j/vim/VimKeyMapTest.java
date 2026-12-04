@@ -276,6 +276,29 @@ public class VimKeyMapTest {
         assertEquals("x", VimKeyMap.leaderOf("let mapleader = \",\"\nlet mapleader = \"x\"\n"), "the last wins");
     }
 
+    // A mode's table shares prefixes with the global one, as Conjure's
+    // \c... with the conflict takes' \c...: each keeps its own commands.
+    @Test
+    public void modeBindingsComeFirstAndKeepTheGlobalOnesTheyShareAPrefixWith() {
+        final KeyStrokeTrie<String> local = new KeyStrokeTrie<>();
+        local.put(keys("\\cf"), "connect");
+        local.put(keys("x"), "localX");
+        final KeyStrokeTrie<String> global = new KeyStrokeTrie<>();
+        global.put(keys("\\co"), "ours");
+        global.put(keys("x"), "deleteChar");
+        global.put(keys(","), "repeatFind");
+        local.put(keys(",e"), "eval");
+        assertEquals("connect", KeyStrokeTrie.matchLayered(local, global, keys("\\cf")).value);
+        assertEquals("ours", KeyStrokeTrie.matchLayered(local, global, keys("\\co")).value);
+        assertEquals(KeyStrokeTrie.Status.PARTIAL, KeyStrokeTrie.matchLayered(local, global, keys("\\c")).status);
+        assertEquals("localX", KeyStrokeTrie.matchLayered(local, global, keys("x")).value, "a complete local binding wins");
+        final KeyStrokeTrie.Match<String> waiting = KeyStrokeTrie.matchLayered(local, global, keys(","));
+        assertEquals(KeyStrokeTrie.Status.PARTIAL, waiting.status, "a local leader waits for its mapping");
+        assertEquals("repeatFind", waiting.fallback, "and falls back to the global command if none comes");
+        assertEquals(KeyStrokeTrie.Status.NONE, KeyStrokeTrie.matchLayered(local, global, keys("q")).status);
+        assertEquals("deleteChar", KeyStrokeTrie.matchLayered(null, global, keys("x")).value);
+    }
+
     @Test
     public void aVimrcMappingKeepsTheLeaderRowsItStarts() throws Exception {
         final VimKeyMap map = VimKeyMap.getDefault();

@@ -30,7 +30,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Accepted — slices 1–5 and phase-level pair complete | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Macroexpand-1/Macroexpand show an expansion read-only without evaluating it; Inspect Region and Inspect Last Result open CIDER's inspector on the user session, navigable with Enter, Backspace and `n`/`p`. |
 | Independent | 0 — shared electric pairs | Existing core implementation | Tracked separately in `ELECTRIC-PAIRS.md`; Clojure integration remains 1p. |
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
-| 7 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
+| 7 | 4b — jack-in, reload and test runner | In progress — slice 1 accepted | Clojure evaluation keys in both edit modes: Lisp-mode Ctrl Alt keys and Conjure's local-leader mappings in a buffer-local mode table, with vim-visible selections and `cljEvalCurrentForm`. Reload, test runner and jack-in remain. |
 | 8 | 2 — structural editing | Not started | Requires Phase 1. |
 | 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 
@@ -1143,6 +1143,19 @@ merely narrate the code, restate names or duplicate nearby documentation.
   expansion in files and the REPL, a paired REPL form submitted and
   evaluated). Suites: core 3,472 plus 11 real-server tests; Clojure
   extension 1,961; every other extension passes.
+- **4b slice 1 — key bindings and current-form evaluation; accepted:**
+  `Mode.getVimKeyMapResource` gives a mode a vim table matched before the
+  global one; `KeyStrokeTrie.matchLayered` lets a partial mode binding fall
+  back to the global command, and a missed longer mapping now replays every
+  key after the shorter binding. `let maplocalleader` binds `<localleader>`,
+  and leaders containing whitespace are encoded as keys. `Region.ofSelection`
+  gives commands vim's characterwise/linewise selection and refuses blocks.
+  Review rounds repaired a three-key fallback that dropped the middle key, a
+  whitespace local leader that split the table's key column, a discarded atom
+  selected as live data by `cljEvalCurrentForm`, stale mode tables after a
+  leader change, and key tests that bypassed the extension's registrations.
+  Verification: Xvfb drives against a live nREPL ran `,ee`, `,er`, visual
+  `,E` and simple-mode Ctrl Alt X.
 
 
 ### Phase 1 work slices
@@ -1236,6 +1249,51 @@ phase-level two-review gate.
    run through `bb test`, covering temporary `:ns` bindings, persistent
    `in-ns`, namespace bootstrap, `read-line`/EOF and late future output;
    then the phase-level review.
+
+### Phase 4b work slices
+
+Phase 4b covers the rest of Phase 4: launching and owning a runtime,
+reload and the test runner, plus key bindings for the source-evaluation
+commands. Apply the same three sequential paired review rounds and
+post-repair pair rule after each slice, commit accepted slices, and finish
+with the phase-level two-review gate. Each slice binds the commands it adds.
+
+1. **Key bindings and current-form evaluation:** Clojure mode binds its
+   commands in both edit modes.
+   - Simple mode follows Lisp mode's `Ctrl Alt` bindings: `Ctrl Alt X`
+     `cljEvalDefn` (Lisp's `evalDefunLisp`), `Ctrl Alt R` `cljEvalRegion`
+     (`evalRegionLisp`), `Ctrl Alt E` `cljEvalLastExpression`, `Ctrl Alt K`
+     `cljLoadFile`, `Ctrl Alt C` `cljInterrupt` (the REPL's interrupt key),
+     `Ctrl Alt Z` `cljShowRepl` and `Alt F1` `cljDoc` (Lisp's `hyperspec`).
+   - Vim mode follows Conjure's `<localleader>` mappings, buffer-local to
+     Clojure mode: `ee` current form, `er` root form (`cljEvalDefn`),
+     visual `E` selection (`cljEvalRegion`), `ef`/`eb` `cljLoadFile` (one
+     command loads the buffer's text), `ei` interrupt, `cf`/`cd`
+     connect/disconnect, `ls`/`lv` the REPL, `gd` definition, `x1`/`xr`
+     macroexpansion and `v1` `cljInspectLastResult`. `K` and `gd` stay
+     global and dispatch through the mode.
+   - Core: a mode may supply a vim key table, matched before the global
+     table in that mode's buffers. A complete mode binding wins, a partial
+     one waits with the global binding as its fallback, and an unmatched
+     sequence goes to the global table, so the default backslash leader and
+     local leader share prefixes safely. `<localleader>` follows a vimrc's
+     `let maplocalleader`, as `<leader>` follows `mapleader`.
+   - A command run from a vim visual selection sees vim's selection: the
+     character under the caret for `v`, whole lines for `V`; a block is
+     refused. A row's `endVisual` argument leaves visual mode after it.
+   - `cljEvalCurrentForm` sends the innermost complete form containing the
+     caret, collections with their reader prefixes; a caret on an opening
+     delimiter or prefix belongs to that form, as vim's cursor does.
+     Discarded or incomplete forms are refused, like `cljEvalDefn`.
+2. **Reload:** `cljReload`, `cljReloadAll` and `cljReloadClear` per the
+   reload contract above, with Conjure's `rr`/`ra`/`rc` bindings.
+3. **Test runner:** `cljRunTests` for the current test, namespace and
+   project, a results listing with jump-to-line and the bare
+   `clojure.test` fallback, with Conjure's `tc`/`tn`/`ta` bindings.
+4. **Jack-in and the owned runtime:** launch candidates and command
+   construction, `cider`/`bare` profiles, bounded process drains and
+   `cljShowProcess`, process-tree ownership and cleanup, and `cljRestart`
+   (Conjure's `car`), with the launcher tests above; then the phase review.
 
 ### Phase 5b work slices
 

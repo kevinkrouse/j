@@ -53,6 +53,19 @@ public class VimVisualTest {
         assertNotNull(h.editor().getMark(), "the selection is j's own mark");
     }
 
+    // A command run on the selection sees what vim selected, not mark to dot.
+    @Test
+    public void commandsSeeTheCharacterUnderTheCaretAndWholeLines() {
+        vim("alpha bravo\ncharlie\n").cursor(0, 2).keys("vll");
+        assertEquals("pha", org.armedbear.j.Region.ofSelection(h.editor()).toString(), "v takes the caret's character");
+        h.keys("<Esc>V");
+        assertEquals("alpha bravo\n", org.armedbear.j.Region.ofSelection(h.editor()).toString(), "V whole lines");
+        h.keys("<Esc><C-v>j");
+        assertNull(org.armedbear.j.Region.ofSelection(h.editor()), "a block is no one span of text");
+        h.keys("<Esc>");
+        assertNull(org.armedbear.j.Region.ofSelection(h.editor()));
+    }
+
     @Test
     public void vAgainLeavesVisualMode() {
         vim("abc\n").cursor(0, 1).keys("vv");

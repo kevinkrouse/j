@@ -178,22 +178,16 @@ public final class VimKeyMap {
             final java.util.regex.Matcher m = MAPLEADER.matcher(line.stripTrailing());
             if (!m.matches())
                 continue;
-            final String v = m.group(1).strip();
-            if (v.isEmpty())
-                continue;
-            final char q = v.charAt(0);
-            if (q == '"' || q == '\'') {
-                final int close = v.indexOf(q, 1);
-                if (close > 0)
-                    leader = v.substring(1, close);
-            } else {
-                int end = 0;
-                while (end < v.length() && !Character.isWhitespace(v.charAt(end)))
-                    end++;
-                leader = v.substring(0, end);
-            }
+            String value = VimrcParser.letValue(m.group(1));
+            if (value != null)
+                leader = value;
         }
         return leader;
+    }
+
+    // A leader as keys in the table's notation.
+    static String notation(String leader) {
+        return leader.equals("<") ? "<lt>" : leader.replace(" ", "<Space>").replace("\t", "<Tab>");
     }
 
     // The vimrc, read once: its leader binds the map's <leader> rows before
@@ -323,7 +317,11 @@ public final class VimKeyMap {
 
     /** Binds the rows that use the leader, as a vimrc's mapleader says, before the vimrc's own maps. */
     void bindLeader(String leader) {
-        final String notation = leader.equals(" ") ? "<Space>" : leader.equals("<") ? "<lt>" : leader;
+        this.leader = leader;
+        synchronized (this) {
+            modeMaps.clear();
+        }
+        final String notation = notation(leader);
         for (String row : leaderRows) {
             try {
                 final VimCommand command = parse(row.replace("<leader>", notation));
@@ -335,6 +333,59 @@ public final class VimKeyMap {
             }
         }
         leaderRows.clear();
+    }
+
+    // The leader <leader> rows were bound to, and the local leader a mode's
+    // table binds <localleader> to: vim's backslash unless a vimrc says.
+    private String leader = "\\";
+    private String localLeader = "\\";
+
+    // Each mode's own table, read once: a mode with none maps to this map.
+    private final Map<org.armedbear.j.Mode, VimKeyMap> modeMaps = new java.util.IdentityHashMap<>();
+
+    /**
+     * The bindings mode's buffers have before this map's, as a vim
+     * buffer-local mapping is matched before a global one, or null when the
+     * mode has none. Its {@code <localleader>} is the vimrc's
+     * maplocalleader and its {@code <leader>} this map's leader.
+     */
+    public synchronized VimKeyMap forMode(org.armedbear.j.Mode mode) {
+        if (mode == null)
+            return null;
+        VimKeyMap own = modeMaps.get(mode);
+        if (own == null) {
+            own = readModeTable(mode);
+            modeMaps.put(mode, own == null ? this : own);
+        }
+        return own == this ? null : own;
+    }
+
+    private VimKeyMap readModeTable(org.armedbear.j.Mode mode) {
+        final String resource = mode.getVimKeyMapResource();
+        if (resource == null)
+            return null;
+        try (InputStream in = mode.getClass().getResourceAsStream(resource)) {
+            if (in == null) {
+                Log.error("vim: missing key map resource " + resource + " for " + mode);
+                return null;
+            }
+            final String local = notation(localLeader);
+            final VimKeyMap own = new VimKeyMap();
+            own.load(new java.io.StringReader(new String(in.readAllBytes(), StandardCharsets.UTF_8)
+                    .replace("<localleader>", local).replace("<LocalLeader>", local)));
+            own.bindLeader(leader);
+            return own;
+        }
+        catch (IOException e) {
+            Log.error(e);
+            return null;
+        }
+    }
+
+    /** Sets the leader a mode's {@code <localleader>} rows are bound to, as a vimrc's maplocalleader does. */
+    synchronized void setLocalLeader(String localLeader) {
+        this.localLeader = localLeader;
+        modeMaps.clear();
     }
 
     public void add(VimCommand command) {

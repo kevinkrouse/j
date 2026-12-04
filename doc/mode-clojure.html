@@ -341,9 +341,13 @@ state directory removes or changes an association; the next connect from a
 buffer under it repairs a damaged entry automatically.
 These commands use that project's user session:
 <ul>
-<li><code>cljEvalRegion</code> evaluates the exact selected text.</li>
+<li><code>cljEvalRegion</code> evaluates the exact selected text; from vim's
+visual mode, that is the text vim shows selected.</li>
 <li><code>cljEvalDefn</code> evaluates the outermost form at the caret, or
 the containing child of a core <code>comment</code> form.</li>
+<li><code>cljEvalCurrentForm</code> evaluates the innermost list, vector, map
+or set containing the caret, with its reader prefix; on an opening delimiter
+the caret belongs to that form.</li>
 <li><code>cljEvalLastExpression</code> evaluates the reader form immediately
 before the caret.</li>
 <li><code>cljLoadFile</code> loads the entire current buffer, including
@@ -418,6 +422,41 @@ prompt and each evaluation's status show the session's classified dialect, for
 example <code>user [clj]=&gt;</code>; results also appear in the project's REPL.
 <p>
 
+<h3><a name="keys">Key Bindings</a></h3>
+<p>
+In j's own editing, Clojure mode binds evaluation as
+<a href="mode-lisp.html">Lisp mode</a> does:
+<table>
+<tr><th>Key</th><th>Command</th></tr>
+<tr><td>Ctrl Alt X</td><td><code>cljEvalDefn</code> (Lisp's <code>evalDefunLisp</code>)</td></tr>
+<tr><td>Ctrl Alt R</td><td><code>cljEvalRegion</code> (Lisp's <code>evalRegionLisp</code>)</td></tr>
+<tr><td>Ctrl Alt E</td><td><code>cljEvalLastExpression</code></td></tr>
+<tr><td>Ctrl Alt K</td><td><code>cljLoadFile</code></td></tr>
+<tr><td>Ctrl Alt C</td><td><code>cljInterrupt</code>, as in the REPL</td></tr>
+<tr><td>Ctrl Alt Z</td><td><code>cljShowRepl</code></td></tr>
+<tr><td>Alt F1</td><td><code>cljDoc</code> (Lisp's <code>hyperspec</code>)</td></tr>
+</table>
+<p>
+In <a href="editmodes.html">vim editing</a>, Clojure buffers have
+<a href="https://github.com/Olical/conjure">Conjure</a>'s mappings under the
+local leader, vim's backslash unless your vimrc sets
+<code>let maplocalleader</code>. They are Clojure mode's own: other buffers'
+keys are unchanged, and the global <code>&lt;leader&gt;</code> mappings still
+work. <code>K</code> and <code>gd</code> show documentation and go to a
+definition as everywhere.
+<table>
+<tr><th>Keys</th><th>Command</th></tr>
+<tr><td>&lt;localleader&gt;ee</td><td><code>cljEvalCurrentForm</code></td></tr>
+<tr><td>&lt;localleader&gt;er</td><td><code>cljEvalDefn</code>, the root form</td></tr>
+<tr><td>&lt;localleader&gt;E in visual mode</td><td><code>cljEvalRegion</code>, then leaves visual mode</td></tr>
+<tr><td>&lt;localleader&gt;ef, &lt;localleader&gt;eb</td><td><code>cljLoadFile</code>: both load the buffer's text, saved or not</td></tr>
+<tr><td>&lt;localleader&gt;ei</td><td><code>cljInterrupt</code></td></tr>
+<tr><td>&lt;localleader&gt;cf, &lt;localleader&gt;cd</td><td><code>cljConnect</code>, <code>cljDisconnect</code></td></tr>
+<tr><td>&lt;localleader&gt;ls, &lt;localleader&gt;lv</td><td><code>cljShowRepl</code></td></tr>
+<tr><td>&lt;localleader&gt;gd</td><td><code>findDefinitionAtDot</code></td></tr>
+<tr><td>&lt;localleader&gt;x1, &lt;localleader&gt;xr</td><td><code>cljMacroexpand1</code>, <code>cljMacroexpand</code></td></tr>
+<tr><td>&lt;localleader&gt;v1</td><td><code>cljInspectLastResult</code></td></tr>
+</table>
 
 <h2><a name="configuration">Indentation Configuration</a></h2>
 <p>

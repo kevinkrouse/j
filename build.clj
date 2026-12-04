@@ -950,7 +950,7 @@
             (b/copy-dir {:src-dirs [src] :target-dir classes
                          :include "META-INF/**"})
             (b/copy-dir {:src-dirs [src] :target-dir classes
-                         :include "**/*.{lisp,keywords,png,svg}"})
+                         :include "**/*.{lisp,keywords,png,svg,conf}"})
             (b/delete {:path lib})
             (b/jar {:class-dir classes :jar-file jar})
             ;; The libraries it brings with it, beside its own jar: one

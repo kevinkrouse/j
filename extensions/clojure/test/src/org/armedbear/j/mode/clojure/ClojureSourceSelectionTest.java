@@ -16,6 +16,37 @@ class ClojureSourceSelectionTest {
         return text.substring(selection.start(), selection.end());
     }
 
+    private static String current(String text, int caret) {
+        var selection = ClojureSourceSelection.currentForm(ClojureReader.parse(text), caret);
+        return text.substring(selection.start(), selection.end());
+    }
+
+    // Conjure's current form, with vim's cursor on a character.
+    @Test
+    void currentFormIsTheInnermostCollectionUnderTheCaret() {
+        String text = "(defn f [x] (+ x #{1 2} '(a)))  ";
+        assertEquals("(+ x #{1 2} '(a))", current(text, text.indexOf("+ x")), "an atom selects its form");
+        assertEquals("(+ x #{1 2} '(a))", current(text, text.indexOf("(+")), "on its opener");
+        assertEquals("#{1 2}", current(text, text.indexOf("#{")), "on its prefix, which it keeps");
+        assertEquals("#{1 2}", current(text, text.indexOf("2}") + 1), "on its closer");
+        assertEquals("'(a)", current(text, text.indexOf("a)")));
+        assertEquals("[x]", current(text, text.indexOf("x]")));
+        assertEquals("(defn f [x] (+ x #{1 2} '(a)))", current(text, text.indexOf("defn")));
+        assertThrows(IllegalArgumentException.class, () -> current(text, text.indexOf("  ")), "past the closer");
+        assertThrows(IllegalArgumentException.class, () -> current("atom", 1), "no collection");
+    }
+
+    @Test
+    void currentFormRefusesDiscardedAndIncompleteForms() {
+        String text = "(do #_(skip me) (keep))";
+        assertThrows(IllegalArgumentException.class, () -> current(text, text.indexOf("me")));
+        assertThrows(IllegalArgumentException.class, () -> current(text, text.indexOf("#_")), "its discard prefix too");
+        String atom = "(do #_ignored (keep))";
+        assertThrows(IllegalArgumentException.class, () -> current(atom, atom.indexOf("ignored")));
+        assertEquals("(keep)", current(text, text.indexOf("keep")));
+        assertThrows(IllegalArgumentException.class, () -> current("(open (closed)", 2));
+    }
+
     @Test
     void outerFormAndAdjacentBoundaries() {
         String text = "(defn f [] (work))(+ 1 2)  ";
