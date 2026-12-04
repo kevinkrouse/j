@@ -24,8 +24,8 @@ package org.armedbear.j.mode.java;
 import static org.armedbear.j.Constants.*;
 
 import java.util.List;
-import java.util.Set;
 import java.util.Optional;
+import java.util.Set;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Escapes;
 import org.armedbear.j.FormatTable;
@@ -53,9 +53,12 @@ public class JavaFormatter extends Formatter {
     protected static final int JAVA_FORMAT_ANNOTATION = 9;
     protected static final int JAVA_FORMAT_ESCAPE = 10;
     protected static final int JAVA_FORMAT_ESCAPE_ERROR = 11;
+    protected static final int JAVA_FORMAT_TODO_ERROR = 12;
+    protected static final int JAVA_FORMAT_TODO_WARN = 13;
+    protected static final int JAVA_FORMAT_TODO_INFO = 14;
 
     /** The last format JavaFormatter uses; CFormatter and HtmlFormatter number theirs after it. */
-    public static final int JAVA_FORMAT_LAST = 11;
+    public static final int JAVA_FORMAT_LAST = 14;
 
     private final int language;
 
@@ -303,12 +306,9 @@ public class JavaFormatter extends Formatter {
         }
         // Escapes are found in the content, the token without the closing
         // delimiter it consumed; the delimiter joins the last plain piece.
-        final Escapes.Syntax syntax =
-            state == STATE_TEXT_BLOCK ? Escapes.Syntax.JAVA_TEXT_BLOCK : escapeProfile();
-        final List<Escapes.Span> spans =
-            Escapes.scan(text, tokenBegin, tokenEnd - delim, syntax, lineContinues(state));
-        addEscapedSegment(text, tokenBegin, tokenEnd, spans,
-            format, JAVA_FORMAT_ESCAPE, JAVA_FORMAT_ESCAPE_ERROR);
+        final Escapes.Syntax syntax = state == STATE_TEXT_BLOCK ? Escapes.Syntax.JAVA_TEXT_BLOCK : escapeProfile();
+        final List<Escapes.Span> spans = Escapes.scan(text, tokenBegin, tokenEnd - delim, syntax, lineContinues(state));
+        addEscapedSegment(text, tokenBegin, tokenEnd, spans, format, JAVA_FORMAT_ESCAPE, JAVA_FORMAT_ESCAPE_ERROR);
         tokenBegin = tokenEnd;
     }
 
@@ -790,5 +790,8 @@ public class JavaFormatter extends Formatter {
         table.addEntryFromPrefs(JAVA_FORMAT_ANNOTATION, "annotation", "keyword");
         table.addEntryFromPrefs(JAVA_FORMAT_ESCAPE, "escape");
         table.addEntryFromPrefs(JAVA_FORMAT_ESCAPE_ERROR, "escapeError");
+        table.addEntryFromPrefs(JAVA_FORMAT_TODO_ERROR, "todoError");
+        table.addEntryFromPrefs(JAVA_FORMAT_TODO_WARN, "todoWarn");
+        table.addEntryFromPrefs(JAVA_FORMAT_TODO_INFO, "todoInfo");
     }
 }

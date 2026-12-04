@@ -59,6 +59,9 @@ public final class RubyFormatter extends Formatter {
     private static final int RUBY_FORMAT_NUMBER = 8;
     private static final int RUBY_FORMAT_ESCAPE = 9;
     private static final int RUBY_FORMAT_ESCAPE_ERROR = 10;
+    private static final int RUBY_FORMAT_TODO_ERROR = 11;
+    private static final int RUBY_FORMAT_TODO_WARN = 12;
+    private static final int RUBY_FORMAT_TODO_INFO = 13;
 
     private static final RubyMode mode = RubyMode.getMode();
 
@@ -139,17 +142,23 @@ public final class RubyFormatter extends Formatter {
             return;
         }
         final Escapes.Syntax syntax =
-            state == RUBY_STATE_SINGLE_QUOTE ? Escapes.Syntax.SINGLE_QUOTED : Escapes.Syntax.RUBY;
-        final List<Escapes.Span> spans = Escapes.scan(text, contentBegin, contentEnd,
-                syntax, lineEndContinues && closeLen == 0);
+                state == RUBY_STATE_SINGLE_QUOTE ? Escapes.Syntax.SINGLE_QUOTED : Escapes.Syntax.RUBY;
+        final List<Escapes.Span> spans =
+                Escapes.scan(text, contentBegin, contentEnd, syntax, lineEndContinues && closeLen == 0);
         if (spans.isEmpty()) {
             addSegment(text, begin, offset, RUBY_FORMAT_STRING);
             return;
         }
         if (contentBegin > begin)
             addSegment(text, begin, contentBegin, RUBY_FORMAT_STRING);
-        addEscapedSegment(text, contentBegin, contentEnd, spans,
-                RUBY_FORMAT_STRING, RUBY_FORMAT_ESCAPE, RUBY_FORMAT_ESCAPE_ERROR);
+        addEscapedSegment(
+            text,
+            contentBegin,
+            contentEnd,
+            spans,
+            RUBY_FORMAT_STRING,
+            RUBY_FORMAT_ESCAPE,
+            RUBY_FORMAT_ESCAPE_ERROR);
         if (offset > contentEnd)
             addSegment(text, contentEnd, offset, RUBY_FORMAT_STRING);
     }
@@ -558,6 +567,9 @@ public final class RubyFormatter extends Formatter {
             formatTable = newFormatTable();
             formatTable.addEntryFromPrefs(RUBY_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(RUBY_FORMAT_COMMENT, "comment");
+            formatTable.addEntryFromPrefs(RUBY_FORMAT_TODO_ERROR, "todoError");
+            formatTable.addEntryFromPrefs(RUBY_FORMAT_TODO_WARN, "todoWarn");
+            formatTable.addEntryFromPrefs(RUBY_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(RUBY_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(RUBY_FORMAT_IDENTIFIER, "identifier", "text");
             formatTable.addEntryFromPrefs(RUBY_FORMAT_KEYWORD, "keyword");

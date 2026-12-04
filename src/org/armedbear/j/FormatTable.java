@@ -34,6 +34,13 @@ public final class FormatTable {
     private FormatTableEntry[] array;
     private boolean initialized;
 
+    // The formats registered under a name, and the todo severity formats,
+    // cached until the next addEntry: the todo highlight asks for them
+    // for every comment segment it emits.
+    private java.util.HashMap<String, int[]> idsByName;
+    private int[] todoSeverities;
+    private static final int[] NO_IDS = {};
+
     public FormatTable(String modeName) {
         this.modeName = modeName;
         list = new ArrayList<>();
@@ -103,11 +110,7 @@ public final class FormatTable {
     }
 
     public synchronized void addEntryFromPrefs(int format, String thing, String fallback) {
-        addEntryFromPrefs(
-            format,
-            thing,
-            fallback == null ? null : new String[] { fallback }
-        );
+        addEntryFromPrefs(format, thing, fallback == null ? null : new String[] { fallback });
     }
 
     /**
@@ -121,11 +124,7 @@ public final class FormatTable {
      * "JavaMode.link.thing = other"; DefaultTheme.getLink says where a name
      * links when they do not.
      */
-    public synchronized void addEntryFromPrefs(
-        int format,
-        String thing,
-        String... fallbacks
-    ) {
+    public synchronized void addEntryFromPrefs(int format, String thing, String... fallbacks) {
         // The thing and the names it links to, then each fallback and its.
         final List<List<String>> chains = new ArrayList<>();
         final List<String> names = new ArrayList<>();
@@ -138,13 +137,11 @@ public final class FormatTable {
         Found<Color> foundColor = resolve(
             chains,
             name -> findPreference("color", name, preferences::getColorProperty),
-            name -> DefaultTheme.getColor(modeName, name, dark)
-        );
+            name -> DefaultTheme.getColor(modeName, name, dark));
         // Nothing at all: the theme's text, not DefaultTheme's black on what
         // may be a dark background.
         if (foundColor == null) {
-            final Preference<Color> p =
-                findPreference("color", "text", preferences::getColorProperty);
+            final Preference<Color> p = findPreference("color", "text", preferences::getColorProperty);
             if (p != null)
                 foundColor = new Found<>(p.value, p.key);
         }
@@ -153,31 +150,17 @@ public final class FormatTable {
         final Color color = foundColor.value;
         final String colorSource = foundColor.source;
 
-        final Found<Integer> foundStyle = resolve(
-            chains,
-            name -> findPreference("style", name, k -> {
-                final int parsed = TextStyle.parse(preferences.getStringProperty(k));
-                return parsed >= 0 ? parsed : null;
-            }),
-            name -> {
-                final int builtIn = DefaultTheme.getStyle(modeName, name);
-                return builtIn >= 0 ? builtIn : null;
-            }
-        );
+        final Found<Integer> foundStyle = resolve(chains, name -> findPreference("style", name, k -> {
+            final int parsed = TextStyle.parse(preferences.getStringProperty(k));
+            return parsed >= 0 ? parsed : null;
+        }), name -> {
+            final int builtIn = DefaultTheme.getStyle(modeName, name);
+            return builtIn >= 0 ? builtIn : null;
+        });
         final int style = foundStyle != null ? foundStyle.value : TextStyle.PLAIN;
         final String styleSource = foundStyle != null ? foundStyle.source : null;
 
-        addEntry(
-            new FormatTableEntry(
-                format,
-                color,
-                style,
-                thing,
-                names,
-                colorSource,
-                styleSource
-            )
-        );
+        addEntry(new FormatTableEntry(format, color, style, thing, names, colorSource, styleSource));
     }
 
     /**
@@ -193,8 +176,7 @@ public final class FormatTable {
         final Found<Color> found = resolve(
             chains,
             name -> findPreference("color", name, preferences::getColorProperty),
-            name -> withDefaults ? DefaultTheme.getColor(modeName, name, dark) : null
-        );
+            name -> withDefaults ? DefaultTheme.getColor(modeName, name, dark) : null);
         return found != null ? found.value : null;
     }
 
@@ -212,6 +194,59 @@ public final class FormatTable {
                     entries.add(entry);
         entries.sort((a, b) -> Integer.compare(a.getFormat(), b.getFormat()));
         return entries;
+    }
+
+    /**
+     * Whether a segment in format is drawn as a comment: the todo
+     * highlight splits those lines.
+     */
+    public synchronized boolean isCommentFormat(int format) {
+        for (int id : idsNamed("comment"))
+            if (id == format)
+                return true;
+        return false;
+    }
+
+    /**
+     * The formats registered as todoError, todoWarn and todoInfo, in
+     * that order; -1 for a severity the table has no entry for, or null
+     * if it has none at all.
+     */
+    public synchronized int[] todoSeverityFormats() {
+        if (todoSeverities == null) {
+            final int error = firstIdNamed("todoError");
+            final int warn = firstIdNamed("todoWarn");
+            final int info = firstIdNamed("todoInfo");
+            todoSeverities = error < 0 && warn < 0 && info < 0 ? null : new int[] { error, warn, info };
+        }
+        return todoSeverities;
+    }
+
+    // The formats registered under name, in table order; empty if none.
+    private int[] idsNamed(String name) {
+        if (idsByName == null)
+            idsByName = new java.util.HashMap<>();
+        int[] ids = idsByName.get(name);
+        if (ids == null) {
+            int[] found = NO_IDS;
+            for (FormatTableEntry entry : getEntries())
+                if (name.equals(entry.getName()))
+                    found = append(found, entry.getFormat());
+            ids = found;
+            idsByName.put(name, ids);
+        }
+        return ids;
+    }
+
+    private int firstIdNamed(String name) {
+        final int[] ids = idsNamed(name);
+        return ids.length == 0 ? -1 : ids[0];
+    }
+
+    private static int[] append(int[] ids, int id) {
+        final int[] grown = java.util.Arrays.copyOf(ids, ids.length + 1);
+        grown[ids.length] = id;
+        return grown;
     }
 
     private static final class Found<T> {
@@ -232,10 +267,9 @@ public final class FormatTable {
      * but is kept only if no later chain, a fallback's, has a preference.
      */
     private static <T> Found<T> resolve(
-        List<List<String>> chains,
-        Function<String, Preference<T>> preference,
-        Function<String, T> builtIn
-    ) {
+            List<List<String>> chains,
+            Function<String, Preference<T>> preference,
+            Function<String, T> builtIn) {
         Found<T> builtInFound = null;
         for (List<String> chain : chains) {
             for (String name : chain) {
@@ -289,11 +323,7 @@ public final class FormatTable {
 
     // "JavaMode.color.comment", then "color.comment": the first that get
     // makes a value of, or null.
-    private <T> Preference<T> findPreference(
-        String kind,
-        String name,
-        Function<String, T> get
-    ) {
+    private <T> Preference<T> findPreference(String kind, String name, Function<String, T> get) {
         if (modeName != null) {
             final String key = modeName + "." + kind + "." + name;
             final T value = get.apply(key);
@@ -318,16 +348,14 @@ public final class FormatTable {
     // The background the mode's colors are for, so that a shared style can
     // take its color for a light background or a dark.
     private Color getBackground() {
-        Color background = getPreference(
-            "color",
-            "background",
-            preferences::getColorProperty
-        );
+        Color background = getPreference("color", "background", preferences::getColorProperty);
         return background != null ? background : DefaultTheme.getColor("background");
     }
 
     // Only called from synchronized methods.
     private void addEntry(FormatTableEntry entry) {
+        idsByName = null;
+        todoSeverities = null;
         int index = indexOf(entry.getFormat());
         if (index >= 0)
             list.set(index, entry);

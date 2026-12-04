@@ -175,26 +175,25 @@ regex (`\b(TODO|FIXME|...):`) agree by construction. One compiled regex per
 severity, `Matcher.find` over the comment text; no pre-check (an
 uppercase-letter scan filters almost nothing).
 
-**Highlight (phase 1).** A shared helper, `Formatter.addCommentSegment(text,
-begin, end, commentFormat)`: scan `[begin,end)` with the severity regexes and
-emit the pieces through the existing private `piece(...)` path, the keyword
-piece in the severity's format. Each mode formatter calls it instead of
-`addSegment` wherever it emits a comment token — for Java that's the
-`state == STATE_COMMENT` branch of `endToken` (`:300-304`); for HTML all
-three of its comment sites (`:124`, `:203`, `:368`), reusing Java's format
-ids through the shared table; for XML both sites (`:129`, `:147`); for
-Makefile both (`:73`, `:95`). Markdown is the exception: it fills a
-`formats[]` array, so it gets a sibling helper that overwrites a
-`formats[]` range with the severity formats. Each segment-based mode adds
-three format ids and registers them with no fallback —
-`addEntryFromPrefs(FORMAT_TODO_ERROR, "todoError")` etc. — because a
-`"comment"` fallback would let every theme's `color.comment` preference beat
-the built-in severity color. Java bumps `JAVA_FORMAT_LAST` to 14; C and HTML
-follow their existing `LAST+n` pattern. Themes need no new files:
-`DefaultTheme.SHARED_COLORS` gets the three light/dark pairs, and
-`doc/themes.html` lists the names. Extension formatters (Tcl, Asm, Autoconf,
-Verilog, VHDL, Scheme) are out of scope: their comments keep the comment
-color.
+**Highlight (phase 1).** The split happens once, in `Formatter.addSegment`:
+every mode's segments funnel through its four overloads, so the 6-argument
+one checks `FormatTable.isCommentFormat(format)` and, for a comment format,
+splits the segment at the keyword hits `TodoKeywords.scan` finds, the
+keyword piece in the severity's format. A mode opts in by registering three
+new format ids with no fallback --
+`addEntryFromPrefs(FORMAT_TODO_ERROR, "todoError")` etc. -- because a
+`"comment"` fallback would let every theme's `color.comment` preference
+beat the built-in severity color. Markdown needs nothing extra: its
+`formats[]` array is emitted through the same `addSegment`, and fenced code
+re-encodes embedded ids under 4096, so severity ids under 128 color inside
+fenced blocks for free. Java's ids run to `JAVA_FORMAT_LAST = 14`; C, JS and
+HTML follow through the shared table and their existing `LAST+n` pattern.
+Themes need no new files: `DefaultTheme.SHARED_COLORS` gets the three
+light/dark pairs, and `doc/themes.html` lists the names. The result buffer
+formatters (CheckPath, ListOccurrences, Diff, VCS log/status, Jdb) register
+`"comment"` too but hold no source comments; the scan costs them one regex
+pass per comment line. Extension formatters (Tcl, Asm, Autoconf, Verilog,
+VHDL, Scheme) are out of scope: their comments keep the comment color.
 
 **Scrollbar marks (phase 2).** Three new `Kind`s, `TODO_ERROR`, `TODO_WARN`,
 `TODO_INFO`, inserted before `SEARCH` so search hits paint on top, full width
@@ -249,21 +248,25 @@ command, extension-mode formatters.
    - Tests: `FormatTableTest.java:152-155`, `MarkdownFormatterTest.java`
      (`:176,188,198` and any other `todo(...)` run names).
 1. **Highlight**
-   - `Formatter.java`: `addCommentSegment` (segment modes) + a `formats[]`
-     variant for Markdown; severity regexes built from `todoKeywords`
-     (cached, invalidated on prefs change like the existing cached colors in
-     `reset()`).
+   - `Formatter.java`: the 6-argument `addSegment` splits a comment segment
+     at the `TodoKeywords.scan` hits; the other three overloads route
+     through it. `TodoKeywords.java` compiles the `todoKeywords` preference
+     into one regex per severity, cached until the value changes.
+     `FormatTable.isCommentFormat` and `todoSeverityFormats` answer from a
+     name-index cache invalidated on `addEntry`.
    - `Property.java`: `TODO_KEYWORDS` with the default above.
    - `DefaultTheme.java`: `todoError`/`todoWarn`/`todoInfo` in
      `SHARED_COLORS` (light/dark pairs), registered with no fallback.
-   - Mode formatters: Java `endToken` comment branch + three ids +
-     `addEntryFromPrefs` lines; `JAVA_FORMAT_LAST` bump to 14; C/HTML id
-     offsets; HTML's three comment sites; XML's two; Makefile's two; the
-     rest one each; Markdown's `formats[]` variant at `:454,:456,:1159`.
-   - Tests: segment tests per mode (keyword inside `//`, `/* */` continued
-     across lines, `KEYWORD:` vs bare `KEYWORD` in prose, keyword in a string
-     not colored); a Markdown fenced-Java case; a `color.comment`-set theme
-     still shows the severity color (the no-fallback registration).
+   - Mode formatters: three ids and three `addEntryFromPrefs` lines each
+     (Java, CSS, Lisp, LispShell, Makefile, Markdown, Perl, PHP, Properties,
+     Python, Ruby, Shell, XML); `JAVA_FORMAT_LAST` bump to 14 covers C, JS
+     and HTML through the shared table. No call-site changes.
+   - Tests: `TodoHighlightTest` (keyword inside `//`, `/* */` continued
+     across lines, `KEYWORD:` vs bare `KEYWORD` in prose, case sensitivity,
+     word boundary, keyword in a string not colored, two keywords on one
+     line, XML/HTML/Python/Lisp/Makefile/Markdown comments, and a
+     `color.comment`-set theme still shows the severity color);
+     `MarkdownFencedCodeTest.aTodoInFencedJavaIsColoredAsInJavaMode`.
 2. **Scrollbar**
    - `ScrollMarks.java`: three `Kind`s before `SEARCH`, `changeLane()`
      exclusions, `Walk` source with its own deadline and too-slow flag,

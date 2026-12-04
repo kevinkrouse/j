@@ -147,7 +147,10 @@ public final class DefaultTheme {
         { "inProgressMarker", 0x0969da, 0x58a6ff },
         { "done", 0x1a7f37, 0x3fb950 },
         { "cancelled", 0x8c959f, 0x6e7681 },
-        { "escapeError", 0xcf222e, 0xff7b72 }, };
+        { "escapeError", 0xcf222e, 0xff7b72 },
+        { "todoError", 0xcf222e, 0xff7b72 },
+        { "todoWarn", 0x9a6700, 0xd4a72c },
+        { "todoInfo", 0x0550ae, 0x79c0ff }, };
 
     private static final Object[][] SHARED_STYLES = {
         { "heading", TextStyle.BOLD | TextStyle.ITALIC },

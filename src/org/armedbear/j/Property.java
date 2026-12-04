@@ -259,6 +259,12 @@ public final class Property implements Comparable<Property> {
     // see WhitespaceStyle and preferences.html.
     public static final Property WHITESPACE_STYLE = createProperty("whitespaceStyle", "tabs,space,trail");
     public static final Property TEXT_FIELD_FONT_NAME = createProperty("textFieldFontName", "Monospaced");
+    // TODO-style annotations a comment highlight colors, a comma list of
+    // KEYWORD[:SEVERITY], severity ERROR, WARN or INFO, default INFO. A
+    // keyword matches case-sensitively at a word boundary followed by a
+    // colon; see TodoKeywords.
+    public static final Property TODO_KEYWORDS =
+            createProperty("todoKeywords", "TODO,FIXME:ERROR,BUG:ERROR,HACK:WARN,XXX:WARN,NOTE,INFO");
     // Backups older than this many days are deleted from the backup
     // directory by the idle thread, once an hour. 0 never deletes.
     public static final Property BACKUP_EXPIRATION_DAYS = createProperty("backupExpirationDays", 30);

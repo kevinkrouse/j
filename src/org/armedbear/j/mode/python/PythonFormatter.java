@@ -69,6 +69,9 @@ public final class PythonFormatter extends Formatter {
     private static final int PYTHON_FORMAT_NUMBER = 8;
     private static final int PYTHON_FORMAT_ESCAPE = 9;
     private static final int PYTHON_FORMAT_ESCAPE_ERROR = 10;
+    private static final int PYTHON_FORMAT_TODO_ERROR = 11;
+    private static final int PYTHON_FORMAT_TODO_WARN = 12;
+    private static final int PYTHON_FORMAT_TODO_INFO = 13;
 
     private static final PythonMode mode = PythonMode.getMode();
 
@@ -284,24 +287,29 @@ public final class PythonFormatter extends Formatter {
     private void addStringSegment(String text, int offset, int closeLen) {
         final int contentBegin = begin + openLen;
         final int contentEnd = offset - closeLen;
-        if ((literalPrefix & (PYTHON_PREFIX_RAW | PYTHON_PREFIX_FSTRING
-                | PYTHON_PREFIX_TEMPLATE)) != 0
+        if ((literalPrefix & (PYTHON_PREFIX_RAW | PYTHON_PREFIX_FSTRING | PYTHON_PREFIX_TEMPLATE)) != 0
                 || contentEnd <= contentBegin) {
             addSegment(text, begin, offset, PYTHON_FORMAT_STRING);
             return;
         }
         final Escapes.Syntax syntax =
-            literalPrefix == PYTHON_PREFIX_BYTES ? Escapes.Syntax.PYTHON_BYTES : Escapes.Syntax.PYTHON;
-        final List<Escapes.Span> spans = Escapes.scan(text, contentBegin, contentEnd,
-                syntax, lineEndContinues && closeLen == 0);
+                literalPrefix == PYTHON_PREFIX_BYTES ? Escapes.Syntax.PYTHON_BYTES : Escapes.Syntax.PYTHON;
+        final List<Escapes.Span> spans =
+                Escapes.scan(text, contentBegin, contentEnd, syntax, lineEndContinues && closeLen == 0);
         if (spans.isEmpty()) {
             addSegment(text, begin, offset, PYTHON_FORMAT_STRING);
             return;
         }
         if (contentBegin > begin)
             addSegment(text, begin, contentBegin, PYTHON_FORMAT_STRING);
-        addEscapedSegment(text, contentBegin, contentEnd, spans,
-                PYTHON_FORMAT_STRING, PYTHON_FORMAT_ESCAPE, PYTHON_FORMAT_ESCAPE_ERROR);
+        addEscapedSegment(
+            text,
+            contentBegin,
+            contentEnd,
+            spans,
+            PYTHON_FORMAT_STRING,
+            PYTHON_FORMAT_ESCAPE,
+            PYTHON_FORMAT_ESCAPE_ERROR);
         if (offset > contentEnd)
             addSegment(text, contentEnd, offset, PYTHON_FORMAT_STRING);
     }
@@ -650,8 +658,7 @@ public final class PythonFormatter extends Formatter {
     // The string prefix immediately before the quote at `quote`. Only
     // the exact spellings count: a longer name (bar"x") is ordinary.
     // `u` has no effect, so it is not listed.
-    private static final Set<String> RAW_PREFIXES =
-        Set.of("r", "br", "rb", "fr", "rf");
+    private static final Set<String> RAW_PREFIXES = Set.of("r", "br", "rb", "fr", "rf");
     private static final Set<String> BYTES_PREFIXES = Set.of("b", "br", "rb");
     private static final Set<String> FSTRING_PREFIXES = Set.of("f", "fr", "rf");
     private static final Set<String> TEMPLATE_PREFIXES = Set.of("t", "tr", "rt");
@@ -678,6 +685,9 @@ public final class PythonFormatter extends Formatter {
             formatTable = newFormatTable();
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_COMMENT, "comment");
+            formatTable.addEntryFromPrefs(PYTHON_FORMAT_TODO_ERROR, "todoError");
+            formatTable.addEntryFromPrefs(PYTHON_FORMAT_TODO_WARN, "todoWarn");
+            formatTable.addEntryFromPrefs(PYTHON_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_IDENTIFIER, "identifier", "text");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_KEYWORD, "keyword");

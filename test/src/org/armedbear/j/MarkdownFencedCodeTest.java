@@ -49,11 +49,8 @@ public class MarkdownFencedCodeTest {
             final LineSegment segment = segments.getSegment(i);
             final int format = segment.getFormat();
             final Color c = formatter.getColor(format);
-            final String look = String.format(
-                "#%06x/%d",
-                c.getRGB() & 0xffffff,
-                formatter.getStyle(format) & styleMask
-            );
+            final String look =
+                    String.format("#%06x/%d", c.getRGB() & 0xffffff, formatter.getStyle(format) & styleMask);
             for (int j = 0; j < segment.length() && pos < looks.length; j++)
                 looks[pos++] = look;
         }
@@ -65,11 +62,7 @@ public class MarkdownFencedCodeTest {
         final EditorHarness own = EditorHarness.create(code + "\n").mode(mode);
         try {
             own.buffer().getFormatter().parseBuffer();
-            return looks(
-                own.buffer().getFormatter(),
-                own.buffer().getFirstLine(),
-                ~TextStyle.ITALIC
-            );
+            return looks(own.buffer().getFormatter(), own.buffer().getFirstLine(), ~TextStyle.ITALIC);
         }
         finally {
             own.close();
@@ -77,8 +70,7 @@ public class MarkdownFencedCodeTest {
     }
 
     private void fenced(String info, String code) {
-        h = EditorHarness.create("```" + info + "\n" + code + "\n```\n")
-            .mode(MarkdownMode.getMode());
+        h = EditorHarness.create("```" + info + "\n" + code + "\n```\n").mode(MarkdownMode.getMode());
         h.buffer().getFormatter().parseBuffer();
     }
 
@@ -96,6 +88,11 @@ public class MarkdownFencedCodeTest {
     }
 
     @Test
+    public void aTodoInFencedJavaIsColoredAsInJavaMode() {
+        assertColoredAs("java", "// TODO: fix it", JavaMode.getMode());
+    }
+
+    @Test
     public void namesFencesUse() {
         assertColoredAs(" py", "def f(): return \"s\"  # c", PythonMode.getMode());
         assertColoredAs("{.sh}", "if [ -f x ]; then echo $HOME; fi", ShellScriptMode.getMode());
@@ -110,8 +107,7 @@ public class MarkdownFencedCodeTest {
         // "class" is a bold keyword in Java mode: bold and italic here.
         assertEquals(
             TextStyle.BOLD | TextStyle.ITALIC,
-            Integer.parseInt(looks[0].substring(looks[0].indexOf('/') + 1))
-        );
+            Integer.parseInt(looks[0].substring(looks[0].indexOf('/') + 1)));
     }
 
     @Test
@@ -119,10 +115,7 @@ public class MarkdownFencedCodeTest {
         Editor.preferences().setProperty("MarkdownMode.style.codeBlock", "plain");
         fenced("java", "class A { }");
         final String[] looks = looks(h.buffer().getFormatter(), line(1), -1);
-        assertEquals(
-            TextStyle.BOLD,
-            Integer.parseInt(looks[0].substring(looks[0].indexOf('/') + 1))
-        );
+        assertEquals(TextStyle.BOLD, Integer.parseInt(looks[0].substring(looks[0].indexOf('/') + 1)));
     }
 
     @Test

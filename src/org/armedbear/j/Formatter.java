@@ -476,10 +476,47 @@ public abstract class Formatter {
      * number of the line's own from 1, or LineSegment.BLOCK.
      */
     protected final void addSegment(String text, int begin, int end, int format, boolean hidden, int item) {
+        final int[] severities = todoSeverityFormats(format);
+        if (severities != null) {
+            final List<TodoKeywords.Hit> hits = TodoKeywords.scan(text, begin, end, todoKeywords());
+            if (hits != null) {
+                int at = begin;
+                for (TodoKeywords.Hit hit : hits) {
+                    final int severity = severities[hit.severity];
+                    if (severity < 0 || hit.begin < at)
+                        continue;
+                    if (hit.begin > at)
+                        addRawSegment(text, at, hit.begin, format, hidden, item);
+                    addRawSegment(text, hit.begin, hit.end, severity, hidden, item);
+                    at = hit.end;
+                }
+                if (at < end)
+                    addRawSegment(text, at, end, format, hidden, item);
+                return;
+            }
+        }
+        addRawSegment(text, begin, end, format, hidden, item);
+    }
+
+    private void addRawSegment(String text, int begin, int end, int format, boolean hidden, int item) {
         final LineSegment segment = new LineSegment(text, begin, end, format);
         segment.setHidden(hidden);
         segment.setItem(item);
         segmentList.addSegment(segment);
+    }
+
+    // The severity formats to split a comment segment into, or null if
+    // format is not a comment format or the table has no severity
+    // colors: the todo highlight is off for this mode.
+    private int[] todoSeverityFormats(int format) {
+        final FormatTable table = getFormatTable();
+        return table != null && table.isCommentFormat(format) ? table.todoSeverityFormats() : null;
+    }
+
+    private String todoKeywords() {
+        return buffer != null
+                ? buffer.getStringProperty(Property.TODO_KEYWORDS)
+                : (String) Property.TODO_KEYWORDS.getDefaultValue();
     }
 
     /**
@@ -511,7 +548,7 @@ public abstract class Formatter {
     }
 
     protected final void addSegment(String text, int begin, int end, int format) {
-        segmentList.addSegment(new LineSegment(text, begin, end, format));
+        addSegment(text, begin, end, format, false, 0);
     }
 
     /**
@@ -566,11 +603,11 @@ public abstract class Formatter {
     }
 
     protected final void addSegment(String text, int begin, int format) {
-        segmentList.addSegment(new LineSegment(text, begin, text.length(), format));
+        addSegment(text, begin, text.length(), format, false, 0);
     }
 
     protected final void addSegment(String text, int format) {
-        segmentList.addSegment(new LineSegment(text, format));
+        addSegment(text, 0, text.length(), format, false, 0);
     }
 
     protected final LineSegment getLastSegment() {

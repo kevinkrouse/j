@@ -2537,6 +2537,22 @@ semicolon for Windows.
 <b>See also:</b> <code><a href="#theme">theme</a></code>
 </dl>
 
+<code><a name="todoKeywords">todoKeywords</a></code>
+<dl>
+<dd>
+The TODO-style annotations a comment highlights, a comma-separated list of
+<code>KEYWORD[:SEVERITY]</code>, severity one of <code>ERROR</code>,
+<code>WARN</code> or <code>INFO</code>, default <code>INFO</code>. A keyword
+matches inside a comment at a word boundary followed by a colon,
+case-sensitively: <code>TODO:</code> matches, a bare <code>TODO</code> in
+prose does not. The severity colors the keyword: <code>color.todoError</code>,
+<code>color.todoWarn</code> or <code>color.todoInfo</code>.
+<p>
+<b>Default value:</b> TODO,FIXME:ERROR,BUG:ERROR,HACK:WARN,XXX:WARN,NOTE,INFO
+<p>
+<b>See also:</b> <code><a href="themes.html#shared">shared styles</a></code>
+</dl>
+
 <code><a name="transientPanelLocationBar">transientPanelLocationBar</a></code>
 <dl>
 <dd>

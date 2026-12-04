@@ -83,6 +83,9 @@ public final class MarkdownFormatter extends Formatter {
     static final int HTML_TAG = 30;
     static final int FRONT_MATTER = 31;
     static final int CODE_MARKER = 32; // A code span's backticks.
+    static final int TODO_ERROR = 33;
+    static final int TODO_WARN = 34;
+    static final int TODO_INFO = 35;
 
     // A line's flags: the block it begins in, in the low bits...
     private static final int BLOCK_MASK = 0x7;
@@ -1301,6 +1304,9 @@ public final class MarkdownFormatter extends Formatter {
             formatTable.addEntryFromPrefs(CANCELLED, "cancelled");
             formatTable.addEntryFromPrefs(CANCELLED_TEXT, "cancelledText");
             formatTable.addEntryFromPrefs(COMMENT, "comment");
+            formatTable.addEntryFromPrefs(TODO_ERROR, "todoError");
+            formatTable.addEntryFromPrefs(TODO_WARN, "todoWarn");
+            formatTable.addEntryFromPrefs(TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(HTML_TAG, "htmlTag");
             formatTable.addEntryFromPrefs(FRONT_MATTER, "frontMatter");
             formatTable.addEntryFromPrefs(CODE_MARKER, "codeMarker");

@@ -50,6 +50,9 @@ public final class ShellScriptFormatter extends Formatter {
     private static final int SHELLSCRIPT_FORMAT_OPERATOR = 7;
     private static final int SHELLSCRIPT_FORMAT_BRACE = 8;
     private static final int SHELLSCRIPT_FORMAT_NUMBER = 9;
+    private static final int SHELLSCRIPT_FORMAT_TODO_ERROR = 10;
+    private static final int SHELLSCRIPT_FORMAT_TODO_WARN = 11;
+    private static final int SHELLSCRIPT_FORMAT_TODO_INFO = 12;
 
     private static Set<String> keywords;
 
@@ -562,6 +565,9 @@ public final class ShellScriptFormatter extends Formatter {
             formatTable = new FormatTable("ShellScriptMode");
             formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_COMMENT, "comment");
+            formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_TODO_ERROR, "todoError");
+            formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_TODO_WARN, "todoWarn");
+            formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_KEYWORD, "keyword");
             formatTable.addEntryFromPrefs(SHELLSCRIPT_FORMAT_FUNCTION, "function");
