@@ -57,9 +57,7 @@ public class MarkdownFormatterTest {
         final StringBuilder sb = new StringBuilder();
         for (int i = 0; i < segments.size(); i++) {
             final LineSegment segment = segments.getSegment(i);
-            final String name = formatter.getFormatTable()
-                .lookup(segment.getFormat())
-                .getName();
+            final String name = formatter.getFormatTable().lookup(segment.getFormat()).getName();
             if (name.equals("text"))
                 sb.append(segment.getText());
             else
@@ -127,12 +125,9 @@ public class MarkdownFormatterTest {
     public void emphasis() {
         on("**b** *i* ***bi*** ~~s~~ _u_\nsnake_case_name 2 * 3 * 4\n\\*not\\*\n");
         assertEquals(
-            "markup(**)strong(b)markup(**) markup(*)emphasis(i)markup(*) "
-                + "markup(***)strongEmphasis(bi)markup(***) "
-                + "markup(~~)strikethrough(s)markup(~~) "
-                + "markup(_)emphasis(u)markup(_)",
-            runs(0)
-        );
+            "markup(**)strong(b)markup(**) markup(*)emphasis(i)markup(*) " + "markup(***)strongEmphasis(bi)markup(***) "
+                    + "markup(~~)strikethrough(s)markup(~~) " + "markup(_)emphasis(u)markup(_)",
+            runs(0));
         assertEquals("snake_case_name 2 * 3 * 4", runs(1));
         assertEquals("markup(\\)*notmarkup(\\)*", runs(2));
     }
@@ -143,22 +138,19 @@ public class MarkdownFormatterTest {
         // The * in the code span neither closes nor opens.
         assertEquals(
             "a codeMarker(`)code(code)codeMarker(`) b codeMarker(``)code(x ` y)codeMarker(``) "
-                + "markup(*)codeMarker(`)code(no*)codeMarker(`)markup(*)",
-            runs(0)
-        );
+                    + "markup(*)codeMarker(`)code(no*)codeMarker(`)markup(*)",
+            runs(0));
     }
 
     @Test
     public void links() {
         on(
             "see [the `docs`](http://x.y/z) now\n![alt](a.png)\n[a][b]\n"
-                + "[id]: http://x.y \"title\"\n<https://a.b> https://a.b/c.\n"
-        );
+                    + "[id]: http://x.y \"title\"\n<https://a.b> https://a.b/c.\n");
         assertEquals(
             "see markup([)linkText(the )codeMarker(`)code(docs)codeMarker(`)markup(]()"
-                + "url(http://x.y/z)markup()) now",
-            runs(0)
-        );
+                    + "url(http://x.y/z)markup()) now",
+            runs(0));
         assertEquals("markup(![)linkText(alt)markup(]()url(a.png)markup())", runs(1));
         assertEquals("markup([)linkText(a)markup(][)url(b)markup(])", runs(2));
         assertEquals("markup([)linkText(id)markup(]:) url(http://x.y) \"title\"", runs(3));
@@ -168,50 +160,30 @@ public class MarkdownFormatterTest {
     @Test
     public void quotes() {
         on("> quoted *it*\n> > - [ ] nested\n");
-        assertEquals(
-            "quoteMarker(> )quote(quoted )markup(*)emphasis(it)markup(*)",
-            runs(0)
-        );
-        assertEquals(
-            "quoteMarker(> > )listMarker(-)quote( )todo([ ])quote( nested)",
-            runs(1)
-        );
+        assertEquals("quoteMarker(> )quote(quoted )markup(*)emphasis(it)markup(*)", runs(0));
+        assertEquals("quoteMarker(> > )listMarker(-)quote( )todoItem([ ])quote( nested)", runs(1));
     }
 
     @Test
     public void tasks() {
         on(
             "- [ ] todo *it*\n  - [/] doing\n    - [x] done *it*\n* [-] cut\n"
-                + "1. [X] numbered\n- [ ]\n- [?] not a task\n"
-        );
-        assertEquals(
-            "listMarker(-) todo([ ]) todo markup(*)emphasis(it)markup(*)",
-            runs(0)
-        );
-        assertEquals(
-            "  listMarker(-) inProgress([)inProgressMarker(/)inProgress(]) doing",
-            runs(1)
-        );
+                    + "1. [X] numbered\n- [ ]\n- [?] not a task\n");
+        assertEquals("listMarker(-) todoItem([ ]) todo markup(*)emphasis(it)markup(*)", runs(0));
+        assertEquals("  listMarker(-) inProgress([)inProgressMarker(/)inProgress(]) doing", runs(1));
         assertEquals("    listMarker(-) done([x])doneText( done *it*)", runs(2));
         assertEquals("listMarker(*) cancelled([-])cancelledText( cut)", runs(3));
         assertEquals("listMarker(1.) done([X])doneText( numbered)", runs(4));
-        assertEquals("listMarker(-) todo([ ])", runs(5));
+        assertEquals("listMarker(-) todoItem([ ])", runs(5));
         assertEquals("listMarker(-) [?] not a task", runs(6));
     }
 
     @Test
     public void tables() {
         on("| a | *b* |\n|---|:-:|\n| `x|` | y \\| z |\n");
-        assertEquals(
-            "markup(|) a markup(|) markup(*)emphasis(b)markup(*) markup(|)",
-            runs(0)
-        );
+        assertEquals("markup(|) a markup(|) markup(*)emphasis(b)markup(*) markup(|)", runs(0));
         assertEquals("markup(|---|:-:|)", runs(1));
-        assertEquals(
-            "markup(|) codeMarker(`)code(x|)codeMarker(`) markup(|) y markup(\\)| z "
-                + "markup(|)",
-            runs(2)
-        );
+        assertEquals("markup(|) codeMarker(`)code(x|)codeMarker(`) markup(|) y markup(\\)| z " + "markup(|)", runs(2));
     }
 
     @Test
@@ -219,11 +191,7 @@ public class MarkdownFormatterTest {
         on("a <!-- b\nc\n--> d <br/> <span class=\"x\">e</span>\n");
         assertEquals("a comment(<!-- b)", runs(0));
         assertEquals("comment(c)", runs(1));
-        assertEquals(
-            "comment(-->) d htmlTag(<br/>) htmlTag(<span class=\"x\">)e"
-                + "htmlTag(</span>)",
-            runs(2)
-        );
+        assertEquals("comment(-->) d htmlTag(<br/>) htmlTag(<span class=\"x\">)e" + "htmlTag(</span>)", runs(2));
     }
 
     @Test
@@ -270,10 +238,6 @@ public class MarkdownFormatterTest {
     @Test
     public void urlsAsFollowLinkFindsThem() {
         on("<me@example.com> mailto:you@example.com ftp://h/f\n");
-        assertEquals(
-            "markup(<)url(me@example.com)markup(>) url(mailto:you@example.com) "
-                + "url(ftp://h/f)",
-            runs(0)
-        );
+        assertEquals("markup(<)url(me@example.com)markup(>) url(mailto:you@example.com) " + "url(ftp://h/f)", runs(0));
     }
 }

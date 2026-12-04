@@ -142,7 +142,7 @@ public final class DefaultTheme {
         { "quote", 0x57606a, 0x8b949e },
         { "muted", 0x6e7781, 0x8b949e },
         { "listMarker", 0x8250df, 0xd2a8ff },
-        { "todo", 0x9a6700, 0xe3b341 },
+        { "todoItem", 0x9a6700, 0xe3b341 },
         { "inProgress", 0x8250df, 0xbc8cff },
         { "inProgressMarker", 0x0969da, 0x58a6ff },
         { "done", 0x1a7f37, 0x3fb950 },

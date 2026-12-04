@@ -78,7 +78,7 @@ came from (`FormatTableEntry` keeps them).
 **0b. Shared styles modes link to.**
 
 - `DefaultTheme` defines shared styles -- `heading`, `link`, `url`, `code`,
-  `emphasis`, `strong`, `quote`, `listMarker`, `todo`, `inProgress`,
+  `emphasis`, `strong`, `quote`, `listMarker`, `todoItem`, `inProgress`,
   `inProgressMarker`, `done`, `cancelled`, `muted` -- each with a color for a
   light background and one for a dark, chosen by the background's brightness
   as `Formatter.getRainbowColor` chooses its palette.
@@ -145,7 +145,7 @@ item in progress can have purple brackets and a blue marker.
 
 | State | Syntax | Brackets | Marker | Item text |
 |---|---|---|---|---|
-| Not started | `[ ]` | `todo` (amber/yellow) | | text |
+| Not started | `[ ]` | `todoItem` (amber/yellow) | | text |
 | In progress | `[/]` | `inProgress` (purple) | `inProgressMarker` (blue) | text |
 | Completed | `[x]` | `done` (green) | `done` | `muted` |
 | Cancelled | `[-]` | `cancelled` (grey) | `cancelled` | `cancelled`, strikethrough |
@@ -438,7 +438,7 @@ background rather than yellow.
 | `code` | `#953800` | `#FFA657` | orange, apart from blue and green |
 | `quote` | `#57606A` | `#8B949E` | italic |
 | `listMarker` | `#8250DF` | `#D2A8FF` | |
-| `todo` | `#9A6700` | `#E3B341` | |
+| `todoItem` | `#9A6700` | `#E3B341` | |
 | `inProgress` | `#8250DF` | `#BC8CFF` | brackets |
 | `inProgressMarker` | `#0969DA` | `#58A6FF` | |
 | `done` | `#1A7F37` | `#3FB950` | text `muted` |

@@ -72,7 +72,7 @@ public final class MarkdownFormatter extends Formatter {
     static final int QUOTE_MARKER = 19;
     static final int LIST_MARKER = 20;
     static final int RULE = 21;
-    static final int TODO = 22;
+    static final int TODO_ITEM = 22;
     static final int IN_PROGRESS = 23;
     static final int IN_PROGRESS_MARKER = 24;
     static final int DONE = 25;
@@ -870,7 +870,7 @@ public final class MarkdownFormatter extends Formatter {
                 textFormat = CANCELLED_TEXT;
                 break;
             default:
-                boxFormat = markFormat = TODO;
+                boxFormat = markFormat = TODO_ITEM;
                 textFormat = -1;
                 break;
         }
@@ -1293,7 +1293,7 @@ public final class MarkdownFormatter extends Formatter {
             formatTable.addEntryFromPrefs(QUOTE_MARKER, "quoteMarker");
             formatTable.addEntryFromPrefs(LIST_MARKER, "listMarker");
             formatTable.addEntryFromPrefs(RULE, "rule");
-            formatTable.addEntryFromPrefs(TODO, "todo");
+            formatTable.addEntryFromPrefs(TODO_ITEM, "todoItem");
             formatTable.addEntryFromPrefs(IN_PROGRESS, "inProgress");
             formatTable.addEntryFromPrefs(IN_PROGRESS_MARKER, "inProgressMarker");
             formatTable.addEntryFromPrefs(DONE, "done");
