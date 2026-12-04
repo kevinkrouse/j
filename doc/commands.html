@@ -230,6 +230,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#listRegisters">listRegisters</a></li>
     <li><a href="commands.html#listStyles">listStyles</a></li>
     <li><a href="commands.html#listTags">listTags</a></li>
+    <li><a href="commands.html#listTodos">listTodos</a></li>
     <li><a href="commands.html#loadSession">loadSession</a></li>
     <li><a href="commands.html#lowerCaseRegion">lowerCaseRegion</a></li>
     <li><a href="commands.html#mailboxCreateFolder">mailboxCreateFolder</a></li>
@@ -296,6 +297,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#nextComment">nextComment</a></li>
     <li><a href="commands.html#nextError">nextError</a></li>
     <li><a href="commands.html#nextFrame">nextFrame</a></li>
+    <li><a href="commands.html#nextTodo">nextTodo</a></li>
     <li><a href="commands.html#nextWindow">nextWindow</a></li>
     <li><a href="commands.html#offset">offset</a></li>
     <li><a href="commands.html#olderChange">olderChange</a></li>
@@ -327,6 +329,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#previousChange">previousChange</a></li>
     <li><a href="commands.html#previousComment">previousComment</a></li>
     <li><a href="commands.html#previousError">previousError</a></li>
+    <li><a href="commands.html#previousTodo">previousTodo</a></li>
     <li><a href="commands.html#previousWindow">previousWindow</a></li>
     <li><a href="commands.html#print">print</a></li>
     <li><a href="commands.html#priorWindow">priorWindow</a></li>
@@ -3462,6 +3465,20 @@ the selected function. See <a href="tags.html">Tags and Tag Files</a>.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="listTodos">listTodos</a><dl><dd>
+<p>
+Lists the TODO-style annotations in the current buffer's project, or in its
+directory if it has no project, in a List Occurrences buffer: keywords from
+<a href="preferences.html#todoKeywords">todoKeywords</a> inside comments.
+Pressing Enter in the list moves the caret to the keyword.
+<p>
+<b>Default key mapping:</b> Ctrl-Alt D
+<p>
+<b>See also:</b> <a href="#nextTodo">nextTodo</a>,
+<a href="#previousTodo">previousTodo</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="loadSession">loadSession</a><dl><dd>
 <p>
 Loads a previously saved named session. All currently open buffers are closed
@@ -4230,6 +4247,18 @@ Activates the next frame (top-level editor window).
 <br><br>
 </dl><!--<hr>-->
 
+<a name="nextTodo">nextTodo</a><dl><dd>
+<p>
+Moves the caret to the next TODO-style annotation in the buffer, wrapping
+around at the end. See <a href="preferences.html#todoKeywords">todoKeywords</a>.
+<p>
+<b>Default key mapping:</b> None
+<p>
+<b>See also:</b> <a href="#previousTodo">previousTodo</a>,
+<a href="#listTodos">listTodos</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="nextWindow">nextWindow</a><dl><dd>
 <p>
 Selects the next window in the current frame.  After the rightmost and
@@ -4642,6 +4671,19 @@ Goes to the source line of the previous compilation error.
 <b>See also:</b> <a href="#nextError">nextError</a>,
 <a href="#thisError">thisError</a>,
 <a href="compilation.html">Compilation Buffers</a>
+<br><br>
+</dl><!--<hr>-->
+
+<a name="previousTodo">previousTodo</a><dl><dd>
+<p>
+Moves the caret to the previous TODO-style annotation in the buffer,
+wrapping around at the beginning. See
+<a href="preferences.html#todoKeywords">todoKeywords</a>.
+<p>
+<b>Default key mapping:</b> None
+<p>
+<b>See also:</b> <a href="#nextTodo">nextTodo</a>,
+<a href="#listTodos">listTodos</a>
 <br><br>
 </dl><!--<hr>-->
 

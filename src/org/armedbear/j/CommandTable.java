@@ -661,6 +661,7 @@ public class CommandTable {
             add("listRegisters", e -> Registers.listRegisters());
             add("listStyles", e -> ListStyles.listStyles(), (e, s) -> ListStyles.listStyles(s));
             add("listTags", e -> ListTagsDialog.listTags());
+            add("listTodos", e -> TodoSearch.listTodos());
             add("listThreads", e -> Debug.listThreads());
             add("loadLispFile", e -> LispMode.loadLispFile());
             add("loadSession", e -> Session.loadSession(), (e, s) -> Session.loadSession(s));
@@ -682,6 +683,7 @@ public class CommandTable {
             add("nextComment", e -> CheckinBuffer.nextComment());
             add("nextError", e -> CompilationCommands.nextError());
             add("nextTag", e -> TagCommands.nextTag());
+            add("nextTodo", TodoSearch::nextTodo);
             add("openFileInOtherFrame", e -> OpenFileDialog.openFileInOtherFrame());
             add("pastePrimarySelection", e -> SystemSelection.pastePrimarySelection());
             add("phpHelp", e -> PHPMode.phpHelp(), (e, s) -> PHPMode.phpHelp(s));
@@ -691,6 +693,7 @@ public class CommandTable {
             add("previousComment", e -> CheckinBuffer.previousComment());
             add("previousError", e -> CompilationCommands.previousError());
             add("previousTag", e -> TagCommands.previousTag());
+            add("previousTodo", TodoSearch::previousTodo);
             add("print", e -> PrintCommands.print());
             add("printBuffer", e -> PrintCommands.printBuffer());
             add("printRegion", e -> PrintCommands.printRegion());

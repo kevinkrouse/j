@@ -301,6 +301,7 @@ public abstract class AbstractMode implements Mode {
             'O',
             "listFiles",
             FindInFiles.getFindInFiles() != null);
+        menu.add(editor, "List TODOs", 'D', "listTodos");
         menu.addSeparator();
         final boolean isNotReadOnly = !editor.getBuffer().isReadOnly();
         if (!(editor.getBuffer() instanceof DirectoryBuffer))
@@ -795,9 +796,7 @@ public abstract class AbstractMode implements Mode {
      */
     protected static LexicalContext lexicalContextAt(Buffer buffer, Position pos) {
         buffer.refreshParse();
-        return buffer.getFormatter()
-                .lexicalContextAt(pos.getLine(), pos.getOffset())
-                .orElse(LexicalContext.NEUTRAL);
+        return buffer.getFormatter().lexicalContextAt(pos.getLine(), pos.getOffset()).orElse(LexicalContext.NEUTRAL);
     }
 
     @Override
