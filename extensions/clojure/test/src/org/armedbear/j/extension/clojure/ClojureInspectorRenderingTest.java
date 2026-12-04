@@ -5,11 +5,66 @@ package org.armedbear.j.extension.clojure;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import org.armedbear.j.EditorHarness;
+import org.armedbear.j.Formatter;
+import org.armedbear.j.Line;
+import org.armedbear.j.TextLine;
+import org.armedbear.j.mode.clojure.ClojureFormatter;
+import org.armedbear.j.util.Utilities;
 import org.junit.jupiter.api.Test;
 
 /** The inspector's flat rendering, read as data and never evaluated. */
 class ClojureInspectorRenderingTest {
+
+    @Test
+    void adjacentValuesHaveIndependentSyntaxAndRawNavigationOffsets() {
+        EditorHarness h = EditorHarness.create();
+        try {
+            // The first printed value is truncated mid-string. Neither that quote nor
+            // the semicolon in the inspector label should affect the map's syntax.
+            String prefix = ";\t";
+            String truncated = "\"...";
+            String form = "{:k\t[42 \"x\" true nil (inc 1)]}";
+            var result = new NreplSession.Inspection("c", "u", 1,
+                    "[\";\\t\" [:value \"\\\"...\" 7] [:value \"{:k\\t[42 \\\"x\\\" true nil (inc 1)]}\" 8] \" :label\"]", null);
+            var inspector = new ClojureInspectorBuffer(h.buffer(), null, result);
+            Line line = inspector.getLine(1);
+            int rawStart = prefix.length() + truncated.length();
+            assertEquals(7, inspector.valueIndexAt(1, rawStart - 1));
+            assertEquals(8, inspector.valueIndexAt(1, rawStart));
+            assertEquals(-1, inspector.valueIndexAt(1, rawStart + form.length()));
+
+            int tabs = inspector.getTabWidth();
+            String before = Utilities.detab(prefix + truncated, tabs);
+            String displayedForm = Utilities.detab(form, tabs, before.length());
+            var source = new ClojureFormatter(h.buffer());
+            int plain = faces(source, new TextLine("x"), "x").get(0);
+            List<Integer> expected = new ArrayList<>(
+                    Collections.nCopies(before.length() - truncated.length(), plain));
+            expected.addAll(faces(source, new TextLine(truncated), truncated));
+            expected.addAll(faces(source, new TextLine(displayedForm), displayedForm));
+            expected.addAll(Collections.nCopies(" :label".length(), plain));
+            assertEquals(expected, faces(inspector.getFormatter(), line, before + displayedForm + " :label"));
+        } finally {
+            h.close();
+        }
+    }
+
+    private static List<Integer> faces(Formatter formatter, Line line, String expectedText) {
+        var segments = formatter.formatLine(line);
+        var faces = new ArrayList<Integer>();
+        var text = new StringBuilder();
+        for (int i = 0; i < segments.size(); ++i) {
+            var segment = segments.getSegment(i);
+            text.append(segment.getText());
+            for (int j = 0; j < segment.length(); ++j)
+                faces.add(segment.getFormat());
+        }
+        assertEquals(expectedText, text.toString());
+        return faces;
+    }
 
     private record Shown(String text, List<int[]> spans) {
         /** The text a span covers, by its idx. */

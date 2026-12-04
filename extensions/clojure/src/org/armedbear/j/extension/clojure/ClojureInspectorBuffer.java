@@ -13,6 +13,7 @@ import org.armedbear.j.Editor;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
+import org.armedbear.j.mode.clojure.ClojureInspectorFormatter;
 import org.armedbear.j.mode.text.PlainTextMode;
 
 /**
@@ -104,6 +105,7 @@ public final class ClojureInspectorBuffer extends Buffer {
         if (rendering.note != null)
             text.append("\n[Inspector: ").append(rendering.note).append(']');
         this.spans = spans;
+        setFormatterFactory(() -> new ClojureInspectorFormatter(this, spans));
         setText(text.toString());
     }
 
@@ -116,7 +118,7 @@ public final class ClojureInspectorBuffer extends Buffer {
     /** The idx of the actionable value covering the position, or -1. */
     int valueIndexAt(int line, int column) {
         for (int[] span : spans) {
-            if (span[0] == line && span[1] <= column && column <= span[2])
+            if (span[0] == line && span[1] <= column && column < span[2])
                 return span[3];
         }
         return -1;

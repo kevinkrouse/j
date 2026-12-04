@@ -227,13 +227,16 @@ public final class ClojureFormatter extends Formatter {
         };
     }
 
-    private static final class SemanticCursor {
+    static final class SemanticCursor {
         Frame parent;
         char opener;
         int values;
         boolean definer;
         boolean method;
         Prefix pending;
+
+        /** A standalone form, as printed in an inspector value. */
+        SemanticCursor() { this(ROOT); }
 
         SemanticCursor(Frame frame) { load(frame); }
 
@@ -380,20 +383,24 @@ public final class ClojureFormatter extends Formatter {
 
     @Override
     public FormatTable getFormatTable() {
-        if (formatTable == null) {
-            formatTable = new FormatTable(dataOnly ? "EdnMode" : "ClojureMode");
-            formatTable.addEntryFromPrefs(TEXT, "text");
-            formatTable.addEntryFromPrefs(COMMENT, "comment");
-            formatTable.addEntryFromPrefs(STRING, "string");
-            formatTable.addEntryFromPrefs(KEYWORD, "keyword");
-            formatTable.addEntryFromPrefs(FUNCTION, "function");
-            formatTable.addEntryFromPrefs(NUMBER, "number");
-            formatTable.addEntryFromPrefs(CONSTANT, "constant", "keyword");
-            formatTable.addEntryFromPrefs(DEFINITION, "definition", "function");
-            formatTable.addEntryFromPrefs(ERROR, "error", "text");
-            formatTable.addEntryFromPrefs(READER, "punctuation", "text");
-            formatTable.addEntryFromPrefs(CHARACTER, "string");
-        }
+        if (formatTable == null)
+            formatTable = syntaxTable(dataOnly);
         return formatTable;
+    }
+
+    static FormatTable syntaxTable(boolean dataOnly) {
+        FormatTable table = new FormatTable(dataOnly ? "EdnMode" : "ClojureMode");
+        table.addEntryFromPrefs(TEXT, "text");
+        table.addEntryFromPrefs(COMMENT, "comment");
+        table.addEntryFromPrefs(STRING, "string");
+        table.addEntryFromPrefs(KEYWORD, "keyword");
+        table.addEntryFromPrefs(FUNCTION, "function");
+        table.addEntryFromPrefs(NUMBER, "number");
+        table.addEntryFromPrefs(CONSTANT, "constant", "keyword");
+        table.addEntryFromPrefs(DEFINITION, "definition", "function");
+        table.addEntryFromPrefs(ERROR, "error", "text");
+        table.addEntryFromPrefs(READER, "punctuation", "text");
+        table.addEntryFromPrefs(CHARACTER, "string");
+        return table;
     }
 }

@@ -169,6 +169,9 @@ repeating its computation, use
 Both run on the user session. Inspect Last Result evaluates <code>*1</code>:
 the value stays in <code>*1</code> and is also now in <code>*2</code>;
 the previous <code>*2</code> moves to <code>*3</code>.
+<p>
+Printed values use the same syntax highlighting as Clojure source, including
+inside nested collections. Inspector labels and raw string output stay plain.
 Navigation explores that inspection on the same session, without another eval:
 <ul>
 <li><b>Enter</b> opens the value under the caret.
