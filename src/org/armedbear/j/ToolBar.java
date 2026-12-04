@@ -73,29 +73,17 @@ public class ToolBar extends JToolBar implements ActionListener {
         return addButton(text, icon, methodName, true);
     }
 
-    public ToolBarButton addButton(
-        String text,
-        ToolBarIcon icon,
-        String methodName,
-        boolean enabled
-    ) {
+    public ToolBarButton addButton(String text, ToolBarIcon icon, String methodName, boolean enabled) {
         String iconFile = icon.getFile();
         return addButton(text, iconFile, methodName, enabled);
     }
 
-    private ToolBarButton addButton(
-        String text,
-        String iconFile,
-        String methodName,
-        boolean enabled
-    ) {
+    private ToolBarButton addButton(String text, String iconFile, String methodName, boolean enabled) {
         ToolBarButton button = new ToolBarButton(frame, methodName, this);
         switch (style) {
             case STYLE_DEFAULT:
                 if (textEnabled())
                     button.setText(text);
-                else
-                    button.setToolTipText(text);
                 if (iconsEnabled())
                     button.setIconFromFile(iconFile);
                 button.setHorizontalTextPosition(ToolBarButton.CENTER);
@@ -103,12 +91,13 @@ public class ToolBar extends JToolBar implements ActionListener {
                 break;
             case STYLE_ICON_ONLY:
                 button.setIconFromFile(iconFile);
-                button.setToolTipText(text);
                 break;
             case STYLE_TEXT_ONLY:
                 button.setText(text);
                 break;
         }
+        // Even beside text: the tooltip carries the action's key.
+        button.setToolTipText(text);
         button.setRolloverEnabled(isRolloverEnabled());
         button.setEnabled(enabled);
         add(button);
@@ -272,12 +261,8 @@ public class ToolBar extends JToolBar implements ActionListener {
         }
 
         @Override
-        public void startElement(
-            String uri,
-            String localName,
-            String qName,
-            Attributes attributes
-        ) throws SAXException {
+        public void startElement(String uri, String localName, String qName, Attributes attributes)
+                throws SAXException {
             if (localName.equals("button") || qName.equals("button")) {
                 String label = attributes.getValue("", "label");
                 String icon = attributes.getValue("", "icon");

@@ -113,18 +113,23 @@ public final class StatusBar extends JComponent implements PreferencesChangeList
         setToolTipText("");
     }
 
-    /** A button at the status bar's left that shows or hides the sidebar, or a panel of it. */
-    record Button(String command, String icon, String name, int panel) {}
+    /**
+     * A button at the status bar's left that shows or hides the sidebar, or a
+     * panel of it. Its tooltip's key is the command's own, or the focus
+     * command's when it has none: the toggle has no key of its own, but the
+     * list command that shows the same panel does.
+     */
+    record Button(String command, String focusCommand, String icon, String name, int panel) {}
 
     // The sidebar's button's panel.
     private static final int SIDEBAR = -2;
 
     /** Its buttons, left to right: the sidebar, then past a divider its panels. */
     static final List<Button> BUTTONS = List.of(
-        new Button("toggleSidebar", "sidebar", "Sidebar", SIDEBAR),
-        new Button("sidebarToggleBuffers", "buffers", "Buffers", Sidebar.BUFFERS),
-        new Button("sidebarToggleChanges", "changelist", "Changes", Sidebar.CHANGES),
-        new Button("sidebarToggleTree", "tree", "Tree", Sidebar.TREE));
+        new Button("toggleSidebar", "toggleSidebar", "sidebar", "Sidebar", SIDEBAR),
+        new Button("sidebarToggleBuffers", "sidebarListBuffers", "buffers", "Buffers", Sidebar.BUFFERS),
+        new Button("sidebarToggleChanges", "sidebarListChanges", "changelist", "Changes", Sidebar.CHANGES),
+        new Button("sidebarToggleTree", "sidebarListTags", "tree", "Tree", Sidebar.TREE));
 
     // Where each button was last painted, and the one the mouse is over, or -1.
     private final Rectangle[] buttons = new Rectangle[BUTTONS.size()];
@@ -170,9 +175,11 @@ public final class StatusBar extends JComponent implements PreferencesChangeList
             return null;
         final Button button = BUTTONS.get(b);
         final Editor editor = frame.getCurrentEditor();
-        final Object[] mapping =
-                editor == null || editor.getBuffer() == null ? null : editor.getKeyMapping(button.command());
-        final String key = mapping != null && mapping[0] instanceof KeyMapping m ? m.getKeyText() : "";
+        // The toggle's own key when it has one; else the list command's
+        // that shows the same panel.
+        String key = Menu.keyText(editor, button.command());
+        if (key.isEmpty())
+            key = Menu.keyText(editor, button.focusCommand());
         return (isOn(frame, button) ? "Hide " : "Show ") + button.name() + (key.isEmpty() ? "" : "  " + key);
     }
 

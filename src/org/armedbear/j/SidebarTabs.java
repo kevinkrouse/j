@@ -29,6 +29,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -45,13 +46,18 @@ final class SidebarTabs extends JPanel {
     private final List<Title> titles = new ArrayList<>();
     private int shown;
 
-    SidebarTabs(IntConsumer chosen, String... names) {
+    /**
+     * One title per name; its tooltip names the tab and the key that shows
+     * and focuses it, focusCommands[i] for names[i], read off the current
+     * editor as the menus do.
+     */
+    SidebarTabs(IntConsumer chosen, Supplier<Editor> editor, String[] names, String[] focusCommands) {
         // Laid out here, each title its full height, whatever the scale.
         super(null);
         setAlignmentX(LEFT_ALIGNMENT);
         for (int i = 0; i < names.length; i++) {
             final int tab = i;
-            final Title title = new Title(names[i]);
+            final Title title = new Title(names[i], focusCommands[i], editor);
             title.addMouseListener(new MouseAdapter() {
                 @Override
                 public void mousePressed(MouseEvent e) {
@@ -124,10 +130,23 @@ final class SidebarTabs extends JPanel {
 
     private final class Title extends JLabel {
         private boolean hover;
+        private final String focusCommand;
+        private final Supplier<Editor> editor;
 
-        Title(String text) {
+        Title(String text, String focusCommand, Supplier<Editor> editor) {
             super(text);
+            this.focusCommand = focusCommand;
+            this.editor = editor;
             setBorder(BorderFactory.createEmptyBorder(3, 6, 3 + line(), 6));
+            // Registers the title with the tooltip manager; the text
+            // comes from getToolTipText(e).
+            setToolTipText("");
+        }
+
+        // Asked when the tip shows, so the key is the current editor's.
+        @Override
+        public String getToolTipText(MouseEvent e) {
+            return Menu.labelWithKey(editor.get(), getText(), focusCommand);
         }
 
         // The line along a title's foot.

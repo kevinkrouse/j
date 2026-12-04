@@ -388,6 +388,7 @@ public final class KeyMap {
         // Sidebar.
         mapKey(KeyEvent.VK_EQUALS, ALT_MASK, "toggleSidebar");
         mapKey(KeyEvent.VK_B, ALT_MASK, "sidebarListBuffers");
+        mapKey(KeyEvent.VK_B, ALT_MASK | SHIFT_MASK, "sidebarListChanges");
         mapKey(KeyEvent.VK_T, CTRL_MASK | SHIFT_MASK, "sidebarListTags");
 
         mapKey(KeyEvent.VK_F10, 0, "splitWindow");
