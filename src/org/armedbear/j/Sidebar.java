@@ -57,7 +57,10 @@ public final class Sidebar extends JComponent {
         topScrollPane.setAlignmentX(LEFT_ALIGNMENT);
         topScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         topScrollPane.setBorder(BorderFactory.createEmptyBorder());
-        tabs = new SidebarTabs(this::chooseTab, "Buffers", "Changes");
+        tabs = new SidebarTabs(this::chooseTab,
+                frame::getCurrentEditor,
+                new String[] { "Buffers", "Changes" },
+                new String[] { "sidebarListBuffers", "sidebarListChanges" });
         topPanel.addScrollPane(topScrollPane, tabs);
         bottomPanel = new SidebarPanel(this);
         splitPane = new SplitPane(SplitPane.VERTICAL_SPLIT, topPanel, bottomPanel);

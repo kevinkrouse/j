@@ -108,6 +108,23 @@ public final class ToolBarButton extends JButton implements ActionListener, Mous
         }
     }
 
+    /** The action's key in editor's mode, as the menus write it; empty for none. */
+    private String keyText() {
+        final String command = getActionCommand();
+        final Editor editor = frame != null ? frame.getCurrentEditor() : null;
+        return command == null || editor == null ? "" : Menu.keyText(editor, command);
+    }
+
+    /** The label, then the action's key when it has one: what the tip and status line show. */
+    @Override
+    public String getToolTipText() {
+        final String text = super.getToolTipText();
+        if (text == null)
+            return null;
+        final String key = keyText();
+        return key.isEmpty() ? text : text + " (" + key + ")";
+    }
+
     @Override
     protected void paintComponent(Graphics g) {
         // Pressed in while selected: Metal's buttons don't show it.

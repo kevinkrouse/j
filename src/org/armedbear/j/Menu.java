@@ -41,13 +41,7 @@ public final class Menu extends JMenu {
         super.setPopupMenuVisible(b);
     }
 
-    public MenuItem add(
-        Editor editor,
-        String label,
-        char mnemonic,
-        String command,
-        boolean enabled
-    ) {
+    public MenuItem add(Editor editor, String label, char mnemonic, String command, boolean enabled) {
         MenuItem menuItem = new MenuItem(label, keyText(editor, command));
         if (mnemonic != '\0')
             menuItem.setMnemonic(mnemonic);
@@ -59,12 +53,7 @@ public final class Menu extends JMenu {
         return menuItem;
     }
 
-    public MenuItem add(
-        Editor editor,
-        String label,
-        char mnemonic,
-        String command
-    ) {
+    public MenuItem add(Editor editor, String label, char mnemonic, String command) {
         return add(editor, label, mnemonic, command, true);
     }
 
@@ -81,6 +70,8 @@ public final class Menu extends JMenu {
 
     /** The key command is mapped to in editor, as the menu shows it. */
     public static String keyText(Editor editor, String command) {
+        if (editor == null || editor.getBuffer() == null)
+            return "";
         Object[] values = editor.getKeyMapping(command);
         Debug.assertTrue(values != null);
         Debug.assertTrue(values.length == 2);
@@ -91,5 +82,11 @@ public final class Menu extends JMenu {
                 keyText = keyText.substring(1, 2).toUpperCase(Locale.ROOT); // 'a' => A
         }
         return keyText;
+    }
+
+    /** label, then the key command is mapped to in editor, when there is one. */
+    public static String labelWithKey(Editor editor, String label, String command) {
+        final String key = editor != null ? keyText(editor, command) : "";
+        return key.isEmpty() ? label : label + " (" + key + ")";
     }
 }
