@@ -21,6 +21,8 @@
 ## Config
 - [x] XDG base directory layout (config/data/state/cache/runtime), see doc/filelocations.html
     - legacy `~/.j` still wins when present; `j --migrate-to-xdg` moves it
+- [x] move `~/backup` to live under j's XDG base somewhere
+    - [x] add mechanism to clean the backup directory (on startup? delete files older than 30/60/90 days?)
 - [ ] drop the `~/.j` fallback once users have had time to migrate
 - [ ] sessions
     - cli option to list avilable sessions
@@ -31,9 +33,11 @@
     - [x] find project root based on vcs dir (.git, .svn)
         - `projectRoot`, then outermost `.j-project` dir, then VCS root; see doc/navigation.html
     - [x] project with sub-repos: a `.j-project` dir above them
-    - [ ] session & settings stored in `.j-project`
     - [x] find in files supports (defaults?) to searching from project root
     - [x] ctrl-p/fuzzy-find matches files from project root
+    - [ ] session & settings stored in `.j-project`
+        - e.g., project level settings: `ClojureMode.jackInCommand` and `clojure-launch-targets` stored as `<project-dir>|command`
+        - project-level jdk setting
 
 
 ## Build
@@ -104,8 +108,9 @@
 - [ ] draw vertical indentation line
 - [ ] typing in sidebar highlights matches
 - [ ] typing in buffst list hightlights matches
-- [ ] visual tabs
-    - change setting to `visualWhitespace` similar to nvim `listchars` setting
+- [x] visual whitespace
+    - add `showWhitespace` setting and command (alias `visibleTabs` to it)
+    - add `whitespaceStyle` setting similar to nvim `listchars` setting
     - with a comma separated list of values: `tabs,space,eol,trail`
 
 - [ ] bug: after maximizing window, toolbar disappeared? not sure what happened
@@ -151,6 +156,20 @@
 
 
 ## Editor/Syntax
+- [ ] spelling
+- [ ] diagnostics framework/api
+    - from built-in tools, external linters, LSP, etc.
+    - api for creating diagnostics, severity levels, location (file/start-line/end-line/start-col/end-col), optional code, optional namespace, message, hints, map of user-data, ...
+    - api for reading diagnostics
+    - display in buffer, list of all diagnostics (like the search results and compiler buffer)
+    - keymap
+    - formatting
+    - virtual text
+    - floating popup
+    - gutter signs, scrollbar marks
+- [ ] incremental parsing for formatting / tags
+    - don't invalidate the entire tag symbol list as the user is entering text; the sidebar symbol tree disappears if an invalid/incomplete form is being entered.
+- [ ] soft wrapping
 - [ ] add treesitter support, fallback to regex based syntax highlighting
     - update regex based syntax for modern versions of java
         - bug in java tokenizer: Editor.java, line 175 is tagged as a `View` method:
@@ -182,6 +201,10 @@
     - Deferred: this is a well-formedness diagnostic, not reference highlighting. The
         current feature leaves `<` as value content (neutral), per the "neutral over
         confidently wrong" rule. Needs a separate well-formedness-checking pass.
+- [ ] highlight TODO/FIXME/XXX/NOTE/INFO/etc... comments
+    - dev-docs/TODO-NOTES.md
+    - add marks for these in the scrollbar
+    - command to do a search for all TODOs in the file/directory/project
 
 
 ## Search
@@ -192,6 +215,7 @@
 - [ ] ability to mark or ignore (exclude or delete?) search results
     - then do... *something* with marked results?
     - `:cnext` and `:cprev` would ignore the deleted results
+- [ ] ripgrep
 
 
 ## Syntaxes/Modes
@@ -200,6 +224,7 @@
     - [x] annotations (`@Override`) should be colored
     - [x] auto-fold copyright block and import blocks 
     - (markdown in javadoc comments tracked under nested syntaxes)
+    - [ ] after generic type, auto-insert closing '>' after typing '<', e.g. "Map<" should insert ">" and leave the cursor between the pair.
 - [/] markdown
     - [x] codeblocks italic
     - [x] headings bright blue
@@ -215,13 +240,20 @@
     - [x] `---` horizontal rule draws thin line all the way across
     - [x] h1, h2 headers draw light underline all the way across
     - [x] strike-through format
+    - [ ] ux: wrap of a bulleted list item line should indent lines under the list item marker
+    - [ ] ux: delete after newline of todo deletes both the auto-inserted todo checkbox and the list-item dash. i'd like to just delete the checkbox first, then delete again removes the list-item dash.
 - [ ] directory
     - [ ] show inline image thumbnails
-- [ ] xml
+- [/] xml
     - [x] fix attribute indentation
     - [x] fix Ctrl-E 'xmlInsertMatchingEndTag' mapping shadowing Ctrl-E switch buffer popup
     - [x] close element when typing '/'. e.g. typing "<foo a='b' /" should insert the closing ">".
+    - [ ] renaming a start-tag should update the end-tag if possible
 - [ ] new modes
+    - [ ] xml sub-languages? with tags, completion and stuff
+        - ant
+        - xsd
+        - custom languages ("config-fu")
     - [ ] Nix
     - [ ] Yaml
     - [ ] KDL - https://kdl.dev/
@@ -252,13 +284,15 @@
 - [ ] factor out a "j-api" the extensions can compile against?
 - [ ] rss reader
 - [ ] calender
-- [ ] fun: snake, tetris, solitare, ...
+- [/] fun:
+    - [ ] snake, tetris, solitare, ...
+    - [x] minesweeper, sudoku
 - [ ] matrix/slack client - ement.el
+- [ ] monodraw-like designer
 
 
 ## REPL/Shell
-- [ ] terminal
-- [ ] replace terminal with whatever intellij is using?
+- [ ] replace terminal with whatever intellij is using? ghostty
 - [ ] nrepl
 - [ ] jshell for java
 
@@ -268,6 +302,7 @@
     - herdr
     - [DreamCoder](https://www.dreamcoder.ai/)
     - [dirge](https://github.com/dirge-code/dirge)
+- [ ] tool to annotate diffs/changes and export/send to an agent
 
 
 ## Version Control
