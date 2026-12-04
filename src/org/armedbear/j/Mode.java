@@ -485,7 +485,15 @@ public interface Mode extends Folds {
         return PairTable.forPairs(getPairs());
     }
 
-    /** Literal characters that look like delimiters must not trigger delete-both or Enter expansion. */
+    /** Left boundary for an opener. By default only symmetric pairs are inhibited after a word or themselves. */
+    default boolean canPairAfter(Buffer buffer, Position dot, char opener) {
+        if (dot.getOffset() <= 0 || dot.getOffset() > dot.getLine().length() || getPairTable().closerFor(opener) != opener)
+            return true;
+        char left = dot.getLine().charAt(dot.getOffset() - 1);
+        return left == 0 || left != opener && !isIdentifierPart(left);
+    }
+
+    /** Only real delimiters can be typed over, deleted as a pair or expanded on Enter. */
     default boolean isPairDelimiter(Buffer buffer, Line line, int offset, char delimiter) {
         return true;
     }

@@ -397,21 +397,16 @@ public final class ClojureReplCommands {
 
     /** Ctrl-J: always a local newline, never a submit. */
     static void newline(Editor editor, ClojureReplBuffer repl) {
+        if (repl.inputMode() == ClojureReplBuffer.InputMode.CODE) {
+            // The shared coordinator: a split indented through the mode's
+            // prompt-aware scope, or the opted-in empty-pair expansion.
+            org.armedbear.j.EditCommands.newlineAndIndent(editor);
+            return;
+        }
+        // Raw stdin: a literal newline, no indentation.
         repl.withWriteLock(() -> {
-            if (!editor.checkEditAllowed())
-                return;
-            Line previous = editor.getDotLine();
-            javax.swing.undo.CompoundEdit edit = editor.beginCompoundEdit();
-            try {
+            if (editor.checkEditAllowed())
                 org.armedbear.j.EditCommands.newline(editor);
-                repl.rebuildSourceView();
-                if (repl.inputMode() == ClojureReplBuffer.InputMode.CODE
-                        && editor.getDotLine() != previous)
-                    tab(editor, repl);
-            }
-            finally {
-                editor.endCompoundEdit(edit);
-            }
         });
     }
 

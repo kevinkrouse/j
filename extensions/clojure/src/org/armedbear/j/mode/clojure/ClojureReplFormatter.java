@@ -19,6 +19,7 @@
  */
 package org.armedbear.j.mode.clojure;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.armedbear.j.FormatTable;
@@ -136,34 +137,44 @@ public final class ClojureReplFormatter extends Formatter {
         };
     }
 
+    /** Transcript lines and raw stdin are never code, for pairing and its balance scans alike. */
+    @Override
+    public boolean isPairingOpaqueLine(Line line) {
+        return repl.inputMode() != org.armedbear.j.extension.clojure.ClojureReplBuffer.InputMode.CODE
+                || repl.sourceLineIndexOf(line) < 0;
+    }
+
     @Override
     public Optional<LexicalContext> lexicalContextAt(Line line, int offset) {
         int sourceLine = repl.sourceLineIndexOf(line);
         if (sourceLine < 0)
             return Optional.of(LexicalContext.OPAQUE);
-        int state = repl.sourceView() != null ? repl.sourceView().lineState(sourceLine) : 0;
-        int textOffset = sourceLine == 0 ? Math.max(0, offset - repl.promptOrigin()) : offset;
         String text = line.getText();
-        if (sourceLine == 0) {
-            int origin = repl.promptOrigin();
-            text = text.substring(Math.min(origin, text.length()));
-        }
-        return Optional.of(ClojureLineScanner.contextAt(text, state, textOffset));
+        int origin = sourceLine == 0 ? Math.min(repl.promptOrigin(), text.length()) : 0;
+        // The prompt is protected text, not the start of the code.
+        if (offset < origin)
+            return Optional.of(LexicalContext.OPAQUE);
+        int state = repl.sourceView() != null ? repl.sourceView().lineState(sourceLine) : 0;
+        return Optional.of(ClojureLineScanner.contextAt(text.substring(origin), state, offset - origin));
     }
 
+    /** Indexed by physical offset, as the core's scans read it, with the prompt prefix OPAQUE. */
     @Override
     public Optional<LexicalContext[]> lexicalContexts(Line line, int end) {
         int sourceLine = repl.sourceLineIndexOf(line);
         if (sourceLine < 0)
             return Optional.empty();
-        int state = repl.sourceView() != null ? repl.sourceView().lineState(sourceLine) : 0;
         String text = line.getText();
-        if (sourceLine == 0) {
-            int origin = repl.promptOrigin();
-            text = text.substring(Math.min(origin, text.length()));
-            end = Math.max(0, end - origin);
-        }
-        return Optional.of(ClojureLineScanner.contexts(text, state, end));
+        int origin = sourceLine == 0 ? Math.min(repl.promptOrigin(), text.length()) : 0;
+        int state = repl.sourceView() != null ? repl.sourceView().lineState(sourceLine) : 0;
+        LexicalContext[] code = ClojureLineScanner.contexts(text.substring(origin), state, Math.max(0, end - origin));
+        if (origin == 0)
+            return Optional.of(code);
+        LexicalContext[] contexts = new LexicalContext[end + 1];
+        Arrays.fill(contexts, 0, Math.min(origin, end + 1), LexicalContext.OPAQUE);
+        if (end >= origin)
+            System.arraycopy(code, 0, contexts, origin, end - origin + 1);
+        return Optional.of(contexts);
     }
 
     @Override

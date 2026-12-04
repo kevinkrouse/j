@@ -68,10 +68,16 @@ literal rather than exposing its parenthesis. Partial-token selection endpoints
 expand on deletion, with one undo step. Nonempty column-selection deletion and
 replacement are refused; unavailable reader context also refuses deletion.
 <p>
-<a href="commands.html#insertParentheses">insertParentheses</a> wraps a
+Typing an opener or quote with a selection, or running
+<a href="commands.html#insertParentheses">insertParentheses</a>, wraps the
 selection only when its reader and surrounding collection boundaries permit
 it, preserving selection direction and one-step undo. Comment and string-body
-selections follow their literal boundaries. Automatic electric pairing remains
-disabled; delimiter matching and rainbow highlighting are available.
+selections follow their literal boundaries.
+<p>
+Typed pairs follow the same <a href="mode-clojure.html#pairs">reader rules</a>
+as Clojure mode, including tagged values such as <code>#inst"</code>. Enter
+between an empty pair is an ordinary split unless
+<code>EdnMode.electricPairs.openLine=true</code>. Delimiter matching and
+rainbow highlighting are available.
 </body>
 </html>

@@ -1072,6 +1072,12 @@ a line between the two, with the closer on the line below at the outer
 indent. A symmetric delimiter such as a quote does not expand; Enter inside
 it is a plain split.
 <p>
+Clojure, EDN and the Clojure REPL default this to false, so Enter there is an
+ordinary split; turn it on per mode with
+<code>ClojureMode.electricPairs.openLine=true</code>,
+<code>EdnMode.electricPairs.openLine=true</code> or
+<code>ClojureReplMode.electricPairs.openLine=true</code>.
+<p>
 <b>Default value:</b> true
 </dl>
 

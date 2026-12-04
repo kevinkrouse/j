@@ -54,7 +54,8 @@ public class EdnModeTest {
             assertFalse(mode.supportsCompletions());
             assertNull(mode.getCompletionRequest(h.editor()));
             assertEquals("data", mode.getIdentifier(h.editor().getDot().getLine(), 7));
-            assertEquals("", mode.getPairs());
+            assertEquals("()[]{}\"\"", mode.getPairs());
+            assertFalse(h.buffer().getBooleanProperty(Property.ELECTRIC_PAIRS_OPEN_LINE));
         }
         finally { h.close(); }
     }

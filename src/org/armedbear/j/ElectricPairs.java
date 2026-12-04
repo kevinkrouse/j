@@ -91,14 +91,14 @@ public final class ElectricPairs {
         if (operation == Operation.ENTER)
             return decideEnter(mode, buffer, dot, hasSelection);
         PairTable table = mode.getPairTable();
-        if (hasSelection) {
-            PairTable.Pair wrapped = table.pairFor(c);
-            return wrapped != null ? Decision.of(Action.WRAP, wrapped) : Decision.plain();
-        }
+        PairTable.Pair pair = table.pairFor(c);
+        if (pair == null)
+            return Decision.plain();
+        if (hasSelection)
+            return Decision.of(Action.WRAP, pair);
         Line line = dot.getLine();
         int offset = dot.getOffset();
-        PairTable.Pair pair = table.pairFor(c);
-        boolean symmetric = pair != null && pair.opener() == pair.closer();
+        boolean symmetric = pair.opener() == pair.closer();
         // An escaped quote is literal: it neither steps over the closer
         // nor opens a pair. Only a symmetric delimiter is a quote.
         if (symmetric && oddEscapeRunBefore(mode, line, offset))
@@ -108,23 +108,17 @@ public final class ElectricPairs {
         // must not skip it.
         if (buffer.getBooleanProperty(Property.ELECTRIC_PAIRS_TYPE_OVER)
                 && table.isCloser(c)
-                && charAt(line, offset) == c)
+                && charAt(line, offset) == c
+                && mode.isPairDelimiter(buffer, line, offset, c))
             return Decision.typeOver();
         if (mode.lexicalContext(buffer, dot) != LexicalContext.NEUTRAL)
             return Decision.plain();
         final boolean balance = buffer.getBooleanProperty(Property.ELECTRIC_PAIRS_BALANCE);
         if (table.isOpener(c)) {
-            char before = charBefore(line, offset);
             char at = charAt(line, offset);
-            // Only symmetric delimiters are inhibited after a word or
-            // themselves; brackets after identifiers (foo(, int[) and
-            // nested openers (( still pair. The 0 sentinel is skipped:
-            // isIdentifierPart can count it as a word character.
-            if (symmetric && before != 0 && (mode.isIdentifierPart(before) || before == c))
+            if ((at != 0 && mode.isIdentifierPart(at)) || !mode.canPairAfter(buffer, dot, c))
                 return Decision.plain();
-            if (at != 0 && mode.isIdentifierPart(at))
-                return Decision.plain();
-            if (balance) {
+            if (balance && offset < line.length()) {
                 // A closer waits only if it pops the prefix's unmatched-openers
                 // seed to zero: in foo(bar|) the ) belongs to foo's (, so the
                 // new ( generates its own closer.
@@ -293,13 +287,25 @@ public final class ElectricPairs {
         Line l = line;
         int i = offset;
         while (l != null) {
+            // Nothing on a pairing-opaque line counts (a REPL transcript,
+            // disabled code), so skip it whole for one step rather than
+            // spending the budget on characters it can never count.
+            if (l != line && buffer.getFormatter().isPairingOpaqueLine(l)) {
+                if (++steps[0] > budget)
+                    return balance;
+                l = l.previous();
+                i = l == null ? 0 : l.length();
+                continue;
+            }
             if (i > l.length())
                 i = l.length();
             // Bound the whole-line classification before requesting it:
             // a huge line would otherwise allocate an array larger than
-            // the keystroke may touch.
-            if (steps[0] + i > budget)
+            // the keystroke may touch. That is an overflow like any other.
+            if (steps[0] + i > budget) {
+                steps[0] = budget + 1;
                 return balance;
+            }
             final Optional<LexicalContext[]> bulk =
                     i == 0 ? Optional.empty() : mode.lexicalContexts(buffer, l, i);
             if (bulk.isPresent())

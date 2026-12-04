@@ -99,6 +99,8 @@ public final class SexpCommands {
     }
 
     static boolean wrapSelection(Editor editor, char opener, char closer) {
+        if (!editor.getBuffer().getEditInputPolicy().allowsAssists())
+            return false;
         StructuralEditing backend = editor.getMode().getStructuralEditing();
         return backend.supports(WRAP_SELECTION) && backend.wrapSelection(editor, opener, closer);
     }

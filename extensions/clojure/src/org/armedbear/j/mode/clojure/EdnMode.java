@@ -28,6 +28,8 @@ public final class EdnMode extends AbstractMode implements Mode {
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
         setProperty(Property.RAINBOW_DELIMITERS, true);
+        // Enter between empty delimiters is an ordinary split unless the user opts in.
+        setProperty(Property.ELECTRIC_PAIRS_OPEN_LINE, false);
     }
 
     public static EdnMode create(int id) {
@@ -52,6 +54,17 @@ public final class EdnMode extends AbstractMode implements Mode {
     @Override
     public boolean isPairDelimiter(Buffer buffer, Line line, int offset, char delimiter) {
         return ClojureStructuralEditing.delimiter(buffer, line, offset, delimiter);
+    }
+
+    /** As in Clojure mode, an opener or quote after a symbol starts a new form. */
+    @Override
+    public boolean canPairAfter(Buffer buffer, Position dot, char opener) {
+        return true;
+    }
+
+    @Override
+    public boolean electricOverride(Editor editor, char c) {
+        return ClojureStructuralEditing.insertCharacterLiteral(editor, c);
     }
 
     @Override
@@ -140,11 +153,6 @@ public final class EdnMode extends AbstractMode implements Mode {
     @Override
     public boolean isInComment(Buffer buffer, Position pos) {
         return lexicalContextAt(buffer, pos) == LexicalContext.COMMENT;
-    }
-
-    @Override
-    public String getPairs() {
-        return "";
     }
 
     @Override

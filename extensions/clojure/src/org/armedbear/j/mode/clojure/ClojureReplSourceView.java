@@ -257,7 +257,34 @@ public final class ClojureReplSourceView {
             return leading(lines.get(sourceLine));
         int leading = leading(lines.get(sourceLine));
         int sourceOffset = sourceOffset(sourceLine, leading);
+        // As in files: a line of closers below the opener's next line lines
+        // up with the opener, as an opted-in pair expansion leaves it.
+        ClojureForm closed = closedByCloserLine(sourceOffset, sourceOffset - leading + lines.get(sourceLine).length());
+        if (closed != null && tokenLines[closed.open().index()] < sourceLine - 1)
+            return tokenColumns[closed.open().index()];
         return model.indentation(form, sourceOffset, this::displayColumn);
+    }
+
+    /** The form closed by the first token of a line holding only closers and trivia, else null. */
+    private ClojureForm closedByCloserLine(int start, int end) {
+        ClojureToken at = index.tokenAt(start);
+        if (at == null)
+            return null;
+        List<ClojureToken> tokens = index.tokens();
+        ClojureToken first = null;
+        for (int i = at.index(); i < tokens.size() && tokens.get(i).start() < end; i++) {
+            ClojureToken token = tokens.get(i);
+            if (token.role().isTrivia())
+                continue;
+            if (token.role() != ClojureTokenRole.CLOSE)
+                return null;
+            if (first == null)
+                first = token;
+        }
+        if (first == null)
+            return null;
+        ClojureForm form = index.formAt(first.start());
+        return form != null && form.close() == first && form.open() != null ? form : null;
     }
 
     /** The display column of a token, by token index. */

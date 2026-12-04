@@ -1180,23 +1180,6 @@ public class ClojureReplBufferTest {
     }
 
     @Test
-    void codeInputDoesNotEnableTypedPairsBeforePhase1p() {
-        ClojureReplBuffer repl = newRepl();
-        EditorHarness h = EditorHarness.create();
-        try {
-            h.showBuffer(repl);
-            repl.setProperty(Property.ELECTRIC_PAIRS, true);
-            repl.showPrompt("user");
-            h.editor().setDot(repl.promptLine(), repl.promptOrigin());
-            h.keys("(");
-            assertEquals("(", repl.currentInputSource());
-        } finally {
-            h.close();
-            repl.dispose();
-        }
-    }
-
-    @Test
     void refusedProgrammaticRangeKeepsCaretInEditableInput() {
         ClojureReplBuffer repl = newRepl();
         EditorHarness h = EditorHarness.create();

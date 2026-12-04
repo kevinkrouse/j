@@ -28,11 +28,11 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 3 | 3 — nREPL client and REPL buffer | Accepted — slices 1–4 and phase-level pair complete | Protected interactive REPL input, reader-backed matching, raw stdin and tooling-input cancellation, exact region/defn/last-form/file selection with captured context, the per-session dialect classification/invalidation gate and verify/declaration commands. The phase-level pair found ten P2 gaps (out-of-project directory association, unknown-namespace prompt, tracing preferences, REPL region indent and Vim `o`, Enter matrix and menu item, ABCL coexistence tests, transcript-flag/undo/history matrices, multi-project isolation); all repaired and re-reviewed. The extension suite passes 1,677/1,677 and core 3,322/3,322. |
 | 4 | 4a — namespace awareness and explicit initialization | Accepted — slices 1–4 and phase-level review complete | Pinned real nREPL verifies bootstrap, scoped eval, persistent switching, stdin/EOF and late output. Phase review also repaired namespace capture, load evidence, foreground interrupt selection and reconnect routing. |
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Accepted — slices 1–5 and phase-level pair complete | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Macroexpand-1/Macroexpand show an expansion read-only without evaluating it; Inspect Region and Inspect Last Result open CIDER's inspector on the user session, navigable with Enter, Backspace and `n`/`p`. |
-| 6 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
-| 7 | 2 — structural editing | Not started | Requires Phase 1. |
-| 8 | 1p — Clojure typed-pair integration | Not started | Requires 0 and 1; enable pairs together with all safety policies. |
-| 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 | Independent | 0 — shared electric pairs | Existing core implementation | Tracked separately in `ELECTRIC-PAIRS.md`; Clojure integration remains 1p. |
+| 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
+| 7 | 4b — jack-in, reload and test runner | Not started | Requires 3 and 4a. |
+| 8 | 2 — structural editing | Not started | Requires Phase 1. |
+| 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 
 ### Review record
 
@@ -1108,6 +1108,41 @@ merely narrate the code, restate names or duplicate nearby documentation.
   it proposed. Suites: core
   3,471 plus 11 real-server tests; Clojure extension 1,885; every other
   extension passes.
+- **1p — typed-pair integration; accepted:** core gains
+  `Mode.canPairAfter` (default: a quote never pairs after a word or
+  another quote) and `Mode.isPairDelimiter`, now also gating type-over.
+  Research (clojure-mode, paredit, smartparens, electric-pair-mode, CIDER,
+  Cursive) found no Clojure tool that refuses an opener after a symbol, so
+  by the user's decision Clojure, EDN and the REPL always allow it and the
+  reader-prefix policy class was deleted. Typed `\(`/`\)` insert literally,
+  never typing over; Backspace/Delete remove a whole character token;
+  delete-both and Enter expansion need real delimiter tokens; typed
+  selections use the reader wrapping policy, including comment and
+  docstring bodies. `electricPairs.openLine` defaults false in
+  `ClojureMode`, `EdnMode` and `ClojureReplMode`; the opt-in layout puts the
+  closer at the opener's column, and a closer-only line below the opener's
+  next line now indents that way in the REPL too, as in files. The REPL
+  enables pairs only in live CODE input: its formatter reports transcript
+  and prompt OPAQUE and indexes bulk contexts by physical offset, Ctrl-J and
+  local Enter go through the shared `newlineAndIndent`, and structural
+  editing exposes deletion and wrapping only. Round 1 repaired the balance
+  scan spending its budget on a long transcript (opaque lines now cost one
+  step) and a pre-existing truncated-seed bug (a line-start overflow now
+  falls back to generating the closer), and made raw-stdin
+  `insertParentheses` wrap plainly. Round 2 found no P1/P2. Round 3
+  accepted both halves; its coverage notes added typed comment/docstring
+  wrapping, REPL backward wrap, forward literal Delete and Enter after `\(`.
+  Recorded P3s: Scheme type-over now consults its structural forms (an
+  O(buffer) rebuild per closer keystroke, and no type-over inside Scheme
+  comments or `#\)`); the literal path skips auto-wrap at the wrap column;
+  REPL Ctrl-J refuses column selections like `newlineAndIndent`; empty
+  lines cost nothing in the balance walk (pre-existing); REPL
+  `sourceLineIndexOf` walks the input, so a balance walk over thousands of
+  input lines is quadratic. Verification: Xvfb drives in simple and Vim
+  modes against a live nREPL (file prefixes, literals, `bad?()`, opt-in
+  expansion in files and the REPL, a paired REPL form submitted and
+  evaluated). Suites: core 3,472 plus 11 real-server tests; Clojure
+  extension 1,961; every other extension passes.
 
 
 ### Phase 1 work slices
@@ -1344,7 +1379,7 @@ was built with exactly this in mind.
 Three gaps worth naming before the phases:
 
 1. **Finish typed-pair integration.** Accept the core behavior from
-   `ELECTRIC-PAIRS.md` and test Clojure's character/prefix exceptions.
+   `ELECTRIC-PAIRS.md` and test Clojure's character-literal exceptions.
    Structural commands remain independently implementable.
 2. **No nREPL client anywhere.** The `LanguageClient` SPI has one
    implementation (embedded ABCL) and it is in-process, not socket, not
@@ -1874,20 +1909,19 @@ characters; typing a literal closer before the same existing closer
 must insert it rather than move the caret over it. Preserve the usual
 undo and live/replay contract.
 
-Keep `?`, `:`, etc. in symbol/keyword identifier rules. Add a contextual
-opener-left-boundary predicate to the core pairing decision (proposed
-`Mode.canPairAfter(Buffer, Position, char)`, with the existing word guard
-as its default). Use reader-prefix tokens, including valid prefix chains,
-to recognize `#(`, `#{`, `#"`, `#?(`, `#?@(`, `#:ns{`, `#::{`,
-`#::alias{`, `#_(`, `#_[`, `'(`, `'[` and `'{` and allow the opener
-there. Treat these as examples of valid reader-prefix chains, not an
-exhaustive character whitelist. Literal
-quote/backslash and comment contexts still take precedence. All other
-inhibition, right-boundary, balance,
-suppression and settings checks still apply. This narrowly bypasses the
-identifier-before guard; ordinary symbols ending in `?` or `:` do not
-gain the exception. Typed-pair integration requires the core hook, while
-reader/motion work remains independently buildable.
+Keep `?`, `:`, etc. in symbol/keyword identifier rules. Add an
+opener-left-boundary hook to the core pairing decision,
+`Mode.canPairAfter(Buffer, Position, char)`, whose default keeps core's
+guard against pairing a quote after a word or another quote (prose:
+`don't`, `5"`). Clojure, EDN and the REPL override it to always allow:
+an opener or quote after a symbol, number, string or reader prefix starts
+a new form, so `ready?(`, `#"`, `#?(` and `#inst"` all pair. This matches
+smartparens, electric-pair-mode and Cursive; paredit also pairs there,
+adding a space after a symbol. Literal quote/backslash and comment
+contexts still take precedence, and all other right-boundary, balance,
+suppression and settings checks still apply. Typed-pair integration
+requires the core hook, while reader/motion work remains independently
+buildable.
 
 An empty structural pair must also have a real opening delimiter:
 NEUTRAL at the caret alone is insufficient. For Backspace delete-both
@@ -3392,7 +3426,7 @@ lookup, if completion integration takes longer.
 7. Phase 6, only with save-triggered diagnostics: independent,
    closeable after-save subscriptions alongside existing ABCL hooks.
 8. Typed-pair integration: a contextual opener-left-boundary hook such
-   as `Mode.canPairAfter`, preserving the current default word guard.
+   as `Mode.canPairAfter`, preserving the current default quote guard.
    Include delimiter-role checks for Backspace/Enter and a mode selection
    wrapping policy for the WRAP branch. Clojure supplies reader/literal
    handling; do not weaken identifier rules or rely on a skipped override.

@@ -164,6 +164,15 @@ public class ElectricPairsTest {
     }
 
     @Test
+    public void scanOverflowOnAHugeLineGeneratesTheCloser() {
+        // The enclosing ( lies beyond a line too long to classify within
+        // the keystroke's budget. The seed is unknown, so the ) ahead is
+        // not trusted as free and the full pair is inserted.
+        Decision d = typeIn(JavaMode.getMode(), "(\n" + "x".repeat(150_000) + "\n|)", '(', false, false);
+        assertAction(INSERT_PAIR, d);
+    }
+
+    @Test
     public void stringCloserAheadDoesNotReserveAcrossLines() {
         // The ) ahead is inside a string on the previous line: not a
         // closer in code, so the new ( generates its own closer.

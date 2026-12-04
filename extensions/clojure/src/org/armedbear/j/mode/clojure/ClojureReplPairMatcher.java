@@ -58,7 +58,7 @@ final class ClojureReplPairMatcher implements PairMatcher {
         }
         if (other < 0)
             return null;
-        Position match = physicalPosition(repl, view, other);
+        Position match = physicalPosition(repl, other);
         if (match == null || (numLines > 0 && Math.abs(match.lineNumber() - pos.lineNumber()) > numLines))
             return null;
         return new Pair(new Delimiter(pos.copy(), 1), new Delimiter(match, 1));
@@ -114,7 +114,7 @@ final class ClojureReplPairMatcher implements PairMatcher {
         return depth;
     }
 
-    private static int sourceOffset(ClojureReplBuffer repl, ClojureReplSourceView view, Position pos) {
+    static int sourceOffset(ClojureReplBuffer repl, ClojureReplSourceView view, Position pos) {
         if (view == null)
             return -1;
         int line = repl.sourceLineIndexOf(pos.getLine());
@@ -126,13 +126,15 @@ final class ClojureReplPairMatcher implements PairMatcher {
         return view.sourceOffset(line, offset);
     }
 
-    private static Position physicalPosition(ClojureReplBuffer repl, ClojureReplSourceView view, int offset) {
-        Line line = repl.promptLine();
-        for (int i = 0; i < view.lineCount() && line != null; i++, line = line.next()) {
-            int length = view.line(i).length();
+    /** Use current line lengths: wrapping maps the new selection after replacing the old text. */
+    static Position physicalPosition(ClojureReplBuffer repl, int offset) {
+        int origin = repl.promptOrigin();
+        for (Line line = repl.promptLine(); line != null; line = line.next()) {
+            int length = line.length() - origin;
             if (offset <= length)
-                return new Position(line, offset + (i == 0 ? repl.promptOrigin() : 0));
+                return new Position(line, offset + origin);
             offset -= length + 1;
+            origin = 0;
         }
         return null;
     }

@@ -9,6 +9,7 @@ import org.armedbear.j.Line;
 import org.armedbear.j.Position;
 import org.armedbear.j.SimpleEdit;
 import org.armedbear.j.StructuralEditing;
+import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 
 final class ClojureStructuralEditing implements StructuralEditing {
     static final ClojureStructuralEditing INSTANCE = new ClojureStructuralEditing();
@@ -30,6 +31,49 @@ final class ClojureStructuralEditing implements StructuralEditing {
         return snapshot != null && snapshot.buffer() == buffer && snapshot.isCurrent() ? snapshot : null;
     }
 
+    /** Offsets in the reader start at the prompt boundary, never at the start of the transcript. */
+    private record Source(Buffer buffer, ClojureIndex index, ClojureIndexProvider.Snapshot file,
+                          ClojureReplSourceView input) {
+        static Source capture(Buffer buffer) {
+            if (buffer instanceof ClojureReplBuffer repl) {
+                if (!repl.hasLiveInput() || repl.inputMode() != ClojureReplBuffer.InputMode.CODE)
+                    return null;
+                var view = repl.sourceView();
+                return view == null ? null : new Source(buffer, view.index(), null, view);
+            }
+            var file = snapshot(buffer);
+            return file == null ? null : new Source(buffer, file.index(), file, null);
+        }
+
+        boolean isCurrent() {
+            return file != null ? file.isCurrent() : ((ClojureReplBuffer) buffer).sourceView() == input;
+        }
+
+        int offset(Position pos) {
+            return input == null ? buffer.getAbsoluteOffset(pos)
+                    : ClojureReplPairMatcher.sourceOffset((ClojureReplBuffer) buffer, input, pos);
+        }
+
+        Position position(int offset) {
+            return input == null ? buffer.getPosition(offset)
+                    : ClojureReplPairMatcher.physicalPosition((ClojureReplBuffer) buffer, offset);
+        }
+    }
+
+    static boolean insertCharacterLiteral(Editor editor, char c) {
+        Position dot = editor.getDot();
+        if ("()[]{}\"".indexOf(c) < 0 || dot.getOffset() == 0 || dot.getOffset() > dot.getLine().length()
+                || dot.getLine().charAt(dot.getOffset() - 1) != '\\')
+            return false;
+        Source source = Source.capture(editor.getBuffer());
+        int at = source == null ? -1 : source.offset(dot);
+        ClojureToken token = at <= 0 ? null : source.index().tokenAt(at - 1);
+        if (token == null || token.role() != ClojureTokenRole.CHARACTER || token.start() != at - 1)
+            return false;
+        editor.insertChar(c);
+        return true;
+    }
+
     @Override
     public Position move(Buffer buffer, Position position, Operation operation) {
         ClojureIndexProvider.Snapshot snapshot = snapshot(buffer);
@@ -47,18 +91,19 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return false;
         if (mark != null && editor.isColumnSelection())
             return refuse(editor, "Character-safe deletion does not support column selections");
-        ClojureIndexProvider.Snapshot snapshot = snapshot(buffer);
+        Source snapshot = Source.capture(buffer);
         if (snapshot == null)
             return refuse(editor, "Reader context is unavailable; deletion refused");
         ClojureIndex index = snapshot.index();
-        int caret = buffer.getAbsoluteOffset(editor.getDot());
+        int caret = snapshot.offset(editor.getDot());
+        // Outside the REPL's live input: the core path applies the edit policy.
         if (caret < 0)
-            return refuse(editor, "Caret is outside the reader snapshot");
+            return false;
         int begin, end;
         if (mark != null) {
-            int anchor = buffer.getAbsoluteOffset(mark);
+            int anchor = snapshot.offset(mark);
             if (anchor < 0)
-                return refuse(editor, "Selection is outside the reader snapshot");
+                return false;
             begin = Math.min(anchor, caret);
             end = Math.max(anchor, caret);
             ClojureToken first = index.tokenAt(begin), last = index.tokenAt(end);
@@ -82,7 +127,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
         CompoundEdit compound = editor.beginCompoundEdit();
         try {
             editor.addUndo(SimpleEdit.MOVE);
-            editor.deleteRegion(buffer.getPosition(begin), buffer.getPosition(end));
+            editor.deleteRegion(snapshot.position(begin), snapshot.position(end));
         }
         finally { editor.endCompoundEdit(compound); }
         return true;
@@ -99,10 +144,10 @@ final class ClojureStructuralEditing implements StructuralEditing {
         if (editor.getMark() == null || editor.isColumnSelection())
             return refuse(editor, "Wrapping requires a non-column selection");
         Buffer buffer = editor.getBuffer();
-        ClojureIndexProvider.Snapshot snapshot = snapshot(buffer);
+        Source snapshot = Source.capture(buffer);
         if (snapshot == null)
             return refuse(editor, "Reader context is unavailable; wrapping refused");
-        int caret = buffer.getAbsoluteOffset(editor.getDot()), anchor = buffer.getAbsoluteOffset(editor.getMark());
+        int caret = snapshot.offset(editor.getDot()), anchor = snapshot.offset(editor.getMark());
         int begin = Math.min(caret, anchor), end = Math.max(caret, anchor);
         ClojureWrapping.Result result = ClojureWrapping.prepare(snapshot.index(), begin, end, opener, closer);
         if (result == null || !snapshot.isCurrent())
@@ -111,12 +156,12 @@ final class ClojureStructuralEditing implements StructuralEditing {
         CompoundEdit compound = editor.beginCompoundEdit();
         try {
             editor.addUndo(SimpleEdit.MOVE);
-            editor.deleteRegion(buffer.getPosition(begin), buffer.getPosition(end));
+            editor.deleteRegion(snapshot.position(begin), snapshot.position(end));
             editor.insertString(result.text());
             int contentBegin = begin + result.prefixLength(), contentEnd = contentBegin + result.contentLength();
-            editor.getDot().moveTo(buffer.getPosition(forward ? contentEnd : contentBegin));
+            editor.getDot().moveTo(snapshot.position(forward ? contentEnd : contentBegin));
             editor.setMarkAtDot();
-            editor.getMark().moveTo(buffer.getPosition(forward ? contentBegin : contentEnd));
+            editor.getMark().moveTo(snapshot.position(forward ? contentBegin : contentEnd));
             editor.moveCaretToDotCol();
             editor.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
         }
@@ -135,15 +180,12 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return false;
         }
         try {
-            ClojureIndexProvider.Snapshot snapshot = snapshot(buffer);
+            Source snapshot = Source.capture(buffer);
             if (snapshot == null)
                 return false;
-            int absolute = offset;
-            for (Line current = buffer.getFirstLine(); current != line; current = current.next()) {
-                if (current == null)
-                    return false;
-                absolute += current.length() + 1;
-            }
+            int absolute = snapshot.offset(new Position(line, offset));
+            if (absolute < 0 || absolute >= snapshot.index().length())
+                return false;
             ClojureToken token = snapshot.index().tokenAt(absolute);
             if (token == null || snapshot.index().source().charAt(absolute) != delimiter)
                 return false;

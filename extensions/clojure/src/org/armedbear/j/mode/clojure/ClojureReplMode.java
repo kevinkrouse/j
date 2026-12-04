@@ -52,10 +52,13 @@ import org.armedbear.j.extension.clojure.ClojureReplCommands;
  * transcript presentation, applying the Clojure lexer and indentation to the
  * live input without interpreting transcript flags as Clojure parser flags.
  *
- * <p>Auto-pairing is disabled until the separate Phase 1p safety policies are
- * installed: the default pair table is overridden with an empty table, so a
- * typed closer is never auto-inserted. Bracket matching and rainbow depths
- * still work through the source-view-backed pair matcher.
+ * <p>Typed pairs work in live CODE input only, through the same delimiter-role,
+ * character-literal, wrapping and deletion policies as Clojure files; the
+ * shared {@link ClojureStructuralEditing} adapter maps every position through
+ * the source view, never reading transcript offsets as code. The formatter
+ * reports transcript and prompt text as OPAQUE, and raw stdin turns assists
+ * off, so neither ever pairs. Bracket matching and rainbow depths work
+ * through the source-view-backed pair matcher.
  */
 public final class ClojureReplMode extends AbstractMode implements Mode {
     public static final String NAME = "ClojureREPL";
@@ -71,6 +74,9 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
         setProperty(Property.RAINBOW_DELIMITERS, true);
+        // Enter between empty delimiters is an ordinary split unless the
+        // REPL opts in on its own; the file mode's property does not apply.
+        setProperty(Property.ELECTRIC_PAIRS_OPEN_LINE, false);
     }
 
     public static ClojureReplMode create(int id) {
@@ -199,13 +205,24 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     }
 
     @Override
-    public String getPairs() {
-        return "";
+    public PairMatcher getPairMatcher() {
+        return ClojureReplPairMatcher.INSTANCE;
     }
 
     @Override
-    public PairMatcher getPairMatcher() {
-        return ClojureReplPairMatcher.INSTANCE;
+    public boolean isPairDelimiter(Buffer buffer, Line line, int offset, char delimiter) {
+        return ClojureStructuralEditing.delimiter(buffer, line, offset, delimiter);
+    }
+
+    /** As in Clojure mode, an opener or quote after a symbol starts a new form. */
+    @Override
+    public boolean canPairAfter(Buffer buffer, Position dot, char opener) {
+        return true;
+    }
+
+    @Override
+    public boolean electricOverride(Editor editor, char c) {
+        return ClojureStructuralEditing.insertCharacterLiteral(editor, c);
     }
 
     @Override
@@ -298,14 +315,29 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
 
     @Override
     public StructuralEditing getStructuralEditing() {
-        // Pairing and structural editing are disabled until Phase 1p.
-        return new StructuralEditing() {
-            @Override
-            public boolean supports(Operation operation) {
-                return false;
-            }
-        };
+        return REPL_EDITING;
     }
+
+    /** Character-safe deletion and wrapping on the live input; sexp motions stay file-only until Phase 2. */
+    private static final StructuralEditing REPL_EDITING = new StructuralEditing() {
+        @Override
+        public boolean supports(Operation operation) {
+            return switch (operation) {
+                case DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION -> true;
+                default -> false;
+            };
+        }
+
+        @Override
+        public boolean delete(Editor editor, boolean backward) {
+            return ClojureStructuralEditing.INSTANCE.delete(editor, backward);
+        }
+
+        @Override
+        public boolean wrapSelection(Editor editor, char opener, char closer) {
+            return ClojureStructuralEditing.INSTANCE.wrapSelection(editor, opener, closer);
+        }
+    };
 
     @Override
     public String getCommentStart() {

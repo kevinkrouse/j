@@ -152,7 +152,6 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         setProperty(Property.SHOW_LINE_NUMBERS, false);
         setProperty(Property.HIGHLIGHT_MATCHING_BRACKET, false);
         setProperty(Property.AUTO_PASTE_LINES, false);
-        setProperty(Property.ELECTRIC_PAIRS, false);
         org.armedbear.j.mode.clojure.ClojureReplMode replMode =
                 org.armedbear.j.mode.clojure.ClojureReplMode.getMode();
         if (replMode != null)

@@ -188,7 +188,7 @@ public class ClojureStructuralEditingTest {
     }
 
     @Test
-    void actualDelimiterRolesProtectLiteralEnterWithoutEnablingAutomaticPairs() {
+    void actualDelimiterRolesProtectLiteralEnterAndPairOnlyRealOpeners() {
         EditorHarness h = clojure("(str \\()").cursor(0, 7);
         try {
             assertFalse(h.buffer().getMode().isPairDelimiter(h.buffer(), h.buffer().getFirstLine(), 6, '('));
@@ -198,7 +198,7 @@ public class ClojureStructuralEditingTest {
             h.editor().executeCommand("undo");
             h.assertText("(str \\()\n");
             h.text("").keys("(");
-            h.assertText("(\n");
+            h.assertText("()\n");
         }
         finally { h.close(); }
     }

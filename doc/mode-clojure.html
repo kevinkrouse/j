@@ -209,20 +209,42 @@ step. Zero-width selections delete nothing; column-selection deletion and
 replacement are currently refused. If reader context is unavailable, deletion
 is refused rather than guessing.
 
+<h3><a name="pairs">Typed Pairs</a></h3>
+<p>
+Typing <code>(</code>, <code>[</code>, <code>{</code> or <code>"</code> inserts
+its closer, typing a closer already under the caret steps over it, and
+Backspace in an empty pair removes both. As in paredit and smartparens, an
+opener or quote pairs wherever code can start a form, including right after a
+reader prefix (<code>#(</code>, <code>#"</code>, <code>#?(</code>,
+<code>#inst"</code>) or a symbol (<code>ready?(</code> becomes
+<code>ready?()</code>). Exceptions:
+<ul>
+<li>Character literals stay literal: <code>\(</code> inserts exactly those two
+characters, and typing <code>\)</code> before an existing <code>)</code>
+inserts it rather than stepping over.</li>
+<li>Nothing pairs inside strings or comments.</li>
+</ul>
+Enter between an empty pair is an ordinary split. Set
+<code>ClojureMode.electricPairs.openLine=true</code> to open an indented line
+between them instead, with the closer at the opener's column. The other
+<a href="preferences.html#electricPairs">electricPairs</a> preferences apply as
+in other modes.
+
 <h3><a name="wrapping">Selection Wrapping</a></h3>
 <p>
-Run <a href="commands.html#insertParentheses">insertParentheses</a> from the
-command finder to wrap selected code. The selection must contain complete,
+Typing an opener or quote with a selection, or running
+<a href="commands.html#insertParentheses">insertParentheses</a>, wraps the
+selected code. The selection must contain complete,
 balanced reader forms, and the result must remain valid in its surrounding
 collection, including map entry counts and reader-prefix operands. A partial
 <code>(foo</code> selection is refused; unrelated existing errors elsewhere do
-not block a valid wrap.
+not block a valid wrap. A typed quote encodes the selection as a string,
+escaping its quotes and backslashes.
 <p>
 Within one comment body, arbitrary text may be wrapped without crossing the
 comment marker or extent. Within one string/docstring, parentheses are literal
 content and selection endpoints must not split an escape. Wrapping preserves
-selection direction and is undone in one step. This does not enable automatic
-electric pairing or the planned structural editing commands.
+selection direction and is undone in one step.
 
 
 <h2><a name="sidebar">Sidebar and Delimiters</a></h2>
@@ -232,8 +254,7 @@ distinguish functions, variables and types by their defining form, not runtime
 values. Private Var badges reflect <code>defn-</code>, <code>deftest-</code> and
 statically known name metadata or definition attribute maps; computed metadata
 is not evaluated.
-Automatic electric pairing is currently disabled in Clojure mode; delimiter
-matching and rainbow highlighting remain available.
+Delimiter matching and rainbow highlighting are available.
 
 <h2><a name="repl">Interactive REPL</a></h2>
 <p>
@@ -252,8 +273,11 @@ stops after the prompt on the first input line.</li>
 <li>Ctrl K: kill from the caret to the end of the line. Ctrl W: kill
 whitespace immediately before the caret and the preceding whitespace-delimited
 word. Neither crosses a line or the prompt; killed text enters the kill ring.</li>
-<li>Enter: submit the input for evaluation.</li>
-<li>Ctrl Enter or Ctrl J: insert a newline for a multi-line form.</li>
+<li>Enter: submit the input when it is complete, the caret is at its end and
+nothing is selected; otherwise insert an indented newline, so Enter before a
+generated closer, as in <code>(defn f [x]|)</code>, starts a body line.</li>
+<li>Ctrl Enter or Ctrl J: always insert an indented newline (a literal one in
+raw stdin).</li>
 <li>Tab: reindent the current line from the reader context.</li>
 <li>Ctrl P / Ctrl N: recall the previous / next submitted input.</li>
 <li>Ctrl D: send end-of-input (EOF) when the input is empty.</li>
@@ -265,6 +289,12 @@ The corresponding shared commands are <code>replEnter</code>,
 <code>replNewline</code>, <code>replTab</code>, <code>replPreviousInput</code>,
 <code>replNextInput</code>, <code>replEof</code> and <code>replInterrupt</code>.
 Their behavior is selected by the active interpreter buffer.
+<p>
+<a href="#pairs">Typed pairs</a>, character literals, selection wrapping and
+empty-pair deletion work in the live input as in a Clojure file; the transcript
+and the prompt never pair. Enter between an empty pair splits it unless
+<code>ClojureReplMode.electricPairs.openLine=true</code>, a setting separate
+from Clojure mode's.
 <p>
 The prompt names the user session's current namespace as reported by the
 server, for example <code>user [clj]=&gt;</code>. Until the server reports one,

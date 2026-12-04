@@ -139,11 +139,10 @@ public class ClojureReplIndentTest {
             assertEquals("(let [x 1]\n" + spaces(origin + 2) + "(+ x 1))", repl.currentInputSource());
             assertSame(repl.promptLine().next(), editor.getDotLine());
             assertEquals(origin + 2, editor.getDotOffset(), "caret at the indentation");
-            // At the end of an incomplete form the empty line gets real
-            // whitespace (restrictCaret fills to the caret) at the target.
+            // A line of closers below the body lines up with the opener, as in files.
             editor.setDot(repl.lastLine(), repl.lastLine().length() - 1);
             editor.executeCommand("newlineAndIndent");
-            assertEquals("(let [x 1]\n" + spaces(origin + 2) + "(+ x 1)\n" + spaces(origin + 2) + ")",
+            assertEquals("(let [x 1]\n" + spaces(origin + 2) + "(+ x 1)\n" + spaces(origin) + ")",
                     repl.currentInputSource());
             assertTrue(repl.history().isEmpty());
         } finally {

@@ -26,8 +26,11 @@ in comments and strings).
 - `electric-pair-skip-whitespace`: a closer typed with only white space
   before the next closer skips over it.
 - `electric-pair-inhibit-predicate`, by default
-  `electric-pair-conservative-inhibit`: no pair after a character of word
-  syntax or the same delimiter, or before a word.
+  `electric-pair-default-inhibit`: with `electric-pair-preserve-balance`
+  (on) it inhibits only when pairing would unbalance the buffer; otherwise
+  `electric-pair-conservative-inhibit`, which skips the pair when the
+  same character is next, on the third of a repeated character, or before
+  a word. Neither inhibits after a word.
 - With a region, typing an opener or closer wraps the region in the pair.
 
 **nvim-autopairs.** Rules, each with conditions.
@@ -181,7 +184,8 @@ scan, and the modes that differ override with a literal:
 
 - `LispMode`: `"()[]\"\""` — no `'` (quotes in CL), no `{}` as a
   typed pair is fine but `'` must never pair.
-- `ClojureMode` (future): `"()[]{}\"\""` — `'` is quote/read-macro.
+- `ClojureMode`, `EdnMode` and `ClojureReplMode`: the default
+  `"()[]{}\"\""` — `'` is quote/read-macro and never pairs.
 - `MarkdownMode`: single backticks can use the generic pair action;
   emphasis runs and fences use the Markdown override described below,
   outside the flat pair table.
@@ -239,20 +243,24 @@ is what makes that work.
    under the caret, not `pair(c)`: `pair(c)` maps an opener to its
    closer, so typing `(` before `)` would wrongly skip the `)`, and
    a typed `)` has no `pair(c)` and could never type over. Require
-   the typed char to itself be a closer and to equal the char at dot.
-   A symmetric delimiter like `"` is in the closer set, so `"` at
-   dot on `"` steps over; `"` with a non-quote at dot fails this
-   rule and falls through to opener handling (rule 6).
+   the typed char to itself be a closer and to equal the char at dot,
+   and `mode.isPairDelimiter` to accept that char as a real delimiter
+   (default true; Clojure and Scheme refuse a character literal such as
+   `\)` or `#\)`). A symmetric delimiter like `"` is in the closer set,
+   so `"` at dot on `"` steps over; `"` with a non-quote at dot fails
+   this rule and falls through to opener handling (rule 6).
 5. **In string or comment**: `mode.lexicalContext(buffer, dot)` is
    STRING or COMMENT → PLAIN. This generalizes the
    `electricSemi` context-check pattern (ElectricCommands.java:72-76)
    and the nvim-autopairs `check_ts` rule. See "Lexical context"
    for the mode-coverage caveat and the empty-pair exception.
 6. **Opener typed** (`c` in the opener set):
-   - for symmetric delimiters only, the char before dot is a word
-     character or the same delimiter → PLAIN (`don't`, `5"`, `a"`).
-     Asymmetric openers can pair after identifiers: in Java,
-     `foo|` + `(` → `foo(|)` and `int|` + `[` → `int[|]`.
+   - `mode.canPairAfter(buffer, dot, c)` is false → PLAIN. By default
+     only symmetric delimiters are refused after a word character or
+     the same delimiter (`don't`, `5"`, `a"`). Asymmetric openers can
+     pair after identifiers: in Java, `foo|` + `(` → `foo(|)` and
+     `int|` + `[` → `int[|]`. Clojure, EDN and the Clojure REPL allow
+     every opener after any character, as paredit and smartparens do.
    - the char at dot is a word character → PLAIN (`(|foo` stays
      `(foo`).
    - balance: an unmatched closer of `pair(c)`'s kind later on the
