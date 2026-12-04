@@ -301,6 +301,27 @@ public class NreplSessionDialectTest {
     }
 
     @Test
+    void aRuntimeActionThatRunsNoCodeKeepsTheDeclaration() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = java.util.Set.of("clone", "describe", "eval", "close", "cider/refresh", "cider/refresh-clear");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.SWITCH_CAPABLE, EndpointSource.GENERIC, events));
+            try {
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                Request clear = session.runtimeAction("cider/refresh-clear", Map.of(), null, false);
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER), "clearing a reload tracker cannot switch the evaluator");
+                server.send(FakeNreplServer.reply(server.next("cider/refresh-clear"), Map.of("status", List.of("done"))));
+                result(clear);
+                Request refresh = session.runtimeAction("cider/refresh", Map.of(), null);
+                assertEquals(Dialect.UNKNOWN, session.dialect(Role.USER), "a reload runs code, so it invalidates");
+                server.send(FakeNreplServer.reply(server.next("cider/refresh"), Map.of("status", List.of("done"))));
+                result(refresh);
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
     void aCljsSignatureNeverOverridesACljsDeclaration() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer()) {
             NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC,

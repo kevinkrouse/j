@@ -485,7 +485,28 @@ reconnecting, and is remembered for the project and endpoint;
 <code>.shadow-cljs/nrepl.port</code> endpoint counts as switch-capable. The REPL
 prompt and each evaluation's status show the session's classified dialect, for
 example <code>user [clj]=&gt;</code>; results also appear in the project's REPL.
+
+<h3><a name="reload">Reloading Namespaces</a></h3>
 <p>
+With cider-nrepl's middleware on the server (the default when j starts it,
+see <a href="#jack-in">Starting a Runtime</a>):
+<ul>
+<li><code>cljReload</code> reloads the namespaces that changed on disk, and
+those that depend on them.</li>
+<li><code>cljReloadAll</code> reloads every namespace on the classpath,
+changed or not.</li>
+<li><code>cljReloadClear</code> clears the reload tracker's state, for when
+an earlier reload failed partway.</li>
+</ul>
+A reload is sent after the evaluations and loads asked for before it, which the
+server then runs in order. After <code>cljReload</code> or
+<code>cljReloadAll</code>, each file's <code>ns</code> form runs again before
+its next evaluation. A
+failure is shown on the status line with the namespace that failed, and in full
+in <code>cljShowMessages</code>. On a server without the middleware,
+<code>cljReload</code> offers, and runs only if you agree, to load the current
+buffer instead; <code>cljReloadAll</code> and <code>cljReloadClear</code> say
+the server does not support them and do nothing.
 
 <h3><a name="keys">Key Bindings</a></h3>
 <p>
@@ -518,6 +539,7 @@ definition as everywhere.
 <tr><td>&lt;localleader&gt;ei</td><td><code>cljInterrupt</code></td></tr>
 <tr><td>&lt;localleader&gt;cf, &lt;localleader&gt;cd</td><td><code>cljConnect</code>, <code>cljDisconnect</code></td></tr>
 <tr><td>&lt;localleader&gt;car</td><td><code>cljRestart</code></td></tr>
+<tr><td>&lt;localleader&gt;rr, &lt;localleader&gt;ra, &lt;localleader&gt;rc</td><td><code>cljReload</code>, <code>cljReloadAll</code>, <code>cljReloadClear</code></td></tr>
 <tr><td>&lt;localleader&gt;ls, &lt;localleader&gt;lv</td><td><code>cljShowRepl</code></td></tr>
 <tr><td>&lt;localleader&gt;gd</td><td><code>findDefinitionAtDot</code></td></tr>
 <tr><td>&lt;localleader&gt;x1, &lt;localleader&gt;xr</td><td><code>cljMacroexpand1</code>, <code>cljMacroexpand</code></td></tr>

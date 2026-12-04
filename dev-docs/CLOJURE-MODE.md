@@ -30,7 +30,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Accepted — slices 1–5 and phase-level pair complete | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Macroexpand-1/Macroexpand show an expansion read-only without evaluating it; Inspect Region and Inspect Last Result open CIDER's inspector on the user session, navigable with Enter, Backspace and `n`/`p`. |
 | Independent | 0 — shared electric pairs | Existing core implementation | Tracked separately in `ELECTRIC-PAIRS.md`; Clojure integration remains 1p. |
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
-| 7 | 4b — jack-in, reload and test runner | In progress — slices 1 and 4 accepted | Clojure evaluation keys in both edit modes (Lisp-mode Ctrl Alt keys, Conjure's local-leader mappings, vim-visible selections, `cljEvalCurrentForm`); `cljJackIn`/`cljRestart`/`cljShowProcess` launch and own a project's nREPL server. Reload and the test runner remain. |
+| 7 | 4b — jack-in, reload and test runner | In progress — slices 1, 2 and 4 accepted | Clojure evaluation keys in both edit modes (Lisp-mode Ctrl Alt keys, Conjure's local-leader mappings, vim-visible selections, `cljEvalCurrentForm`); `cljJackIn`/`cljRestart`/`cljShowProcess` launch and own a project's nREPL server; `cljReload`/`cljReloadAll`/`cljReloadClear` through cider-nrepl's refresh. The test runner remains. |
 | 8 | 2 — structural editing | Not started | Requires Phase 1. |
 | 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 
@@ -1182,6 +1182,22 @@ merely narrate the code, restate names or duplicate nearby documentation.
   Verification: real Clojure CLI jack-in with a conflicting user alias in the
   cider and bare profiles (advertised operations checked), and an Xvfb drive of
   `cljJackIn`, Ctrl Alt X, `cljShowProcess` and `cljDisconnect` leaving no process.
+- **4b slice 2 — reload; accepted:** `NreplSession.runtimeAction` sends a
+  middleware operation on the user session under the automatic-routing
+  dialect gate, keeping the reply's own fields; `userOperation` picks the
+  advertised `cider/` name before the legacy one. `ClojureReload` takes a turn
+  on the setup chain (`NamespaceSetup.beforeRefresh`) and the ordered source
+  queue, so a reload is sent after earlier requests and later namespace setups
+  wait for it; a sent `refresh`/`refresh-all` drops all readiness evidence.
+  Only `cljReload` offers a confirmed `cljLoadFile` of the current buffer on a
+  server without refresh. Review rounds repaired: `refresh-clear` resetting the
+  dialect declaration and dropping evidence (it runs no code); failures and
+  interrupts missing from the messages buffer; CIDER's analyzed cause chain
+  shown only as an exception class; docs that claimed a reload waits for
+  earlier evaluations to finish (it is sent after them; the server orders
+  them). Verification: an Xvfb drive against a real Clojure CLI with
+  cider-nrepl 0.50.2 reported `reloaded 1 namespace`, then `failed in
+  app.core` after a broken form was saved.
 
 
 ### Phase 1 work slices

@@ -64,6 +64,9 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljLoadFile">cljLoadFile</a></li>
     <li><a href="commands.html#cljMacroexpand">cljMacroexpand</a></li>
     <li><a href="commands.html#cljMacroexpand1">cljMacroexpand1</a></li>
+    <li><a href="commands.html#cljReload">cljReload</a></li>
+    <li><a href="commands.html#cljReloadAll">cljReloadAll</a></li>
+    <li><a href="commands.html#cljReloadClear">cljReloadClear</a></li>
     <li><a href="commands.html#cljRestart">cljRestart</a></li>
     <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
     <li><a href="commands.html#cljSetSessionDialect">cljSetSessionDialect</a></li>
@@ -1017,6 +1020,26 @@ tooling session; the expanded code is not evaluated.
 Expands the enclosing Clojure list by one macro step and shows the result in a read-only buffer.
 See <a href="#cljMacroexpand">cljMacroexpand</a> for repeated outer expansion.
 </dd></dl>
+
+<a name="cljReload">cljReload</a><dl><dd>
+Reloads the Clojure namespaces that changed on disk, through cider-nrepl's refresh.
+Without it, offers to load the current buffer instead, only if you agree.
+See <a href="mode-clojure.html#reload">Reloading Namespaces</a>.
+<br><br>
+<b>Default key mapping:</b> &lt;localleader&gt;rr in Clojure buffers in vim edit mode
+<br><br></dl><!--<hr>-->
+
+<a name="cljReloadAll">cljReloadAll</a><dl><dd>
+Reloads every Clojure namespace on the classpath, changed or not, through cider-nrepl.
+<br><br>
+<b>Default key mapping:</b> &lt;localleader&gt;ra in Clojure buffers in vim edit mode
+<br><br></dl><!--<hr>-->
+
+<a name="cljReloadClear">cljReloadClear</a><dl><dd>
+Clears cider-nrepl's reload tracking, as after a reload that failed partway.
+<br><br>
+<b>Default key mapping:</b> &lt;localleader&gt;rc in Clojure buffers in vim edit mode
+<br><br></dl><!--<hr>-->
 
 <a name="cljRestart">cljRestart</a><dl><dd>
 Stops the nREPL server j started for the current project and starts the same target

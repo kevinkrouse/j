@@ -107,7 +107,11 @@ public final class NreplSession implements AutoCloseable {
 
     private enum Operation {
         CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC, JAVA,
-        MACROEXPAND, INSPECT;
+        MACROEXPAND, INSPECT, RUNTIME_ACTION, RUNTIME_CONTROL;
+
+        boolean runsCode() {
+            return this == EVAL || this == LOAD || this == RUNTIME_ACTION;
+        }
 
         boolean scopedTooling() {
             return this == PROBE || this == COMPLETION || this == DOCUMENTATION || this == ELDOC || this == JAVA
@@ -131,6 +135,8 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private static final List<String> DOCUMENTATION_FIELDS = List.of("ns", "name", "arglists-str", "forms-str", "doc");
+    private static final Set<String> RUNTIME_ACTION_ENVELOPE =
+            Set.of("id", "session", "status", "out", "err", "value", "ns", "ex", "root-ex");
     private static final int LOCATION_TEXT_LIMIT = 4096;
 
     private static final List<String> SIGNATURE_FIELDS = List.of("name", "ns", "member", "arglists-str", "forms-str");
@@ -471,7 +477,7 @@ public final class NreplSession implements AutoCloseable {
         synchronized (lock) {
             Peer peer = peers.get(Objects.requireNonNull(role));
             for (Pending item : outstanding.values())
-                if (item.peer == peer && (item.operation == Operation.EVAL || item.operation == Operation.LOAD))
+                if (item.peer == peer && item.operation.runsCode())
                     return true;
             return false;
         }
@@ -663,10 +669,36 @@ public final class NreplSession implements AutoCloseable {
         return send(role, Operation.STDIN, message, false);
     }
 
-    /** The advertised wire name of an unprefixed inspector op: CIDER's modern prefixed name first, then legacy. */
-    private static String inspectorOperation(Set<String> ops, String op) {
+    /** Prefer the advertised namespaced CIDER operation over its legacy spelling. */
+    private static String ciderOperation(Set<String> ops, String op) {
         String modern = "cider/" + op;
         return ops.contains(modern) ? modern : ops.contains(op) ? op : null;
+    }
+
+    /** The user session's advertised wire name for a CIDER operation, modern before legacy; null when absent. */
+    String userOperation(String op) {
+        synchronized (lock) {
+            return state == State.READY ? ciderOperation(peers.get(Role.USER).capabilities, op) : null;
+        }
+    }
+
+    /** {@link #runtimeAction(String, Map, String, boolean)} for an operation that runs code, as a reload or test run does. */
+    Request runtimeAction(String wireOp, Map<String, Object> fields, String sourcePath) {
+        return runtimeAction(wireOp, fields, sourcePath, true);
+    }
+
+    /**
+     * A middleware operation on the user session, gated like automatic source
+     * evaluation; its reply keeps every field the middleware sent, the latest
+     * per key. {@code runsCode} is false for one that can neither evaluate code
+     * nor switch the evaluator, such as clearing a reload tracker: it keeps the
+     * session's dialect verification.
+     */
+    Request runtimeAction(String wireOp, Map<String, Object> fields, String sourcePath, boolean runsCode) {
+        Map<String, Object> message = message(wireOp);
+        message.putAll(fields);
+        return send(Role.USER, runsCode ? Operation.RUNTIME_ACTION : Operation.RUNTIME_CONTROL, message, false, true,
+                cljsSource(sourcePath), false);
     }
 
     /**
@@ -679,7 +711,7 @@ public final class NreplSession implements AutoCloseable {
         synchronized (lock) {
             Peer user = peers.get(Role.USER);
             return state == State.READY && user.id != null
-                    && inspectorOperation(user.capabilities, "inspect-push") != null;
+                    && ciderOperation(user.capabilities, "inspect-push") != null;
         }
     }
 
@@ -709,7 +741,7 @@ public final class NreplSession implements AutoCloseable {
                 refusal = new IOException("nREPL session is not ready");
             else if (expectedUserId == null || !expectedUserId.equals(user.id))
                 refusal = new IOException("The REPL session changed; inspect again");
-            else if (inspectorOperation(user.capabilities, "inspect-push") == null)
+            else if (ciderOperation(user.capabilities, "inspect-push") == null)
                 refusal = new IOException("The server does not advertise CIDER's inspector; "
                         + "start the REPL with cider-nrepl middleware to inspect values");
         }
@@ -749,7 +781,7 @@ public final class NreplSession implements AutoCloseable {
         String wire;
         synchronized (lock) {
             user = peers.get(Role.USER);
-            wire = inspectorOperation(user.capabilities, op);
+            wire = ciderOperation(user.capabilities, op);
             if (state != State.READY)
                 refusal = new IOException("nREPL session is not ready");
             else if (!previous.connectionId().equals(connectionId()) || !previous.sessionId().equals(user.id))
@@ -1388,8 +1420,7 @@ public final class NreplSession implements AutoCloseable {
                         item.generation = ++inspectionGeneration;
                     // A completion probe or query is read-only: it cannot switch the
                     // evaluator, so it never invalidates the session's verification.
-                    if ((operation == Operation.EVAL || operation == Operation.LOAD)
-                            && switchCapable() && peer.dialect != Dialect.UNKNOWN) {
+                    if (operation.runsCode() && switchCapable() && peer.dialect != Dialect.UNKNOWN) {
                         // A declaration lasts only until the next request that
                         // could switch the evaluator, like any verification.
                         peer.dialect = Dialect.UNKNOWN;
@@ -1668,6 +1699,12 @@ public final class NreplSession implements AutoCloseable {
                     }
                 } else if (item.operation == Operation.MIDDLEWARE) {
                     item.control("middleware", fields.get("middleware"));
+                } else if (item.operation == Operation.RUNTIME_ACTION || item.operation == Operation.RUNTIME_CONTROL) {
+                    // Reload and test middleware answer in their own fields (reloading,
+                    // error-ns, results, summary); output and status travel as usual.
+                    for (var field : fields.entrySet())
+                        if (!RUNTIME_ACTION_ENVELOPE.contains(field.getKey()))
+                            item.control(field.getKey(), field.getValue());
                 } else if (item.operation == Operation.COMPLETION) {
                     item.completions(fields.get("completions"));
                 } else if (item.operation == Operation.DOCUMENTATION) {
@@ -1718,7 +1755,7 @@ public final class NreplSession implements AutoCloseable {
                     item.error = true;
                 }
                 // A CLJS signature contradicts a CLJ classification; a CLJS declaration stays.
-                if ((item.operation == Operation.EVAL || item.operation == Operation.LOAD)
+                if (item.operation.runsCode()
                         && peer.dialect == Dialect.CLJ && cljsResponse(item.inspector ? null : value, exception)) {
                     peer.dialect = Dialect.UNKNOWN;
                     peer.declared = false;
@@ -1730,8 +1767,7 @@ public final class NreplSession implements AutoCloseable {
                             || status.endsWith("-error");
                     item.interrupted |= status.equals("interrupted");
                 }
-                needInput = message.status().contains("need-input")
-                        && (item.operation == Operation.EVAL || item.operation == Operation.LOAD);
+                needInput = message.status().contains("need-input") && item.operation.runsCode();
                 if (needInput) {
                     peer.waiting = message.requestId();
                     peer.submittedInput = null;

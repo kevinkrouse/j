@@ -75,9 +75,11 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * dispatched or failed. A failed prerequisite fails only its own item.
  *
  * <p>{@link #beforeLoad} gives a tracked {@code cljLoadFile} its own place on
- * the same chain. Nothing shares a record made before a later load, and
- * setups and loads each wait only for what was reserved before them, so the
- * chain cannot cycle; {@code beforeLoad} documents the evidence rules.
+ * the same chain, and {@link #beforeRefresh} a runtime refresh. Nothing
+ * shares a record made before a later load or refresh, and setups and loads
+ * each wait only for what was reserved before them, so the chain cannot
+ * cycle; {@code beforeLoad} and {@code beforeRefresh} document the evidence
+ * rules.
  *
  * <p>{@link #cancel} interrupts the setup request in flight by its own ID on
  * the session it was sent on, then waits a bounded time for it to end. If it
@@ -214,17 +216,20 @@ final class NamespaceSetup {
         }
     }
 
-    /** One tracked file load's place on the setup chain. */
+    /** One tracked file load's, or one runtime refresh's, place on the setup chain. */
     private static final class Load {
         // The forms the load credits and the namespaces it can only invalidate.
         final LoadDeclarations declarations;
+        // A runtime refresh, which may have reloaded or removed any namespace.
+        final boolean refresh;
         // Opens once every earlier setup and load had its turn and the handshake succeeded.
         final CompletableFuture<Void> gate = new CompletableFuture<>();
         // Ends once the outcome settled, the gate failed, or the generation died.
         final CompletableFuture<Void> turnEnded = new CompletableFuture<>();
 
-        Load(LoadDeclarations declarations) {
+        Load(LoadDeclarations declarations, boolean refresh) {
             this.declarations = declarations;
+            this.refresh = refresh;
         }
     }
 
@@ -510,7 +515,29 @@ final class NamespaceSetup {
      * have run an earlier one. A load runs no tooling request itself.
      */
     CompletionStage<Void> beforeLoad(LoadDeclarations declarations, CompletionStage<Boolean> outcome) {
-        Load load = new Load(Objects.requireNonNull(declarations));
+        return reserveTurn(new Load(Objects.requireNonNull(declarations), false), outcome);
+    }
+
+    /**
+     * Reserves a runtime refresh's place on the setup chain, before it is
+     * queued, exactly as {@link #beforeLoad} does for a load: the returned
+     * gate opens once every earlier setup and load had its turn and the
+     * handshake succeeded, every setup requested after this call waits for
+     * the outcome, and the caller settles {@code outcome} with true, false,
+     * or null if no request was sent. A reload that was sent drops all
+     * readiness evidence whatever its outcome: it may have reloaded, redefined
+     * or removed any namespace, a failed one possibly after reloading some,
+     * so each namespace's next evaluation reruns its {@code ns} form. An
+     * unsent refresh leaves evidence intact, as does one with {@code reloads}
+     * false, such as clearing the reload tracker, which changes no namespace.
+     * It clears no STUCK namespace, whose cancelled setup may still hold
+     * runtime locks.
+     */
+    CompletionStage<Void> beforeRefresh(CompletionStage<Boolean> outcome, boolean reloads) {
+        return reserveTurn(new Load(LoadDeclarations.NONE, reloads), outcome);
+    }
+
+    private CompletionStage<Void> reserveTurn(Load load, CompletionStage<Boolean> outcome) {
         Objects.requireNonNull(outcome);
         CompletionStage<Void> previous;
         synchronized (lock) {
@@ -686,12 +713,15 @@ final class NamespaceSetup {
      * evidence. Its other namespaces keep theirs: they are rechecked for
      * existence before reuse, and nothing here can tell what else it touched.
      * Only a credited form re-establishes a namespace, so only it clears
-     * STUCK.
+     * STUCK. A refresh declares nothing; one that was dispatched drops every
+     * namespace's evidence, whatever its outcome.
      */
     private void endLoad(Load load, Boolean succeeded) {
         synchronized (lock) {
             activeLoadId = null;
             if (loads.remove(load) && succeeded != null) {
+                if (load.refresh)
+                    evidence.clear();
                 for (Map.Entry<String, String> declaration : load.declarations.forms().entrySet())
                     if (succeeded) {
                         evidence.put(declaration.getKey(), declaration.getValue());

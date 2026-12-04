@@ -35,6 +35,9 @@ public final class ClojureMenus {
             menu.add(editor, "Initialize Namespace", 'Z', "cljInitializeNamespace", connected);
             menu.add(editor, "Cancel Namespace Setup", 'U', "cljCancelNamespaceSetup", connected);
             menu.add(editor, "Switch REPL Namespace", 'W', "cljSwitchNamespace", connected);
+            menu.add(editor, "Reload Changed Namespaces", 'Y', "cljReload", connected);
+            menu.add(editor, "Reload All Namespaces", 'B', "cljReloadAll", connected);
+            menu.add(editor, "Clear Reload State", '\0', "cljReloadClear", connected);
         } else {
             menu.addSeparator();
             menu.add(editor, "Newline", 'N', "replNewline",
