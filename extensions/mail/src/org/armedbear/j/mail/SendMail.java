@@ -242,8 +242,7 @@ public final class SendMail extends Buffer {
             String attribution = getAttribution(messageBuffer);
             if (attribution != null)
                 appendLine(attribution);
-            String s =
-                messageBuffer.quoteBody(getIntegerProperty(Property.WRAP_COL));
+            String s = messageBuffer.quoteBody(getIntegerProperty(Property.WRAP_COL));
             if (s != null)
                 append(s);
             appendLine("");
@@ -402,10 +401,7 @@ public final class SendMail extends Buffer {
                     editor.addUndo(SimpleEdit.MOVE);
                     editor.getDot().moveTo(line, 0);
                     editor.addUndo(SimpleEdit.INSERT_STRING);
-                    insertString(
-                        editor.getDot(),
-                        MailUtilities.constructAddressHeader("Bcc: ", bccList).concat("\n")
-                    );
+                    insertString(editor.getDot(), MailUtilities.constructAddressHeader("Bcc: ", bccList).concat("\n"));
                     break;
                 }
             }
@@ -479,16 +475,13 @@ public final class SendMail extends Buffer {
         if (fileName != null)
             file = File.getInstance(fileName);
         else if (Platform.isPlatformUnix())
-            file = File.getInstance(
-                Directories.getUserHomeDirectory(),
-                ".signature"
-            );
+            file = File.getInstance(Directories.getUserHomeDirectory(), ".signature");
         if (file == null || !file.isFile())
             return;
         StringBuilder sb = new StringBuilder();
         try {
             BufferedReader reader =
-                new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8));
+                    new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8));
             while (true) {
                 String s = reader.readLine();
                 if (s == null)
@@ -533,10 +526,7 @@ public final class SendMail extends Buffer {
             for (Line line = getFirstLine(); line != null; line = line.next()) {
                 if (line.getText().equals(HEADER_SEPARATOR)) {
                     Position pos = new Position(line, 0);
-                    insertString(
-                        pos,
-                        "Attachment: " + file.canonicalPath() + "\n"
-                    );
+                    insertString(pos, "Attachment: " + file.canonicalPath() + "\n");
                     break;
                 }
             }
@@ -576,21 +566,13 @@ public final class SendMail extends Buffer {
             if (session == null) {
                 String user = url.getUser();
                 if (user == null || user.length() == 0) {
-                    user = InputDialog.showInputDialog(
-                        editor,
-                        "Login:",
-                        "Login on " + url.getHost()
-                    );
+                    user = InputDialog.showInputDialog(editor, "Login:", "Login on " + url.getHost());
                     if (user == null || user.length() == 0)
                         return;
                     session = SmtpSession.getSession(url, user);
                 }
                 if (session == null) {
-                    String password = PasswordDialog.showPasswordDialog(
-                        editor,
-                        "Password:",
-                        "Password"
-                    );
+                    String password = PasswordDialog.showPasswordDialog(editor, "Password:", "Password");
                     if (password == null || password.length() == 0)
                         return;
                     session = SmtpSession.getSession(url, user, password);
@@ -601,14 +583,11 @@ public final class SendMail extends Buffer {
                 File messageFile = Utilities.getTempFile();
                 try {
                     OutputStreamWriter writer =
-                        new OutputStreamWriter(messageFile.getOutputStream(), StandardCharsets.UTF_8);
+                            new OutputStreamWriter(messageFile.getOutputStream(), StandardCharsets.UTF_8);
                     writeMessageText(writer);
                     writer.flush();
                     writer.close();
-                    succeeded = session.sendMessage(
-                        SendMail.this,
-                        messageFile
-                    );
+                    succeeded = session.sendMessage(SendMail.this, messageFile);
                     if (succeeded)
                         writeFcc(messageFile);
                     messageFile.delete();
@@ -661,11 +640,7 @@ public final class SendMail extends Buffer {
             if (line.getText().equals(HEADER_SEPARATOR))
                 return true;
         }
-        MessageDialog.showMessageDialog(
-            Editor.currentEditor(),
-            "Message separator line is missing",
-            "Error"
-        );
+        MessageDialog.showMessageDialog(Editor.currentEditor(), "Message separator line is missing", "Error");
         return false;
         // BUG!! Should confirm here that we have a valid "From" address!
     }
@@ -677,12 +652,7 @@ public final class SendMail extends Buffer {
             if (text.equals(HEADER_SEPARATOR))
                 return;
             String lower = text.toLowerCase(Locale.ROOT);
-            if (
-                lower.startsWith("to:")
-                    || lower.startsWith("cc:")
-                    ||
-                    lower.startsWith("bcc:")
-            ) {
+            if (lower.startsWith("to:") || lower.startsWith("cc:") || lower.startsWith("bcc:")) {
                 Line continuation = line.next();
                 while (continuation != null && continuation.length() > 0) {
                     char c = continuation.charAt(0);
@@ -773,8 +743,7 @@ public final class SendMail extends Buffer {
         MessageDialog.showMessageDialog(
             editor,
             session != null ? session.getErrorText() : "Unable to send message",
-            "Send Mail"
-        );
+            "Send Mail");
     };
 
     private void writeMessageText(Writer writer) {
@@ -834,8 +803,7 @@ public final class SendMail extends Buffer {
                 }
             }
             String transferEncoding = qp ? "quoted-printable" : "7bit";
-            String characterEncoding =
-                getStringProperty(Property.DEFAULT_ENCODING);
+            String characterEncoding = getStringProperty(Property.DEFAULT_ENCODING);
             if (attachments != null) {
                 // Append extra separator at end of headers.
                 writer.write(separator);
@@ -874,13 +842,7 @@ public final class SendMail extends Buffer {
             for (line = startOfBody; line != null; line = line.next()) {
                 String s = line.getText();
                 if (qp) {
-                    writer.write(
-                        QuotedPrintableEncoder.encode(
-                            s,
-                            characterEncoding,
-                            separator
-                        )
-                    );
+                    writer.write(QuotedPrintableEncoder.encode(s, characterEncoding, separator));
                 } else {
                     // Dot stuffing.
                     if (s.length() > 0 && s.charAt(0) == '.')
@@ -1058,12 +1020,7 @@ public final class SendMail extends Buffer {
                 if (line.getText().toLowerCase(Locale.ROOT).startsWith("to:")) {
                     // Found first line of "To:" header.
                     for (Line next = line.next(); next != null; next = next.next()) {
-                        if (
-                            next.length() == 0
-                                || next.charAt(0) == ' '
-                                ||
-                                next.charAt(0) == '\t'
-                        ) {
+                        if (next.length() == 0 || next.charAt(0) == ' ' || next.charAt(0) == '\t') {
                             // Continuation line.
                             continue;
                         } else {
@@ -1149,11 +1106,7 @@ public final class SendMail extends Buffer {
             if (endLine == null)
                 return;
             // Delete the region from beginLine to endLine.
-            Region r = new Region(
-                this,
-                new Position(beginLine, 0),
-                new Position(endLine, 0)
-            );
+            Region r = new Region(this, new Position(beginLine, 0), new Position(endLine, 0));
             editor.addUndo(SimpleEdit.MOVE);
             editor.getDot().moveTo(r.getBegin());
             editor.addUndoDeleteRegion(r);
@@ -1321,9 +1274,7 @@ public final class SendMail extends Buffer {
     // RFC 2046 bchars, minus the ones that need quoting. The base64 alphabet
     // happens to qualify, which is why this used to borrow it.
     private static final char[] boundaryChars =
-        ("ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
-            "abcdefghijklmnopqrstuvwxyz" +
-            "0123456789+/").toCharArray();
+            ("ABCDEFGHIJKLMNOPQRSTUVWXYZ" + "abcdefghijklmnopqrstuvwxyz" + "0123456789+/").toCharArray();
 
     private char[] getBoundaryChars() {
         return boundaryChars;
@@ -1332,8 +1283,7 @@ public final class SendMail extends Buffer {
     private String getContentTypeForFile(File file) {
         boolean isBinary = false;
         try {
-            BufferedInputStream inputStream =
-                new BufferedInputStream(file.getInputStream());
+            BufferedInputStream inputStream = new BufferedInputStream(file.getInputStream());
             int c;
             while ((c = inputStream.read()) >= 0) {
                 if (c >= ' ' && c < 127)
@@ -1538,14 +1488,13 @@ public final class SendMail extends Buffer {
         if (sentMessagesFile == null)
             return;
         try {
-            BufferedReader reader =
-                new BufferedReader(new InputStreamReader(messageFile.getInputStream(), StandardCharsets.ISO_8859_1));
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(messageFile.getInputStream(), StandardCharsets.ISO_8859_1));
             // Latin-1 both ways copies the message's bytes, as mbox wants.
-            BufferedWriter writer =
-                new BufferedWriter(new FileWriter(sentMessagesFile.canonicalPath(), StandardCharsets.ISO_8859_1, true));
+            BufferedWriter writer = new BufferedWriter(
+                    new FileWriter(sentMessagesFile.canonicalPath(), StandardCharsets.ISO_8859_1, true));
             writer.write("From - ");
-            SimpleDateFormat dateFormatter =
-                new SimpleDateFormat("EEE MMM d HH:mm:ss yyyy", Locale.US);
+            SimpleDateFormat dateFormatter = new SimpleDateFormat("EEE MMM d HH:mm:ss yyyy", Locale.US);
             Calendar cal = Calendar.getInstance();
             String dateString = dateFormatter.format(cal.getTime());
             writer.write(dateString);
@@ -1580,10 +1529,8 @@ public final class SendMail extends Buffer {
             return super.getExpansion(dot);
     }
 
-    private static final Pattern dateRE =
-        Pattern.compile("[A-Za-z]+, [0-9][0-9]? [A-Za-z]+ [0-9][0-9][0-9][0-9]");
-    private static final Pattern timeRE =
-        Pattern.compile("[0-9:]+ ([+-][0-9][0-9][0-9][0-9]|[A-Z][A-Z][A-Z]+)");
+    private static final Pattern dateRE = Pattern.compile("[A-Za-z]+, [0-9][0-9]? [A-Za-z]+ [0-9][0-9][0-9][0-9]");
+    private static final Pattern timeRE = Pattern.compile("[0-9:]+ ([+-][0-9][0-9][0-9][0-9]|[A-Z][A-Z][A-Z]+)");
 
     private static String getAttribution(MessageBuffer messageBuffer) {
         if (messageBuffer == null)
@@ -1612,8 +1559,7 @@ public final class SendMail extends Buffer {
                         String dateTime = message.getHeaderValue(Headers.DATE);
                         Matcher m1 = dateRE.matcher(dateTime);
                         if (m1.find()) {
-                            Matcher m2 =
-                                timeRE.matcher(dateTime.substring(m1.end()));
+                            Matcher m2 = timeRE.matcher(dateTime.substring(m1.end()));
                             if (m2.find()) {
                                 sb.append(m1.group());
                                 sb.append(" at ");
@@ -1640,10 +1586,7 @@ public final class SendMail extends Buffer {
                         break;
                     }
                     default:
-                        Log.error(
-                            "invalid format sequence \"%" + c + '"' +
-                                " in attribution"
-                        );
+                        Log.error("invalid format sequence \"%" + c + '"' + " in attribution");
                         return null;
                 }
             } else

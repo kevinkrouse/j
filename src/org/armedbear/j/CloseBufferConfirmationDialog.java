@@ -30,8 +30,7 @@ public final class CloseBufferConfirmationDialog extends ConfirmDialog {
     private boolean confirmed;
 
     public static boolean confirmClose(Editor editor, Buffer buffer) {
-        CloseBufferConfirmationDialog d =
-            new CloseBufferConfirmationDialog(editor, buffer);
+        CloseBufferConfirmationDialog d = new CloseBufferConfirmationDialog(editor, buffer);
         d.setVisible(true);
         return d.confirmed();
     }
