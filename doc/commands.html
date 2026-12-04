@@ -7780,6 +7780,11 @@ automatically re-indented if
 <a href="preferences.html#autoIndent">autoIndent</a> is true for the current
 buffer.
 <p>
+Otherwise, if the caret is inside a start tag that isn't closed yet, the tag
+is self-closed: '/&gt;' is inserted and the caret moves after the '&gt;'.
+This doesn't apply inside comments, CDATA sections, processing instructions
+or quoted attribute values.
+<p>
 <b>Default key mapping:</b> '/' in XML mode
 <br><br>
 </dl><!--<hr>-->
