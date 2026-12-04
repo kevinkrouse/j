@@ -71,9 +71,6 @@ public final class PHPFormatter extends Formatter {
     private static final int PHP_FORMAT_EQUALS = 13;
     private static final int PHP_FORMAT_ESCAPE = 14;
     private static final int PHP_FORMAT_ESCAPE_ERROR = 15;
-    private static final int PHP_FORMAT_TODO_ERROR = 16;
-    private static final int PHP_FORMAT_TODO_WARN = 17;
-    private static final int PHP_FORMAT_TODO_INFO = 18;
 
     private final PHPMode mode = (PHPMode) PHPMode.getMode();
 
@@ -842,9 +839,6 @@ public final class PHPFormatter extends Formatter {
             formatTable = new FormatTable("PHPMode");
             formatTable.addEntryFromPrefs(PHP_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(PHP_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(PHP_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(PHP_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(PHP_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(PHP_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(PHP_FORMAT_IDENTIFIER, "identifier", "text");
             formatTable.addEntryFromPrefs(PHP_FORMAT_KEYWORD, "keyword");

@@ -46,9 +46,6 @@ public final class XmlFormatter extends Formatter {
     private static final byte XML_FORMAT_CDATA = 8;
     private static final byte XML_FORMAT_ESCAPE = 9;
     private static final byte XML_FORMAT_ESCAPE_ERROR = 10;
-    private static final byte XML_FORMAT_TODO_ERROR = 11;
-    private static final byte XML_FORMAT_TODO_WARN = 12;
-    private static final byte XML_FORMAT_TODO_INFO = 13;
 
     // The carried markup state is the low byte; the high bits mark a line
     // that starts inside a construct whose text takes no references: a
@@ -804,9 +801,6 @@ public final class XmlFormatter extends Formatter {
             formatTable = new FormatTable("XmlMode");
             formatTable.addEntryFromPrefs(XML_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(XML_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(XML_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(XML_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(XML_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(XML_FORMAT_DELIMITER, "delimiter");
             formatTable.addEntryFromPrefs(XML_FORMAT_NAMESPACE, "namespace");
             formatTable.addEntryFromPrefs(XML_FORMAT_TAG, "tag");

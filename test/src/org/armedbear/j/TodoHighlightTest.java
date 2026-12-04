@@ -125,18 +125,17 @@ public class TodoHighlightTest {
             EditorHarness h = EditorHarness.create("// TODO: fix\n").mode(Editor.getModeList().getMode(JAVA_MODE));
             try {
                 FormatTable table = h.buffer().getFormatter().getFormatTable();
+                // Asking for the severities registers them if the mode
+                // has not named them itself.
+                final int errorFormat = table.todoSeverityFormats()[TodoKeywords.ERROR];
                 FormatTableEntry comment = null;
-                FormatTableEntry error = null;
-                for (FormatTableEntry entry : table.getEntries()) {
+                for (FormatTableEntry entry : table.getEntries())
                     if (entry.getName().equals("comment"))
                         comment = entry;
-                    else if (entry.getName().equals("todoError"))
-                        error = entry;
-                }
                 assertEquals(new Color(1, 1, 1), comment.getColor());
                 FormatTable plain = new FormatTable("JavaMode");
                 plain.addEntryFromPrefs(0, "todoError");
-                assertEquals(plain.lookup(0).getColor(), error.getColor());
+                assertEquals(plain.lookup(0).getColor(), table.lookup(errorFormat).getColor());
             }
             finally {
                 h.close();

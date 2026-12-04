@@ -60,9 +60,6 @@ public final class PerlFormatter extends Formatter {
     private static final int PERL_FORMAT_LIST = 8;
     private static final int PERL_FORMAT_ESCAPE = 9;
     private static final int PERL_FORMAT_ESCAPE_ERROR = 10;
-    private static final int PERL_FORMAT_TODO_ERROR = 11;
-    private static final int PERL_FORMAT_TODO_WARN = 12;
-    private static final int PERL_FORMAT_TODO_INFO = 13;
 
     private StringBuilder sb = new StringBuilder();
 
@@ -842,9 +839,6 @@ public final class PerlFormatter extends Formatter {
             formatTable = new FormatTable("PerlMode");
             formatTable.addEntryFromPrefs(PERL_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(PERL_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(PERL_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(PERL_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(PERL_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(PERL_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(PERL_FORMAT_KEYWORD, "keyword");
             formatTable.addEntryFromPrefs(PERL_FORMAT_FUNCTION, "function");

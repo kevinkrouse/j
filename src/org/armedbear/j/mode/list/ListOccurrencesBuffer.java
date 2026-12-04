@@ -205,7 +205,8 @@ public class ListOccurrencesBuffer extends Buffer {
             }
             // A copy: a find in files may still be running with this one, on its thread.
             final Search s = (Search) search.clone();
-            ed.setLastSearch(s);
+            if (s.highlightsMatches())
+                ed.setLastSearch(s);
             ed.beginMotion();
             ed.update(ed.getDotLine());
             ed.setDot(target, 0);

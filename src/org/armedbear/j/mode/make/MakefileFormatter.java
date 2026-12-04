@@ -39,9 +39,6 @@ public final class MakefileFormatter extends Formatter {
     private static final int MAKEFILE_FORMAT_STRING = 2;
     private static final int MAKEFILE_FORMAT_KEYWORD = 3;
     private static final int MAKEFILE_FORMAT_TARGET = 4;
-    private static final int MAKEFILE_FORMAT_TODO_ERROR = 5;
-    private static final int MAKEFILE_FORMAT_TODO_WARN = 6;
-    private static final int MAKEFILE_FORMAT_TODO_INFO = 7;
 
     private static final int STATE_BACKQUOTE = STATE_LAST + 1;
 
@@ -258,9 +255,6 @@ public final class MakefileFormatter extends Formatter {
             formatTable = new FormatTable("MakefileMode");
             formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_KEYWORD, "keyword");
             formatTable.addEntryFromPrefs(MAKEFILE_FORMAT_TARGET, "target");
