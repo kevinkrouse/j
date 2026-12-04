@@ -207,7 +207,9 @@ public class SystemBuffer {
             // order: clear it so the bytes decide, and the save encoding
             // with them. An encoding that was asked for is kept whatever
             // the bytes say.
-            if (encoding != null && file != null && file.getEncodingGuessed()
+            if (encoding != null
+                    && file != null
+                    && file.getEncodingGuessed()
                     && Editor.preferences().getBooleanProperty(Property.DETECT_ENCODING)) {
                 file.setEncoding(null);
                 encoding = null;
