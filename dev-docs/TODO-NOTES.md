@@ -211,25 +211,30 @@ Edits already invalidate the snapshot through `modCount`; no new repaint
 trigger is needed.
 
 **Find commands (phase 3).**
-- First a seam in `FindInFiles`: a line-matcher strategy field (e.g.
-  `BiPredicate<String, Mode> lineMatcher`) that both the file-reading path
-  (`processFile` `:469-518`) and the in-memory path (`processFileInternal`
-  `:566`) consult, defaulting to today's `find(s)`/`findDelimited(s, mode)`.
-  `FindInFiles` stays `final`.
-- `listTodos` (Ctrl-Alt D): builds a `FindInFiles` with that matcher set to
-  the comment-aware keyword scan (mode from `ModeList.getModeForFileName`,
-  comment membership from a fresh formatter's lexical contexts for the
-  mode), and with the Search pattern set to the keyword regex so
-  `gotoSource` lands the caret on the keyword. Scope comes from the existing
-  `FindInFilesDialog` shape; results, jumping, cancel and the status line
-  come free from `ListOccurrencesInFilesBuffer`. Register in `CommandTable`,
-  add a `populateSearchMenu` item and the action-finder icon. In Lisp
-  buffers Ctrl-Alt D stays `downList` (mode keymaps shadow the global); the
-  command is still reachable from the menu and the action finder.
+- A seam in `FindInFiles`: a `BiPredicate<Line, Mode> lineMatcher` field
+  that the file-reading path (`processFile`, each line as a `TextLine`,
+  the file read as its own mode via `ModeList.getModeForFileName`), the
+  in-memory paths (`findMatchingLine` for the first hit) and
+  `processFileInternal`'s occurrence walk consult, defaulting to today's
+  `find(s)`/`findDelimited(s, mode)`. `FindInFiles` stays `final`. The
+  dialog launch is extracted as `startSearch(editor, search)`.
+- `listTodos` (Ctrl-Alt D): `TodoSearch.listTodos` builds a `FindInFiles`
+  with the matcher set to `TodoSearch.lineMatches` (the mode's formatter
+  answers lexical contexts from the line alone, so a keyword in a block
+  comment continued from the line before is missed in files, as in
+  Markdown's fenced code), the pattern set to `TodoKeywords.regex` so
+  `gotoSource` lands the caret on the keyword, and scope PROJECT when the
+  buffer has a project root, else its directory with subdirectories.
+  Results, jumping, cancel and the status line come free from
+  `ListOccurrencesInFilesBuffer`. Registered in `CommandTable`, a
+  `populateSearchMenu` item and the action-finder `search` icon. In Lisp
+  buffers Ctrl-Alt D stays `downList` (mode keymaps shadow the global);
+  the command is still reachable from the menu and the action finder.
 - `nextTodo` / `previousTodo`: in-buffer jumps, modeled on
   `nextChange`/`previousChange` (`KeyMap.java:222-223`), scanning
-  forward/backward from the dot with the same helper. No keymap defaults:
-  `Ctrl-Alt J/K` are reserved for the future
+  forward/backward from the dot with `Mode.lexicalContexts` for comment
+  membership, landing on the keyword, wrapping with a status message. No
+  keymap defaults: `Ctrl-Alt J/K` are reserved for the future
   `nextDiagnostic`/`previousDiagnostic`, which will subsume these once LSP
   diagnostics land.
 
@@ -276,13 +281,20 @@ command, extension-mode formatters.
      `dev-docs/SCROLLBAR-MARKS.md` colors table.
    - Tests in `ScrollMarksTest.java` modeled on the search-mark tests.
 3. **Find**
-   - `FindInFiles.java`: `lineMatcher` seam consulted by `processFile` and
-     `processFileInternal`, defaulting to current behavior.
+   - `FindInFiles.java`: `lineMatcher` seam consulted by `processFile`,
+     the in-memory paths and `processFileInternal`, defaulting to current
+     behavior; the dialog launch extracted as `startSearch`.
+   - `TodoSearch.java`: `lineMatches` (the matcher), `listTodos`,
+     `nextTodo`/`previousTodo`.
    - `CommandTable` entries `listTodos`/`nextTodo`/`previousTodo`, `KeyMap`
      default for `listTodos` only (Ctrl-Alt D), search menu, action-finder
      icon.
    - `doc/commands.html` entries + `bb command-summaries`;
      `doc/preferences.html` for `todoKeywords`.
-   - Tests: the `lineMatcher` default path unchanged (existing FindInFiles
-     tests); `listTodos` over a temp tree (gitignore respected, binary
-     skipped, scope file/dir/project); jump places the caret on the keyword.
+   - Tests (`TodoSearchTest`): the matcher per mode (comment yes, string
+     and prose no, a mode that cannot say accepts); the regex and the scan
+     agree line by line; `nextTodo`/`previousTodo` walk the hits, skip a
+     keyword outside a comment, wrap with a status. The seam's default
+     path is unchanged code, covered by the existing FindInFiles tests;
+     the full `listTodos` launch is not unit-testable headless (a
+     frameless editor NPEs in `FindInFiles.run`).

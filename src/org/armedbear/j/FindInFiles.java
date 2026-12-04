@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringTokenizer;
+import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -64,6 +65,13 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
     private boolean listEachOccurrence;
 
     private Mode mode;
+
+    /**
+     * How a line matches, for a search that is not a pattern: listTodos
+     * sets it to the comment-aware keyword scan. When null, a line matches
+     * as the pattern says.
+     */
+    private BiPredicate<Line, Mode> lineMatcher;
 
     private List<File> results = new ArrayList<>();
 
@@ -163,6 +171,15 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
 
     public final void setMode(Mode mode) {
         this.mode = mode;
+    }
+
+    /**
+     * Sets the per-line test: given a line and the mode it is read as,
+     * whether it matches. listTodos uses it for the comment-aware keyword
+     * scan; the pattern still decides where a result's caret lands.
+     */
+    public final void setLineMatcher(BiPredicate<Line, Mode> lineMatcher) {
+        this.lineMatcher = lineMatcher;
     }
 
     public final ListOccurrencesInFilesBuffer getOutputBuffer() {
@@ -426,7 +443,7 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
                 continue;
             if (buf.isLoaded()) {
                 buf.withReadLock(() -> {
-                    Position pos = findInBuffer(buf);
+                    Position pos = lineMatcher != null ? findMatchingLine(buf) : findInBuffer(buf);
                     if (pos != null) {
                         results.add(file);
                         processFile(file, buf.getMode(), pos);
@@ -451,7 +468,7 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
             Buffer buf = Editor.getBufferList().findBuffer(file);
             if (buf != null && buf.isLoaded()) {
                 buf.withReadLock(() -> {
-                    Position pos = findInBuffer(buf);
+                    Position pos = lineMatcher != null ? findMatchingLine(buf) : findInBuffer(buf);
                     if (pos != null) {
                         results.add(file);
                         processFile(file, buf.getMode(), pos);
@@ -467,6 +484,9 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
     }
 
     private void processFile(File file) {
+        // A matcher reads each file as its own mode's text; a pattern
+        // search uses the mode the dialog chose.
+        final Mode fileMode = lineMatcher != null ? Editor.getModeList().getModeForFileName(file.getName()) : mode;
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), encoding))) {
             boolean update = false;
             int lineNumber = 0;
@@ -475,7 +495,9 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
             String s;
             while ((s = reader.readLine()) != null) {
                 ++lineNumber;
-                boolean found = delimited ? findDelimited(s, mode) : find(s);
+                boolean found = lineMatcher != null ? lineMatcher.test(new TextLine(s), fileMode)
+                        : delimited ? findDelimited(s, mode)
+                        : find(s);
                 if (found) {
                     try {
                         outputBuffer.lockWrite();
@@ -571,12 +593,26 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
             outputBuffer.appendOccurrenceLine(pos.getLine());
             while (pos.getLine().next() != null) {
                 pos.moveTo(pos.getLine().next(), 0);
-                if ((pos = find(mode, pos)) != null)
+                if (lineMatcher != null) {
+                    if (!lineMatcher.test(pos.getLine(), mode))
+                        break;
+                    outputBuffer.appendOccurrenceLine(pos.getLine());
+                } else if ((pos = find(mode, pos)) != null)
                     outputBuffer.appendOccurrenceLine(pos.getLine());
                 else
                     break;
             }
         }
+    }
+
+    // The first line the matcher matches, or null: findInBuffer's shape
+    // for a search that is not a pattern.
+    private Position findMatchingLine(Buffer buffer) {
+        final Mode m = buffer.getMode();
+        for (Line line = buffer.getFirstLine(); line != null; line = line.next())
+            if (lineMatcher.test(line, m))
+                return new Position(line, 0);
+        return null;
     }
 
     private void replaceInAllFiles() {
@@ -956,8 +992,14 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
         editor.repaintNow();
         if (d.getFindInFiles() == null)
             return;
+        startSearch(editor, d.getFindInFiles());
+        editor.status("Press Escape to cancel search");
+    }
+
+    /** Runs search in a new List Occurrences buffer, replacing the last one. */
+    public static void startSearch(Editor editor, FindInFiles search) {
         final Buffer oldOutputBuffer = findInFiles == null ? null : findInFiles.getOutputBuffer();
-        findInFiles = d.getFindInFiles();
+        findInFiles = search;
         findInFiles.setOutputBuffer(new ListOccurrencesInFilesBuffer(findInFiles));
         Background.start("FindInFiles", findInFiles);
         Buffer outputBuffer = findInFiles.getOutputBuffer();
@@ -966,7 +1008,6 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
         // After the new one is in the panel, so the panel stays open.
         if (oldOutputBuffer != null && Editor.getBufferList().contains(oldOutputBuffer))
             oldOutputBuffer.kill();
-        editor.status("Press Escape to cancel search");
     }
 
     public static void listFiles() {

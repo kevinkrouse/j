@@ -306,6 +306,7 @@ public abstract class AbstractMode implements Mode {
             'O',
             "listFiles",
             FindInFiles.getFindInFiles() != null);
+        menu.add(editor, "List TODOs", 'D', "listTodos");
         menu.addSeparator();
         final boolean isNotReadOnly = !editor.getBuffer().isReadOnly();
         if (!(editor.getBuffer() instanceof DirectoryBuffer))

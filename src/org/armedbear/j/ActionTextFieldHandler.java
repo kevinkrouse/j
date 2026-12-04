@@ -176,7 +176,8 @@ public final class ActionTextFieldHandler extends FinderTextFieldHandler {
             "findInFiles",
             "findTag",
             "findAction",
-            "listOccurrences");
+            "listOccurrences",
+            "listTodos");
         icon("search-and-replace", "replace", "replaceInFiles");
         icon("directory-list", "dir");
         icon("project", "dirProjectDir");

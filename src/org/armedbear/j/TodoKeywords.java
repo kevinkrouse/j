@@ -101,6 +101,27 @@ public final class TodoKeywords {
         return kept == 0 ? null : hits.subList(0, kept);
     }
 
+    /**
+     * The keywords' regex, every severity together: what a find's pattern
+     * is so its results jump to the keyword. Same match rule as scan.
+     */
+    public static String regex(String source) {
+        final StringBuilder all = new StringBuilder();
+        for (String part : source.split(",")) {
+            final String spec = part.trim();
+            if (spec.isEmpty())
+                continue;
+            final int colon = spec.lastIndexOf(':');
+            final String keyword = colon < 0 ? spec : spec.substring(0, colon).trim();
+            if (keyword.isEmpty())
+                continue;
+            if (all.length() > 0)
+                all.append('|');
+            all.append(Pattern.quote(keyword));
+        }
+        return all.length() == 0 ? null : "\\b(?:" + all + "):";
+    }
+
     // The three severity regexes for source, compiled once per value.
     private static Pattern[] patterns(String source) {
         if (source.equals(patternsSource))
