@@ -175,8 +175,8 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
 
     /**
      * Sets the per-line test: given a line and the mode it is read as,
-     * whether it matches. listTodos uses it for the comment-aware keyword
-     * scan; the pattern still decides where a result's caret lands.
+     * whether it matches. The pattern still decides where a result's
+     * caret lands.
      */
     public final void setLineMatcher(BiPredicate<Line, Mode> lineMatcher) {
         this.lineMatcher = lineMatcher;

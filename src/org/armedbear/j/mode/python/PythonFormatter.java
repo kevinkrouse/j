@@ -69,9 +69,6 @@ public final class PythonFormatter extends Formatter {
     private static final int PYTHON_FORMAT_NUMBER = 8;
     private static final int PYTHON_FORMAT_ESCAPE = 9;
     private static final int PYTHON_FORMAT_ESCAPE_ERROR = 10;
-    private static final int PYTHON_FORMAT_TODO_ERROR = 11;
-    private static final int PYTHON_FORMAT_TODO_WARN = 12;
-    private static final int PYTHON_FORMAT_TODO_INFO = 13;
 
     private static final PythonMode mode = PythonMode.getMode();
 
@@ -685,9 +682,6 @@ public final class PythonFormatter extends Formatter {
             formatTable = newFormatTable();
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(PYTHON_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(PYTHON_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(PYTHON_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_IDENTIFIER, "identifier", "text");
             formatTable.addEntryFromPrefs(PYTHON_FORMAT_KEYWORD, "keyword");

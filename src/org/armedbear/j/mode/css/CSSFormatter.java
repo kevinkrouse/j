@@ -51,9 +51,6 @@ public final class CSSFormatter extends Formatter {
     private static final int CSS_FORMAT_BRACE = 4;
     private static final int CSS_FORMAT_NUMBER = 5;
     private static final int CSS_FORMAT_SELECTOR = 6;
-    private static final int CSS_FORMAT_TODO_ERROR = 7;
-    private static final int CSS_FORMAT_TODO_WARN = 8;
-    private static final int CSS_FORMAT_TODO_INFO = 9;
 
     private static final CSSMode mode = CSSMode.getMode();
 
@@ -423,9 +420,6 @@ public final class CSSFormatter extends Formatter {
             formatTable = new FormatTable("CSSMode");
             formatTable.addEntryFromPrefs(CSS_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(CSS_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(CSS_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(CSS_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(CSS_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(CSS_FORMAT_STRING, "string");
             formatTable.addEntryFromPrefs(CSS_FORMAT_PROPERTY, "property", "keyword");
             formatTable.addEntryFromPrefs(CSS_FORMAT_BRACE, "brace");

@@ -179,18 +179,19 @@ uppercase-letter scan filters almost nothing).
 every mode's segments funnel through its four overloads, so the 6-argument
 one checks `FormatTable.isCommentFormat(format)` and, for a comment format,
 splits the segment at the keyword hits `TodoKeywords.scan` finds, the
-keyword piece in the severity's format. A mode opts in by registering three
-new format ids with no fallback --
-`addEntryFromPrefs(FORMAT_TODO_ERROR, "todoError")` etc. -- because a
-`"comment"` fallback would let every theme's `color.comment` preference
-beat the built-in severity color. Markdown needs nothing extra: its
-`formats[]` array is emitted through the same `addSegment`, and fenced code
-re-encodes embedded ids under 4096, so severity ids under 128 color inside
-fenced blocks for free. Java's ids run to `JAVA_FORMAT_LAST = 14`; C, JS and
-HTML follow through the shared table and their existing `LAST+n` pattern.
-Themes need no new files: `DefaultTheme.SHARED_COLORS` gets the three
-light/dark pairs, and `doc/themes.html` lists the names. The result buffer
-formatters (CheckPath, ListOccurrences, Diff, VCS log/status, Jdb) register
+keyword piece in the severity's format. No mode registers anything:
+`FormatTable.todoSeverityFormats()` adds the three shared entries itself,
+lazily on the first comment line, under the fixed ids `TODO_ERROR`/`TODO_WARN`/
+`TODO_INFO` (120-122, above every mode's own and under the lookup array's
+limit), with no fallback -- a `"comment"` fallback would let every theme's
+`color.comment` preference beat the built-in severity color. A late entry
+rebuilds the lookup array (`addEntry` handles `list == null`). Markdown
+needs nothing extra: its `formats[]` array is emitted through the same
+`addSegment`, and fenced code re-encodes embedded ids under 4096, so
+severity ids under 128 color inside fenced blocks for free. Themes need no
+new files: `DefaultTheme.SHARED_COLORS` gets the three light/dark pairs,
+and `doc/themes.html` lists the names. The result buffer formatters
+(CheckPath, ListOccurrences, Diff, VCS log/status, Jdb) register
 `"comment"` too but hold no source comments; the scan costs them one regex
 pass per comment line. Extension formatters (Tcl, Asm, Autoconf, Verilog,
 VHDL, Scheme) are out of scope: their comments keep the comment color.
@@ -199,10 +200,11 @@ VHDL, Scheme) are out of scope: their comments keep the comment color.
 `TODO_INFO`, inserted before `SEARCH` so search hits paint on top, full width
 like SEARCH and BOOKMARK (added to `changeLane()`'s exclusion list). `Walk`
 gets its own source: per line, `TodoKeywords.scan` the line text; when a
-keyword matches, confirm it's inside a comment via `Mode.lexicalContexts`
-(one bulk pass up to the last hit; modes without a lexicalContexts answer
-fall back to accepting the match — the highlight is the authority, the marks
-are a locator). Guard it with its own 20 ms deadline (`TODO_TIME`) and its
+keyword matches, confirm it's inside a comment via `TodoSearch.contexts`
+(one bulk pass up to the last hit; a formatter that cannot answer in bulk
+falls back to the mode's comment markers, and a mode with no marker at all
+accepts the match — the highlight is the authority, the marks are a
+locator). Guard it with its own 20 ms deadline (`TODO_TIME`) and its
 own too-slow flag, separate from the search source's, so a slow todo scan
 never suppresses search marks. One mark per hit, the keyword and colon as
 tooltip text. Colors: `case TODO_ERROR -> todoColor("color.scrollMarkTodoError",
@@ -220,10 +222,13 @@ trigger is needed.
   dialog launch is extracted as `startSearch(editor, search)`.
 - `listTodos` (Ctrl-Alt D): `TodoSearch.listTodos` builds a `FindInFiles`
   with the matcher set to `TodoSearch.lineMatches` (the mode's formatter
-  answers lexical contexts from the line alone, so a keyword in a block
-  comment continued from the line before is missed in files, as in
-  Markdown's fenced code), the pattern set to `TodoKeywords.regex` so
-  `gotoSource` lands the caret on the keyword, and scope PROJECT when the
+  answers lexical contexts from the line alone, else the mode's comment
+  markers guess line-locally, so a keyword in a block comment continued
+  from the line before is missed in files, as in Markdown's fenced code),
+  the pattern set to `TodoKeywords.regex` so `gotoSource` lands the caret
+  on the keyword, `highlightsMatches` off so the jump does not make the
+  keyword regex the last search (its pattern matches prose too; the dot
+  and mark show the one match), and scope PROJECT when the
   buffer has a project root, else its directory with subdirectories.
   Results, jumping, cancel and the status line come free from
   `ListOccurrencesInFilesBuffer`. Registered in `CommandTable`, a
@@ -232,7 +237,7 @@ trigger is needed.
   the command is still reachable from the menu and the action finder.
 - `nextTodo` / `previousTodo`: in-buffer jumps, modeled on
   `nextChange`/`previousChange` (`KeyMap.java:222-223`), scanning
-  forward/backward from the dot with `Mode.lexicalContexts` for comment
+  forward/backward from the dot with `TodoSearch.contexts` for comment
   membership, landing on the keyword, wrapping with a status message. No
   keymap defaults: `Ctrl-Alt J/K` are reserved for the future
   `nextDiagnostic`/`previousDiagnostic`, which will subsume these once LSP
@@ -263,10 +268,9 @@ command, extension-mode formatters.
    - `Property.java`: `TODO_KEYWORDS` with the default above.
    - `DefaultTheme.java`: `todoError`/`todoWarn`/`todoInfo` in
      `SHARED_COLORS` (light/dark pairs), registered with no fallback.
-   - Mode formatters: three ids and three `addEntryFromPrefs` lines each
-     (Java, CSS, Lisp, LispShell, Makefile, Markdown, Perl, PHP, Properties,
-     Python, Ruby, Shell, XML); `JAVA_FORMAT_LAST` bump to 14 covers C, JS
-     and HTML through the shared table. No call-site changes.
+   - No mode formatter changes: `FormatTable.todoSeverityFormats()`
+     registers the three shared entries lazily under fixed ids
+     (120-122); `addEntry` rebuilds the lookup array for a late entry.
    - Tests: `TodoHighlightTest` (keyword inside `//`, `/* */` continued
      across lines, `KEYWORD:` vs bare `KEYWORD` in prose, case sensitivity,
      word boundary, keyword in a string not colored, two keywords on one

@@ -29,6 +29,15 @@ import java.util.function.Function;
 public final class FormatTable {
     private static final Preferences preferences = Editor.preferences();
 
+    /**
+     * The format ids of the todo severity styles, above every mode's own
+     * (the largest in use is 35) and under the lookup array's limit.
+     * Registered lazily by {@link #todoSeverityFormats}.
+     */
+    public static final int TODO_ERROR = 120;
+    public static final int TODO_WARN = 121;
+    public static final int TODO_INFO = 122;
+
     private String modeName;
     private ArrayList<FormatTableEntry> list;
     private FormatTableEntry[] array;
@@ -208,16 +217,22 @@ public final class FormatTable {
     }
 
     /**
-     * The formats registered as todoError, todoWarn and todoInfo, in
-     * that order; -1 for a severity the table has no entry for, or null
-     * if it has none at all.
+     * The formats for the todo severities: what the modes register under
+     * those names, or, if they register none, the shared entries added
+     * here under {@link #TODO_ERROR} and friends. Never null: the
+     * highlight is on for every mode that formats comments.
      */
     public synchronized int[] todoSeverityFormats() {
         if (todoSeverities == null) {
+            if (firstIdNamed("todoError") < 0 && firstIdNamed("todoWarn") < 0 && firstIdNamed("todoInfo") < 0) {
+                addEntryFromPrefs(TODO_ERROR, "todoError");
+                addEntryFromPrefs(TODO_WARN, "todoWarn");
+                addEntryFromPrefs(TODO_INFO, "todoInfo");
+            }
             final int error = firstIdNamed("todoError");
             final int warn = firstIdNamed("todoWarn");
             final int info = firstIdNamed("todoInfo");
-            todoSeverities = error < 0 && warn < 0 && info < 0 ? null : new int[] { error, warn, info };
+            todoSeverities = new int[] { error, warn, info };
         }
         return todoSeverities;
     }
@@ -356,6 +371,17 @@ public final class FormatTable {
     private void addEntry(FormatTableEntry entry) {
         idsByName = null;
         todoSeverities = null;
+        if (list == null) {
+            // The lookup array was built already; a late entry (the
+            // shared todo styles, registered on first use) rebuilds the
+            // list from it and invalidates the array.
+            list = new ArrayList<>();
+            for (FormatTableEntry e : array)
+                if (e != null)
+                    list.add(e);
+            array = null;
+            initialized = false;
+        }
         int index = indexOf(entry.getFormat());
         if (index >= 0)
             list.set(index, entry);

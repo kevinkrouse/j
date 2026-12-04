@@ -42,6 +42,11 @@ public class Search implements Cloneable {
     private boolean regularExpression;
     private boolean isMultilinePattern;
     private boolean restrictToSelection;
+    // Whether a jump to a match makes this the last search, painting its
+    // matches across the buffer. A locator whose pattern is broader than
+    // what it lists (the todo keywords, matched outside comments too)
+    // turns it off so the highlight does not show non-matches.
+    private boolean highlightsMatches = true;
     // The way it was made to go, as findPrevWord and vim's ? and # go back:
     // vim's n goes on that way, N the other.
     private boolean forward = true;
@@ -121,6 +126,14 @@ public class Search implements Cloneable {
 
     public final void setRegularExpression(boolean b) {
         regularExpression = b;
+    }
+
+    public final boolean highlightsMatches() {
+        return highlightsMatches;
+    }
+
+    public final void setHighlightsMatches(boolean b) {
+        highlightsMatches = b;
     }
 
     public final boolean isMultilinePattern() {

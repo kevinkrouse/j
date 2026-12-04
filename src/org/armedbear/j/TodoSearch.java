@@ -21,7 +21,9 @@
 package org.armedbear.j;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -45,19 +47,65 @@ public final class TodoSearch {
         final List<TodoKeywords.Hit> hits = TodoKeywords.scan(line.getText(), 0, line.length(), keywords);
         if (hits == null)
             return false;
-        final LexicalContext[] contexts;
-        try {
-            contexts = mode.getFormatter(null).lexicalContexts(line, line.length()).orElse(null);
-        }
-        catch (RuntimeException e) {
-            return true;
-        }
+        final LexicalContext[] contexts = contexts(mode, null, line, line.length()).orElse(null);
         if (contexts == null)
             return true;
         for (TodoKeywords.Hit hit : hits)
             if (hit.begin < contexts.length && contexts[hit.begin] == LexicalContext.COMMENT)
                 return true;
         return false;
+    }
+
+    /**
+     * The comment answer for a line: the mode's formatter when it can
+     * answer in bulk, else a line-local guess from the mode's comment
+     * markers, else empty when the mode has no comment marker at all.
+     *
+     * @param buffer the buffer the line belongs to, or null for a file
+     *     read line by line, where the formatter is asked without one
+     */
+    static Optional<LexicalContext[]> contexts(Mode mode, Buffer buffer, Line line, int end) {
+        final int upto = Math.min(end, line.length());
+        Optional<LexicalContext[]> contexts;
+        try {
+            contexts = buffer != null
+                    ? mode.lexicalContexts(buffer, line, upto)
+                    : mode.getFormatter(null).lexicalContexts(line, upto);
+        }
+        catch (RuntimeException e) {
+            contexts = Optional.empty();
+        }
+        if (contexts.isPresent())
+            return contexts;
+        return commentRegions(mode, line, upto);
+    }
+
+    // The line's comment regions, from the mode's markers, for a
+    // formatter that cannot answer: a line-local guess, so a block
+    // comment continued from the line before reads as text, as it does
+    // for a file.
+    private static Optional<LexicalContext[]> commentRegions(Mode mode, Line line, int upto) {
+        final String start = mode.getCommentStart();
+        if (start == null || start.isEmpty())
+            return Optional.empty();
+        final String end = mode.getCommentEnd();
+        final String text = line.getText();
+        final LexicalContext[] out = new LexicalContext[upto + 1];
+        Arrays.fill(out, LexicalContext.NEUTRAL);
+        int at = 0;
+        while ((at = text.indexOf(start, at)) >= 0) {
+            final int stop =
+                    end == null || end.isEmpty() ? text.length() : indexOfOrEnd(text, end, at + start.length());
+            for (int i = at; i < stop && i <= upto; i++)
+                out[i] = LexicalContext.COMMENT;
+            at = stop;
+        }
+        return Optional.of(out);
+    }
+
+    private static int indexOfOrEnd(String text, String s, int from) {
+        final int at = text.indexOf(s, from);
+        return at < 0 ? text.length() : at + s.length();
     }
 
     /**
@@ -88,6 +136,7 @@ public final class TodoSearch {
         search.setListEachOccurrence(true);
         search.setDefaultExcludes(true);
         search.setSearchFilesInMemory(true);
+        search.setHighlightsMatches(false);
         search.setLineMatcher((line, mode) -> lineMatches(line, mode, keywords));
         final File project = ProjectRoot.find(buffer);
         try {
@@ -157,12 +206,11 @@ public final class TodoSearch {
         editor.moveCaretToDotCol();
     }
 
-    // The line's keyword hits inside a comment, appended to hits.
     private static void hitsOn(Buffer buffer, Mode mode, String keywords, Line line, List<Position> hits) {
         final List<TodoKeywords.Hit> scanned = TodoKeywords.scan(line.getText(), 0, line.length(), keywords);
         if (scanned == null)
             return;
-        final LexicalContext[] contexts = mode.lexicalContexts(buffer, line, line.length()).orElse(null);
+        final LexicalContext[] contexts = contexts(mode, buffer, line, line.length()).orElse(null);
         for (TodoKeywords.Hit hit : scanned)
             if (contexts == null || contexts[hit.begin] == LexicalContext.COMMENT)
                 hits.add(new Position(line, hit.begin));

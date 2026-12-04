@@ -53,9 +53,6 @@ public class JavaFormatter extends Formatter {
     protected static final int JAVA_FORMAT_ANNOTATION = 9;
     protected static final int JAVA_FORMAT_ESCAPE = 10;
     protected static final int JAVA_FORMAT_ESCAPE_ERROR = 11;
-    protected static final int JAVA_FORMAT_TODO_ERROR = 12;
-    protected static final int JAVA_FORMAT_TODO_WARN = 13;
-    protected static final int JAVA_FORMAT_TODO_INFO = 14;
 
     /** The last format JavaFormatter uses; CFormatter and HtmlFormatter number theirs after it. */
     public static final int JAVA_FORMAT_LAST = 14;
@@ -790,8 +787,5 @@ public class JavaFormatter extends Formatter {
         table.addEntryFromPrefs(JAVA_FORMAT_ANNOTATION, "annotation", "keyword");
         table.addEntryFromPrefs(JAVA_FORMAT_ESCAPE, "escape");
         table.addEntryFromPrefs(JAVA_FORMAT_ESCAPE_ERROR, "escapeError");
-        table.addEntryFromPrefs(JAVA_FORMAT_TODO_ERROR, "todoError");
-        table.addEntryFromPrefs(JAVA_FORMAT_TODO_WARN, "todoWarn");
-        table.addEntryFromPrefs(JAVA_FORMAT_TODO_INFO, "todoInfo");
     }
 }

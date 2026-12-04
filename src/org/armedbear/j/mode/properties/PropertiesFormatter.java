@@ -40,9 +40,6 @@ public final class PropertiesFormatter extends Formatter {
     private static final byte PROPERTIES_FORMAT_KEY = 3;
     private static final byte PROPERTIES_FORMAT_VALUE = 4;
     private static final byte PROPERTIES_FORMAT_DELIMITER = 5;
-    private static final byte PROPERTIES_FORMAT_TODO_ERROR = 6;
-    private static final byte PROPERTIES_FORMAT_TODO_WARN = 7;
-    private static final byte PROPERTIES_FORMAT_TODO_INFO = 8;
 
     // Line-flag bit: this line continues the previous one, set by
     // parseBuffer and read by the queries. Properties has no string
@@ -217,9 +214,6 @@ public final class PropertiesFormatter extends Formatter {
             formatTable = new FormatTable("PropertiesMode");
             formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_SECTION, "section");
             formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_KEY, "key", "function");
             formatTable.addEntryFromPrefs(PROPERTIES_FORMAT_VALUE, "value", "text");

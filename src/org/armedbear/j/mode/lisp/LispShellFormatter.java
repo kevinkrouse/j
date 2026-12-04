@@ -39,9 +39,6 @@ public final class LispShellFormatter extends Formatter {
     private static final byte FORMAT_COMMENT = 1;
     private static final byte FORMAT_PROMPT = 2;
     private static final byte FORMAT_INPUT = 3;
-    private static final byte FORMAT_TODO_ERROR = 4;
-    private static final byte FORMAT_TODO_WARN = 5;
-    private static final byte FORMAT_TODO_INFO = 6;
 
     private final Pattern defaultPromptRE = Pattern.compile("^[^>\\*\\]]*[>\\*\\]] *");
 
@@ -129,9 +126,6 @@ public final class LispShellFormatter extends Formatter {
             formatTable = new FormatTable("LispShellMode");
             formatTable.addEntryFromPrefs(FORMAT_TEXT, "text");
             formatTable.addEntryFromPrefs(FORMAT_COMMENT, "comment");
-            formatTable.addEntryFromPrefs(FORMAT_TODO_ERROR, "todoError");
-            formatTable.addEntryFromPrefs(FORMAT_TODO_WARN, "todoWarn");
-            formatTable.addEntryFromPrefs(FORMAT_TODO_INFO, "todoInfo");
             formatTable.addEntryFromPrefs(FORMAT_PROMPT, "prompt");
             formatTable.addEntryFromPrefs(FORMAT_INPUT, "input");
         }

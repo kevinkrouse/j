@@ -398,17 +398,17 @@ final class ScrollMarks {
             return new ScrollMarks(editor, marks, y, searchKey(matcher), searchTooSlow, todoTooSlow);
         }
 
-        // A line's todo keywords, marked when they are inside a comment;
-        // a mode that cannot say keeps the mark, the highlight being the
-        // authority and the marks a locator.
+        // A mode that cannot say keeps the mark: the highlight is the
+        // authority, the marks a locator.
         private void todo(Line line, int n, int top, int bottom) {
             final String text = line.getText();
             final List<TodoKeywords.Hit> hits = TodoKeywords.scan(text, 0, text.length(), todoKeywords);
             if (hits == null)
                 return;
-            // One bulk pass over the line, up to the last hit.
+            // Up to the last hit only: nothing past it is asked about.
             final LexicalContext[] contexts =
-                    editor.getMode().lexicalContexts(buffer, line, hits.get(hits.size() - 1).begin + 1).orElse(null);
+                    TodoSearch.contexts(editor.getMode(), buffer, line, hits.get(hits.size() - 1).begin + 1)
+                            .orElse(null);
             for (TodoKeywords.Hit hit : hits) {
                 if (contexts != null && contexts[hit.begin] != LexicalContext.COMMENT)
                     continue;

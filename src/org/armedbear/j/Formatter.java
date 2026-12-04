@@ -506,8 +506,8 @@ public abstract class Formatter {
     }
 
     // The severity formats to split a comment segment into, or null if
-    // format is not a comment format or the table has no severity
-    // colors: the todo highlight is off for this mode.
+    // format is not a comment format. A comment format always gets them:
+    // the table registers the shared severity styles on first ask.
     private int[] todoSeverityFormats(int format) {
         final FormatTable table = getFormatTable();
         return table != null && table.isCommentFormat(format) ? table.todoSeverityFormats() : null;

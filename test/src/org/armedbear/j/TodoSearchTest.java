@@ -47,6 +47,27 @@ public class TodoSearchTest {
     }
 
     @Test
+    public void htmlProseDoesNotMatch() {
+        // The mode's formatter cannot answer in bulk; the comment markers
+        // say: a keyword outside <!-- --> is prose, as in the preference
+        // docs describing the keyword itself.
+        assertFalse(matches(HTML_MODE, "case-sensitively: <code>TODO:</code> matches"));
+        assertFalse(matches(HTML_MODE, "<p>FIXME: not a comment</p>"));
+        assertTrue(matches(HTML_MODE, "<!-- TODO: fix -->"));
+        assertTrue(matches(HTML_MODE, "<p>x</p> <!-- FIXME: y --> <p>z</p>"));
+    }
+
+    @Test
+    public void aLineCommentMarkerMatchesToTheEndOfTheLine() {
+        // A mode whose formatter cannot answer and whose comment runs to
+        // the end of the line, from the marker alone.
+        assertTrue(matches(RUBY_MODE, "# TODO: fix"));
+        assertTrue(matches(MAKEFILE_MODE, "\t# TODO: fix"));
+        assertTrue(matches(RUBY_MODE, "x = 1 # TODO: after the marker, all comment"));
+        assertFalse(matches(RUBY_MODE, "x = 1 # no keyword here"));
+    }
+
+    @Test
     public void aModeThatCannotSayAcceptsTheMatch() {
         // Plain text has no comments and no answer: the locator keeps it.
         assertTrue(matches(PLAIN_TEXT_MODE, "TODO: fix"));
