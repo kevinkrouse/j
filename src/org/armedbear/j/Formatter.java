@@ -37,6 +37,7 @@ public abstract class Formatter {
     protected Color colorMatchingBracketBackground;
     protected Color colorSearchMatchBackground;
     protected Color colorCurrentSearchMatchBackground;
+    protected Color colorWordHighlightBackground;
 
     protected LineSegmentList segmentList = new LineSegmentList();
 
@@ -197,6 +198,14 @@ public abstract class Formatter {
                 Property.COLOR_SEARCH_MATCH_BACKGROUND,
                 Property.COLOR_MATCHING_BRACKET_BACKGROUND);
         return colorSearchMatchBackground;
+    }
+
+    /** Its own color, never the search's: these show without a search asked for. */
+    public Color getWordHighlightBackgroundColor() {
+        if (colorWordHighlightBackground == null)
+            colorWordHighlightBackground =
+                    color("wordHighlightBackground", Property.COLOR_WORD_HIGHLIGHT_BACKGROUND);
+        return colorWordHighlightBackground;
     }
 
     /**
@@ -540,6 +549,7 @@ public abstract class Formatter {
         colorMatchingBracketBackground = null;
         colorSearchMatchBackground = null;
         colorCurrentSearchMatchBackground = null;
+        colorWordHighlightBackground = null;
         rainbowColors = null;
         unmatchedDelimiterColor = null;
         hoverLinkColor = null;

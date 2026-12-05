@@ -3661,11 +3661,14 @@ public final class Display extends JComponent implements ActionListener, FocusLi
 
     /**
      * The matches of the last search on the line, and over them the one a
-     * search being typed is on, behind the text. See
-     * {@link Editor#getSearchMatches}.
+     * search being typed is on, behind the text. Under them all, the caret's
+     * word's occurrences, in their own subtler color. See
+     * {@link Editor#getSearchMatches} and {@link Editor#getWordHighlightMatches}.
      */
     private void highlightSearchMatches(Line line, Graphics2D g2d, int y) {
         final Formatter formatter = editor.getFormatter();
+        fillSpans(line, editor.getWordHighlightMatches(line),
+                formatter.getWordHighlightBackgroundColor(), g2d, y);
         fillSpans(line, editor.getSearchMatches(line), formatter.getSearchMatchBackgroundColor(), g2d, y);
         fillSpans(line, editor.getCurrentSearchMatch(line), formatter.getCurrentSearchMatchBackgroundColor(), g2d, y);
     }

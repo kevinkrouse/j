@@ -145,6 +145,7 @@ public final class Property implements Comparable<Property> {
     public static final Property HIGHLIGHT_BRACKETS = createProperty("highlightBrackets", false);
     public static final Property HIGHLIGHT_MATCHING_BRACKET = createProperty("highlightMatchingBracket", false);
     public static final Property HIGHLIGHT_SEARCH_MATCHES = createProperty("highlightSearchMatches", false);
+    public static final Property HIGHLIGHT_WORD = createProperty("highlightWordUnderCursor", true);
     public static final Property HTTP_ENABLE_COOKIES = createProperty("httpEnableCookies", false);
     public static final Property IMAP_USE_LOCAL_CACHE = createProperty("imapUseLocalCache", true);
     public static final Property INDENT_AFTER_BRACE = createProperty("indentAfterBrace", true);
@@ -330,6 +331,8 @@ public final class Property implements Comparable<Property> {
     public static final Property COLOR_TEXT = createProperty("color.text");
     public static final Property COLOR_SELECTION_BACKGROUND = createProperty("color.selectionBackground");
     public static final Property COLOR_SEARCH_MATCH_BACKGROUND = createProperty("color.searchMatchBackground");
+    public static final Property COLOR_WORD_HIGHLIGHT_BACKGROUND =
+            createProperty("color.wordHighlightBackground");
     public static final Property COLOR_CURRENT_SEARCH_MATCH_BACKGROUND =
             createProperty("color.currentSearchMatchBackground");
     public static final Property COLOR_VERTICAL_RULE = createProperty("color.verticalRule");

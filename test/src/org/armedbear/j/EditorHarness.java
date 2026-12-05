@@ -240,6 +240,17 @@ public final class EditorHarness {
         return spans(editor.getSearchMatches(lineAt(lineNumber)));
     }
 
+    /** Highlights the caret's word now: for tests. */
+    public EditorHarness wordHighlight() {
+        editor.wordHighlightNow();
+        return this;
+    }
+
+    /** The caret's word's matches painted on a line, as "start-end ...". */
+    public String wordHighlightMatches(int lineNumber) {
+        return spans(editor.getWordHighlightMatches(lineAt(lineNumber)));
+    }
+
     /** The match painted as the one incsearch is on, as "start-end". */
     public String currentSearchMatch(int lineNumber) {
         return spans(editor.getCurrentSearchMatch(lineAt(lineNumber)));
@@ -547,6 +558,7 @@ public final class EditorHarness {
      */
     public void close() {
         ElectricCommands.endParenFlash(editor);
+        editor.disposeWordHighlighter();
         Editor.getBufferList().remove(buffer);
         Editor.getEditorList().remove(editor);
         if (!ERRORS.isEmpty()) {

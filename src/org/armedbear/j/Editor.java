@@ -141,6 +141,41 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     private boolean searchHighlightHidden;
     private static boolean sharedSearchHighlightHidden;
 
+    // The caret's word's occurrences: see WordHighlighter.
+    private WordHighlighter wordHighlighter;
+
+    /** The caret's word's matches on a line, as offset pairs, or null. */
+    public final int[] getWordHighlightMatches(Line line) {
+        return wordHighlighter == null ? null : wordHighlighter.matches(line);
+    }
+
+    /** getWordHighlightMatches for every line, for the scroll bar, or null. */
+    public final SearchMatcher getWordHighlightMatcher() {
+        return wordHighlighter == null ? null : wordHighlighter.matcher();
+    }
+
+    private WordHighlighter wordHighlighter() {
+        if (wordHighlighter == null)
+            wordHighlighter = new WordHighlighter(this);
+        return wordHighlighter;
+    }
+
+    /** The window is closing: stop the timer and leave the buffer's followers. */
+    void disposeWordHighlighter() {
+        if (wordHighlighter != null)
+            wordHighlighter.dispose();
+    }
+
+    /** Now, without the delay: for tests. */
+    void wordHighlightNow() {
+        wordHighlighter().highlightNow();
+    }
+
+    /** Notes the caret moved, without computing: for tests. */
+    void wordHighlightObserve() {
+        wordHighlighter().onCommand();
+    }
+
     /** The shareSearch preference, which vim edit mode's n reads too. */
     public static boolean isSearchShared() {
         return preferences().getBooleanProperty(Property.SHARE_SEARCH);
@@ -687,10 +722,13 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     public static final void removeEditor(Editor editor) {
+        editor.disposeWordHighlighter();
         editorList.remove(editor);
     }
 
     public static final void removeEditors(Collection<Editor> editors) {
+        for (Editor editor : editors)
+            editor.disposeWordHighlighter();
         editorList.removeAll(editors);
     }
 
@@ -1342,6 +1380,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             buffer.afterCommand(this);
         MarkdownInlineImages.onEdit(this);
         MarkdownFences.onEdit(this);
+        wordHighlighter().onCommand();
         viewChanged(this);
         final Editor current = currentEditor();
         if (current != null && current.getFrame() != null)
@@ -3383,6 +3422,10 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         display.endCommand();
         display.repaintChangedLines();
         updateScrollBars();
+        // A click inside the selection, or a jump to a scroll bar mark,
+        // moves the caret without a command: no commandRan to hear it.
+        if (wordHighlighter != null)
+            wordHighlighter.onCommand();
         Sidebar sidebar = getSidebar();
         if (sidebar != null)
             sidebar.setUpdateFlag(SIDEBAR_POSITION);

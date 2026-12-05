@@ -272,6 +272,11 @@ final class SideFormatter extends Formatter {
     }
 
     @Override
+    public Color getWordHighlightBackgroundColor() {
+        return own.getWordHighlightBackgroundColor();
+    }
+
+    @Override
     public Color getCurrentSearchMatchBackgroundColor() {
         return own.getCurrentSearchMatchBackgroundColor();
     }

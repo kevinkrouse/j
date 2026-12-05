@@ -202,6 +202,7 @@ public final class DefaultTheme {
         "selectionBackground",
         "matchingBracketBackground",
         "searchMatchBackground",
+        "wordHighlightBackground",
         "verticalRule",
         "lineNumber",
         "gutterBorder",
@@ -504,6 +505,9 @@ public final class DefaultTheme {
             return new Color(214, 228, 242);
         if (thing == "searchMatchBackground")
             return new Color(255, 221, 102);
+        // Translucent: subtle behind text on any background.
+        if (thing == "wordHighlightBackground")
+            return new Color(128, 128, 128, 80);
         if (thing == "preprocessor")
             return new Color(255, 0, 0);
         if (thing == "comment")

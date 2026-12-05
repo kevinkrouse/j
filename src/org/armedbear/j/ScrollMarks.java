@@ -50,6 +50,7 @@ final class ScrollMarks {
         TODO_ERROR("TODO"),
         TODO_WARN("TODO"),
         TODO_INFO("TODO"),
+        WORD("Word"),
         SEARCH("Search"),
         BOOKMARK("Bookmark");
 
@@ -61,7 +62,8 @@ final class ScrollMarks {
 
         /** Whether it is drawn in the narrow lane beside the text, as the gutter's change bar. */
         boolean changeLane() {
-            return this != SEARCH && this != BOOKMARK && this != TODO_ERROR && this != TODO_WARN && this != TODO_INFO;
+            return this != WORD && this != SEARCH && this != BOOKMARK && this != TODO_ERROR && this != TODO_WARN
+                    && this != TODO_INFO;
         }
     }
 
@@ -81,6 +83,8 @@ final class ScrollMarks {
     // The same for finding the todo keywords, its own budget so a slow
     // todo scan never suppresses the search marks.
     private static final long TODO_TIME = 20_000_000;
+    // The same for the caret's word, whose matcher changes on its own.
+    private static final long WORD_TIME = 20_000_000;
 
     private static final Comparator<Mark> PAINT_ORDER =
             Comparator.comparingInt((Mark m) -> m.kind().ordinal()).thenComparingInt(Mark::y);
@@ -98,6 +102,7 @@ final class ScrollMarks {
     private final boolean changes;
     private final Marker[] bookmarks;
     private final Object searchKey;
+    private final Object wordKey;
     private final List<Buffer.ChangeSpan> spans;
     private final List<Line> openers;
 
@@ -112,6 +117,8 @@ final class ScrollMarks {
     final boolean searchTooSlow;
     /** The same for finding the todo keywords. */
     final boolean todoTooSlow;
+    /** The same for finding the caret's word's matches. */
+    final boolean wordTooSlow;
     private final List<Mark> paintOrder;
 
     private ScrollMarks(
@@ -119,8 +126,10 @@ final class ScrollMarks {
             List<Mark> marks,
             int height,
             Object searchKey,
+            Object wordKey,
             boolean searchTooSlow,
-            boolean todoTooSlow) {
+            boolean todoTooSlow,
+            boolean wordTooSlow) {
         buffer = editor.getBuffer();
         firstLine = buffer.getFirstLine();
         modCount = buffer.getModCount();
@@ -134,8 +143,10 @@ final class ScrollMarks {
         spans = buffer.getChangeSpans();
         openers = openers(buffer);
         this.searchKey = searchKey;
+        this.wordKey = wordKey;
         this.searchTooSlow = searchTooSlow;
         this.todoTooSlow = todoTooSlow;
+        this.wordTooSlow = wordTooSlow;
         this.marks = marks;
         this.height = height;
         paintOrder = new ArrayList<>(marks);
@@ -175,7 +186,8 @@ final class ScrollMarks {
                 && sameBookmarks()
                 && b.getChangeSpans() == spans
                 && openers(b) == openers
-                && Objects.equals(searchKey(editor.getSearchMatcher()), searchKey);
+                && Objects.equals(searchKey(editor.getSearchMatcher()), searchKey)
+                && Objects.equals(searchKey(editor.getWordHighlightMatcher()), wordKey);
     }
 
     // By identity: Marker.equals matches a moved bookmark dropped again
@@ -209,7 +221,7 @@ final class ScrollMarks {
     }
 
     static ScrollMarks build(Editor editor) {
-        return build(editor, null, SEARCH_TIME, TODO_TIME);
+        return build(editor, null, SEARCH_TIME, TODO_TIME, WORD_TIME);
     }
 
     /**
@@ -219,7 +231,7 @@ final class ScrollMarks {
      *     nanoseconds
      */
     static ScrollMarks build(Editor editor, ScrollMarks last, long searchTime) {
-        return build(editor, last, searchTime, TODO_TIME);
+        return build(editor, last, searchTime, TODO_TIME, WORD_TIME);
     }
 
     /**
@@ -230,6 +242,14 @@ final class ScrollMarks {
      * @param todoTime the same for finding the todo keywords
      */
     static ScrollMarks build(Editor editor, ScrollMarks last, long searchTime, long todoTime) {
+        return build(editor, last, searchTime, todoTime, WORD_TIME);
+    }
+
+    /**
+     * @param wordTime the same for finding the caret's word's matches
+     */
+    static ScrollMarks build(
+            Editor editor, ScrollMarks last, long searchTime, long todoTime, long wordTime) {
         final Buffer buffer = editor.getBuffer();
         try {
             buffer.lockRead();
@@ -239,7 +259,7 @@ final class ScrollMarks {
             return null;
         }
         try {
-            return new Walk(editor, last, searchTime, todoTime).run();
+            return new Walk(editor, last, searchTime, todoTime, wordTime).run();
         }
         finally {
             buffer.unlockRead();
@@ -263,16 +283,25 @@ final class ScrollMarks {
         private final List<Mark> marks = new ArrayList<>();
         private final SearchMatcher matcher;
         private final long searchTime;
+        private long searchSpent;
         private boolean searching;
         private boolean searchTooSlow;
         private final List<Mark> searchMarks = new ArrayList<>();
         // The todo keyword scan: its own budget and too-slow flag, so a
         // slow scan never suppresses the search marks.
         private final long todoTime;
+        private long todoSpent;
         private final String todoKeywords;
         private boolean todoing;
         private boolean todoTooSlow;
         private final List<Mark> todoMarks = new ArrayList<>();
+        // The caret's word: its own budget and flag, its own matcher.
+        private final SearchMatcher wordMatcher;
+        private final long wordTime;
+        private long wordSpent;
+        private boolean wording;
+        private boolean wordTooSlow;
+        private final List<Mark> wordMarks = new ArrayList<>();
         // A comparison side's changes, and the next not yet passed.
         private final List<Buffer.ChangeSpan> changeSpans;
         private int nextChange;
@@ -290,10 +319,11 @@ final class ScrollMarks {
         private int spanTop;
         private int spanBottom;
 
-        Walk(Editor editor, ScrollMarks last, long searchTime, long todoTime) {
+        Walk(Editor editor, ScrollMarks last, long searchTime, long todoTime, long wordTime) {
             this.editor = editor;
             this.searchTime = searchTime;
             this.todoTime = todoTime;
+            this.wordTime = wordTime;
             buffer = editor.getBuffer();
             matcher = editor.getSearchMatcher();
             searchTooSlow = matcher != null
@@ -305,6 +335,13 @@ final class ScrollMarks {
             todoKeywords = buffer.getStringProperty(Property.TODO_KEYWORDS);
             todoTooSlow = last != null && last.buffer == buffer && last.todoTooSlow;
             todoing = !todoTooSlow;
+            wordMatcher = editor.getWordHighlightMatcher();
+            wordTooSlow = wordMatcher != null
+                    && last != null
+                    && last.buffer == buffer
+                    && last.wordTooSlow
+                    && wordMatcher.key().equals(last.wordKey);
+            wording = wordMatcher != null && !wordTooSlow;
             changes = changesShown(buffer);
             signs = changes ? buffer.getSigns() : null;
             changeSpans = buffer.getChangeSpans();
@@ -332,13 +369,12 @@ final class ScrollMarks {
 
         ScrollMarks run() {
             final Line first = buffer.firstVisibleLine();
-            final long searchDeadline = System.nanoTime() + searchTime;
-            final long todoDeadline = System.nanoTime() + todoTime;
+            // Each scan's own time spent: they share the walk but not the budget.
+            int n = 0;
             int y = 0;
             // A hidden line is marked on its fold's visible first line.
             int shownTop = 0;
             int shownBottom = 0;
-            int n = 0;
             for (Line line = buffer.getFirstLine(); line != null; line = line.next(), n++) {
                 // Where a change with no lines here goes, as the comparison
                 // track draws it: under the line before, over its fillers.
@@ -354,21 +390,38 @@ final class ScrollMarks {
                 }
                 change(line, n, shownTop, shownBottom, boundary);
                 if (searching) {
-                    if ((n & 15) == 0 && System.nanoTime() > searchDeadline) {
+                    final long began = System.nanoTime();
+                    if ((n & 15) == 0 && searchSpent >= searchTime) {
                         // Some of the matches would say the rest have none.
                         searching = false;
                         searchTooSlow = true;
                         searchMarks.clear();
-                    } else
+                    } else {
                         search(line, n, shownTop, shownBottom);
+                        searchSpent += System.nanoTime() - began;
+                    }
+                }
+                if (wording) {
+                    final long began = System.nanoTime();
+                    if ((n & 15) == 0 && wordSpent >= wordTime) {
+                        wording = false;
+                        wordTooSlow = true;
+                        wordMarks.clear();
+                    } else {
+                        word(line, n, shownTop, shownBottom);
+                        wordSpent += System.nanoTime() - began;
+                    }
                 }
                 if (todoing) {
-                    if ((n & 15) == 0 && System.nanoTime() > todoDeadline) {
+                    final long began = System.nanoTime();
+                    if ((n & 15) == 0 && todoSpent >= todoTime) {
                         todoing = false;
                         todoTooSlow = true;
                         todoMarks.clear();
-                    } else
+                    } else {
                         todo(line, n, shownTop, shownBottom);
+                        todoSpent += System.nanoTime() - began;
+                    }
                 }
                 List<Integer> indices = bookmarks.isEmpty() ? null : bookmarks.get(line);
                 if (indices == null && !closedBookmarks.isEmpty())
@@ -392,10 +445,12 @@ final class ScrollMarks {
                     if (changeSpans.get(nextChange).count() == 0)
                         point(changeSpans.get(nextChange), buffer.getLastLine(), n - 1, shownBottom);
             marks.addAll(searchMarks);
+            marks.addAll(wordMarks);
             marks.addAll(todoMarks);
             // By y within a line too: near() stops at the first mark past the pointer.
             marks.sort(Comparator.comparingInt(Mark::lineNumber).thenComparingInt(Mark::y));
-            return new ScrollMarks(editor, marks, y, searchKey(matcher), searchTooSlow, todoTooSlow);
+            return new ScrollMarks(editor, marks, y, searchKey(matcher), searchKey(wordMatcher), searchTooSlow,
+                    todoTooSlow, wordTooSlow);
         }
 
         // A mode that cannot say keeps the mark: the highlight is the
@@ -436,6 +491,22 @@ final class ScrollMarks {
                         top,
                         bottom - top,
                         count == 1 ? Kind.SEARCH.label : Kind.SEARCH.label + " (" + count + " matches)"));
+        }
+
+        private void word(Line line, int n, int top, int bottom) {
+            final int[] spans = wordMatcher.matches().apply(line);
+            if (spans == null)
+                return;
+            final int count = spans.length / 2;
+            wordMarks.add(
+                new Mark(Kind.WORD,
+                        line,
+                        spans[0],
+                        n,
+                        1,
+                        top,
+                        bottom - top,
+                        count == 1 ? Kind.WORD.label : Kind.WORD.label + " (" + count + " matches)"));
         }
 
         private void change(Line line, int n, int top, int bottom, int boundary) {
@@ -726,6 +797,9 @@ final class ScrollMarks {
                 case SEARCH -> preference(
                     "color.scrollMarkSearch",
                     vivid(editor.getFormatter().getSearchMatchBackgroundColor(), dark));
+                // Grey: vivid() would make a translucent grey indistinguishable from the search's mark.
+                case WORD -> preference(
+                    "color.scrollMarkWord", dark ? new Color(0x9a9a9a) : new Color(0x707070));
                 case BOOKMARK ->
                         preference("color.scrollMarkBookmark", dark ? new Color(0xc297f0) : new Color(0x8250df));
             };

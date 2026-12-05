@@ -641,12 +641,13 @@ is set, nine colors chosen for a light or dark background are used.
 <b>Default value:</b> None
 </dl>
 
-<code><a name="color.scrollMark">color.scrollMarkBookmark, color.scrollMarkConflict, color.scrollMarkSearch, color.scrollMarkTodoError, color.scrollMarkTodoWarn, color.scrollMarkTodoInfo</a></code>
+<code><a name="color.scrollMark">color.scrollMarkBookmark, color.scrollMarkConflict, color.scrollMarkSearch, color.scrollMarkTodoError, color.scrollMarkTodoWarn, color.scrollMarkTodoInfo, color.scrollMarkWord</a></code>
 <dl>
 <dd>
 The colors of the marks on the vertical scroll bar, with
 <a href="#scrollBarMarks">scrollBarMarks</a>, of bookmarks, conflicts,
-search matches and <a href="#todoKeywords">todoKeywords</a> annotations.
+search matches, <a href="#todoKeywords">todoKeywords</a> annotations and the
+occurrences of <a href="#highlightWordUnderCursor">highlightWordUnderCursor</a>.
 Changes are marked in the change marks' colors:
 <a href="#color.change">color.change</a> and
 <a href="#color.savedChange">color.savedChange</a> for j's own;
@@ -716,6 +717,19 @@ carries meaning. Set, the color is used as-is.
 <p>
 <b>See also:</b> <a href="#showWhitespace">showWhitespace</a>,
 <a href="#whitespaceStyle">whitespaceStyle</a>
+</dl>
+
+<code><a name="color.wordHighlightBackground">color.wordHighlightBackground</a></code>
+<dl>
+<dd>
+Background color for the occurrences of the word the caret rests on, with
+<a href="#highlightWordUnderCursor">highlightWordUnderCursor</a>. Its own
+color, never the search's: unset, a translucent grey, subtle behind text on
+any background.
+<p>
+<b>Default value:</b> None
+<p>
+<b>See also:</b> <a href="#highlightWordUnderCursor">highlightWordUnderCursor</a>
 </dl>
 
 <code><a name="compareAlign">compareAlign</a></code>
@@ -1355,6 +1369,26 @@ next search. In <a href="editmodes.html">vim edit mode</a> vim's own
 <b>See also:</b>
 <a href="#color.searchMatchBackground">color.searchMatchBackground</a>,
 <a href="#shareSearch">shareSearch</a>
+</dl>
+
+<code><a name="highlightWordUnderCursor">highlightWordUnderCursor</a></code>
+<dl>
+<dd>
+If true, once the caret has rested a moment, every whole-word occurrence of
+the word it rests on is highlighted in the window, in a subtler color than a
+search's, and marked on the vertical scroll bar with
+<a href="#scrollBarMarks">scrollBarMarks</a>. An edit clears the highlights
+until the caret moves again; moving within the highlighted word, or onto
+another occurrence of it, keeps them. These are not a search: <code>n</code>
+and <code>N</code> stay with the last one. In
+<a href="editmodes.html">vim edit mode</a> they are separate from
+<code>hlsearch</code>, which shows the last search's matches.
+<p>
+<b>Default value:</b> true
+<p>
+<b>See also:</b>
+<a href="#color.wordHighlightBackground">color.wordHighlightBackground</a>,
+<a href="#highlightSearchMatches">highlightSearchMatches</a>
 </dl>
 
 <code><a name="HtmlMode.color.anchor">HtmlMode.color.anchor</a></code>
