@@ -64,7 +64,7 @@ public record Transient(String id, String title, String help, List<Group> groups
     }
 
     /** One line of the popup: a key, what it does, and maybe a value. */
-    public sealed interface Item permits Switch, Option, Command, Prefix {
+    public sealed interface Item permits Switch, Option, Command, Prefix, Button {
         /** One or two characters: "s", "-a". */
         String key();
 
@@ -75,13 +75,29 @@ public record Transient(String id, String title, String help, List<Group> groups
      * On or off.
      *
      * @param name what it is called where it is shown on: "--all"
+     * @param icon the name of an {@link org.armedbear.j.util.Icons} svg to draw the
+     *     filter bar's chip as, lit when on; null for its text
      * @param binding where its value lives, or null for the popup's values
      */
-    public record Switch(String key, String name, String description, Binding<Boolean> binding) implements Item {
+    public record Switch(String key, String name, String description, String icon, Binding<Boolean> binding)
+            implements Item {
+        public Switch(String key, String name, String description, Binding<Boolean> binding) {
+            this(key, name, description, null, binding);
+        }
+
         public static Switch of(String key, String name, String description) {
-            return new Switch(key, name, description, null);
+            return new Switch(key, name, description, null, null);
         }
     }
+
+    /**
+     * A command with an icon for its chip: clicking it runs the command,
+     * as a {@link Command}'s key does. It has no value of its own.
+     *
+     * @param icon the name of an {@link org.armedbear.j.util.Icons} svg to draw
+     * @param command the j command to run
+     */
+    public record Button(String key, String name, String description, String icon, String command) implements Item {}
 
     /**
      * A value, picked by a chooser.

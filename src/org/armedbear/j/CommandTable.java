@@ -317,6 +317,7 @@ public class CommandTable {
             add("pushPosition", Editor::pushPosition);
             add("quit", FileCommands::quit);
             add("redo", EditCommands::redo);
+            add("rerunSearch", e -> ListOccurrencesBuffer.rerunSearch());
             add("resetDisplay", e -> Editor.resetDisplay());
             add("revertBuffer", FileCommands::revertBuffer);
             add("revertLines", ChangeMarks::revertLines);
@@ -656,6 +657,10 @@ public class CommandTable {
             add("listMatchingTags", e -> TagCommands.listMatchingTags(), (e, s) -> TagCommands.listMatchingTags(s));
             add("listMatchingTagsAtDot", e -> TagCommands.listMatchingTagsAtDot());
             add("listOccurrences", e -> ListOccurrencesBuffer.listOccurrences());
+            add(
+                "listOccurrencesFilter",
+                ListOccurrencesBuffer::listOccurrencesFilter,
+                (e, s) -> ListOccurrencesBuffer.listOccurrencesFilter(e, s));
             add("listOccurrencesOfPatternAtDot", e -> ListOccurrencesBuffer.listOccurrencesOfPatternAtDot());
             add("listProperties", e -> PropertiesDialog.listProperties());
             add("listRegisters", e -> Registers.listRegisters());

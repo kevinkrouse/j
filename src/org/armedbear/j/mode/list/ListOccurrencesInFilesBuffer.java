@@ -36,16 +36,17 @@ import org.armedbear.j.util.Utilities;
 public final class ListOccurrencesInFilesBuffer extends ListOccurrencesBuffer {
     private Position lastDotPos;
 
-    // Find in files.
     public ListOccurrencesInFilesBuffer(Search search) {
         super(search);
-        if (search instanceof FindInFiles findInFiles) {
-            appendLine("Files: " + findInFiles.getFiles());
-            if (search.wholeWordsOnly())
-                appendLine("Mode: " + findInFiles.getMode().getDisplayName());
-            renumber();
-        }
         title = "\"" + search.getPattern() + "\"";
+        appendStatusLine("Searching...");
+        setLoaded(true);
+    }
+
+    /** Emptied for a rerun: the status line again, the occurrences to come. */
+    public void clearListing() {
+        empty();
+        appendStatusLine("Searching...");
         setLoaded(true);
     }
 
@@ -100,9 +101,7 @@ public final class ListOccurrencesInFilesBuffer extends ListOccurrencesBuffer {
                 }
             }
             if (line instanceof FileLine fileLine) {
-                // Mark file visited.
                 fileLine.markVisited();
-                // Advance dot to next line.
                 Position dot = editor.getDot();
                 if (dot.equals(pos) && dot.getNextLine() != null) {
                     dot.moveTo(dot.getNextLine(), 0);
@@ -141,7 +140,6 @@ public final class ListOccurrencesInFilesBuffer extends ListOccurrencesBuffer {
             findOccurrence(editor, line);
     }
 
-    // Move dot to line (in all editors) and call findOccurrenceAtDot().
     private void findOccurrence(Editor editor, Line line) {
         if (line instanceof OccurrenceLine) {
             for (Editor ed : Editor.getEditorList()) {
@@ -156,15 +154,6 @@ public final class ListOccurrencesInFilesBuffer extends ListOccurrencesBuffer {
 
     public final void appendFileLine(File file, boolean listEachOccurrence) {
         appendLine(new FileLine(file, listEachOccurrence));
-    }
-
-    @Override
-    protected String getOptions() {
-        String s = super.getOptions();
-        if (search instanceof FindInFiles findInFiles)
-            if (findInFiles.getIncludeSubdirs())
-                s = s.concat(", include subdirectories");
-        return s;
     }
 
     @Override

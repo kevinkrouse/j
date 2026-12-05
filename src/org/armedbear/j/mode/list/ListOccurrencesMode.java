@@ -24,6 +24,7 @@ package org.armedbear.j.mode.list;
 import static org.armedbear.j.Constants.*;
 
 import java.awt.event.KeyEvent;
+import java.util.List;
 import javax.swing.JPopupMenu;
 import org.armedbear.j.AbstractMode;
 import org.armedbear.j.Buffer;
@@ -32,6 +33,7 @@ import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Mode;
 import org.armedbear.j.Property;
+import org.armedbear.j.transients.Transient;
 
 public final class ListOccurrencesMode extends AbstractMode implements Mode {
     private static final ListOccurrencesMode mode = new ListOccurrencesMode();
@@ -64,12 +66,48 @@ public final class ListOccurrencesMode extends AbstractMode implements Mode {
         return "Results";
     }
 
+    // The search's chips over the listing: pattern, files, switches, preview, rerun.
+    @Override
+    public List<Transient.Item> getFilters(Editor editor) {
+        return ListOccurrencesFilters.of(editor);
+    }
+
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
-        km.mapKey(KeyEvent.VK_ENTER, 0, "findOccurrenceAtDot");
-        km.mapKey(KeyEvent.VK_G, CTRL_MASK | SHIFT_MASK, "findOccurrenceAtDot");
         km.mapKey(VK_DOUBLE_MOUSE_1, 0, "mouseFindOccurrence");
         km.mapKey(VK_MOUSE_2, 0, "mouseFindOccurrence");
-        km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK, "findOccurrenceAtDotAndKillList");
+        listKeys(km);
+    }
+
+    // Enter visits, Ctrl Enter or Ctrl R reruns, Ctrl Shift Enter visits and
+    // kills the list, and a letter picks a chip: p pattern, i ignore case,
+    // ... These are the modal keys too: the listing is read-only, so in
+    // vim's normal mode they win over vim's, as the log's do.
+    private static void listKeys(KeyMap km) {
+        km.mapKey(KeyEvent.VK_ENTER, 0, "findOccurrenceAtDot");
+        km.mapKey(KeyEvent.VK_G, CTRL_MASK | SHIFT_MASK, "findOccurrenceAtDot");
+        km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK | SHIFT_MASK, "findOccurrenceAtDotAndKillList");
+        km.mapKey('p', "listOccurrencesFilter pattern");
+        km.mapKey('r', "listOccurrencesFilter replace");
+        km.mapKey('f', "listOccurrencesFilter files");
+        km.mapKey('s', "listOccurrencesFilter search in");
+        km.mapKey('x', "listOccurrencesFilter regex");
+        km.mapKey('i', "listOccurrencesFilter ignore case");
+        km.mapKey('w', "listOccurrencesFilter whole words");
+        km.mapKey('l', "listOccurrencesFilter list occurrences");
+        km.mapKey('v', "listOccurrencesFilter preview");
+        km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK, "rerunSearch");
+        km.mapKey(KeyEvent.VK_R, CTRL_MASK, "rerunSearch");
+    }
+
+    private static KeyMap modalKeyMap;
+
+    @Override
+    public synchronized KeyMap getModalKeyMap() {
+        if (modalKeyMap == null) {
+            modalKeyMap = new KeyMap();
+            listKeys(modalKeyMap);
+        }
+        return modalKeyMap;
     }
 }

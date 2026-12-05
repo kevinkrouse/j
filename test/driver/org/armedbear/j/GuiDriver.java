@@ -240,6 +240,7 @@ public final class GuiDriver {
         "diff",
         "diffGotoFile",
         "dropBookmark",
+        "findInFiles",
         "finish",
         "help",
         "incrementalFind",

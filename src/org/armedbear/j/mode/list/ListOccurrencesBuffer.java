@@ -21,8 +21,14 @@
 
 package org.armedbear.j.mode.list;
 
+import static org.armedbear.j.Constants.REFRAME;
+import static org.armedbear.j.Constants.REPAINT;
+
 import java.awt.AWTEvent;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.Timer;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Debug;
 import org.armedbear.j.Directories;
@@ -38,10 +44,25 @@ import org.armedbear.j.Replacement;
 import org.armedbear.j.Search;
 import org.armedbear.j.SearchCommands;
 import org.armedbear.j.WindowCommands;
+import org.armedbear.j.transients.FilterBar;
+import org.armedbear.j.transients.Transient.Item;
+import org.armedbear.j.transients.Transient.Option;
+import org.armedbear.j.transients.Transient.Switch;
+import org.armedbear.j.util.Utilities;
 
 public class ListOccurrencesBuffer extends Buffer {
+    // How long the caret settles before the preview follows it, as the log's does.
+    private static final int FOLLOW_DELAY = 100;
+
     protected final Search search;
     private final Buffer sourceBuffer;
+
+    // Whether a window bound under this one's shows the file the caret is
+    // on; the preview follows the caret while it is on.
+    private boolean preview;
+    private SearchPreviewBuffer previewBuffer;
+    private final Timer followPreview = new Timer(FOLLOW_DELAY, e -> previewAtDot());
+    private Line lastPreviewLine;
 
     protected ListOccurrencesBuffer(Search search) {
         this.search = search;
@@ -58,10 +79,14 @@ public class ListOccurrencesBuffer extends Buffer {
         else
             title = sourceBuffer.getTitle() + " \"" + search.getPattern() + "\"";
         setTabWidth(sourceBuffer.getTabWidth());
-        if (sourceBuffer.getFile() != null)
-            appendLine("File: " + sourceBuffer.getFile().netPath());
-        else
-            appendLine("Buffer: " + sourceBuffer.getTitle());
+        if (!withWriteLock(() -> {
+            if (sourceBuffer.getFile() != null)
+                appendLine("File: " + sourceBuffer.getFile().netPath());
+            else
+                appendLine("Buffer: " + sourceBuffer.getTitle());
+        }))
+            return;
+        setInitialized(true);
     }
 
     private void init() {
@@ -71,20 +96,24 @@ public class ListOccurrencesBuffer extends Buffer {
         formatter = mode.getFormatter(this);
         readOnly = true;
         setTransient(true);
-        if (!withWriteLock(() -> {
-            if (search.isRegularExpression())
-                appendLine("Regular expression: \"" + search.getPattern() + '"');
-            else
-                appendLine("Pattern: \"" + search.getPattern() + '"');
-            if (search instanceof Replacement replacement) {
-                String replaceWith = replacement.getReplaceWith();
-                if (replaceWith != null)
-                    appendLine("Replace with: \"" + replaceWith + '"');
-            }
-            appendLine("Options: " + getOptions());
-        }))
-            return;
         setInitialized(true);
+    }
+
+    // The "Pattern found in ..." line, kept at the top of the listing and
+    // updated in place when the search runs again. The filter bar shows the
+    // pattern and options, so the listing no longer repeats them.
+    private ListOccurrencesStatusLine statusLine;
+
+    /** Puts line first, above what is there. Caller holds the write lock. */
+    private void prependLine(Line line) {
+        final Line first = getFirstLine();
+        line.setPrevious(null);
+        line.setNext(first);
+        if (first != null)
+            first.setPrevious(line);
+        else
+            setLastLine(line);
+        setFirstLine(line);
     }
 
     public Mode getParentMode() {
@@ -145,6 +174,233 @@ public class ListOccurrencesBuffer extends Buffer {
 
     public final Buffer getSourceBuffer() {
         return sourceBuffer;
+    }
+
+    public final boolean isPreview() {
+        return preview;
+    }
+
+    public final SearchPreviewBuffer getPreviewBuffer() {
+        return previewBuffer;
+    }
+
+    @Override
+    public Buffer getSecondary() {
+        return previewBuffer;
+    }
+
+    // Every line here is a match: marks for them on the scroll bar say
+    // nothing, they just fill it.
+    @Override
+    public boolean showsSearchScrollMarks() {
+        return false;
+    }
+
+    /** Shows or hides the preview window; shown, it follows the caret. */
+    public void setPreview(Editor editor, boolean on) {
+        if (on == preview)
+            return;
+        preview = on;
+        if (!on) {
+            closePreview();
+            return;
+        }
+        previewAtDot();
+    }
+
+    private void closePreview() {
+        followPreview.stop();
+        lastPreviewLine = null;
+        if (previewBuffer == null)
+            return;
+        final SearchPreviewBuffer p = previewBuffer;
+        previewBuffer = null;
+        final Editor w = p.window();
+        if (w != null && w.getFrame() != null)
+            w.getFrame().closeEditor(w);
+        if (Editor.getBufferList().contains(p))
+            p.kill();
+    }
+
+    // The caret settled: show the file it is on, if there is one.
+    private void previewAtDot() {
+        if (!preview)
+            return;
+        final Editor list = Editor.windowShowing(this);
+        if (list == null || list.getFrame() == null || list.getDot() == null)
+            return;
+        final Line dot = list.getDotLine();
+        if (dot == lastPreviewLine && previewBuffer != null && previewBuffer.window() != null)
+            return;
+        lastPreviewLine = dot;
+        final Occurrence occurrence = occurrenceAt(dot);
+        if (occurrence == null || occurrence.file() == null)
+            return; // keep the last file shown, as the log's diff does
+        Buffer source = Editor.getBufferList().findBuffer(occurrence.file());
+        if (source == null)
+            source = Editor.getBuffer(occurrence.file());
+        if (source == null)
+            return;
+        if (!source.isLoaded()) {
+            if (!source.initialized())
+                source.initialize();
+            source.load();
+            if (!source.isLoaded())
+                return;
+        }
+        final Line sourceLine = occurrence.line() != null && source.contains(occurrence.line())
+                ? occurrence.line()
+                : source.getLine(occurrence.lineNumber());
+        if (previewBuffer == null || !occurrence.file().equals(previewBuffer.previewFile())) {
+            final SearchPreviewBuffer old = previewBuffer;
+            previewBuffer = new SearchPreviewBuffer(this, occurrence.file(), source);
+            list.getFrame().showSecondary(list, previewBuffer, false);
+            if (old != null && Editor.getBufferList().contains(old))
+                old.kill();
+        }
+        previewBuffer.show(source, sourceLine);
+    }
+
+    // What the caret's line points at: the file and line to show.
+    private record Occurrence(File file, Line line, int lineNumber) {}
+
+    private Occurrence occurrenceAt(Line line) {
+        if (line instanceof FileLine f)
+            return new Occurrence(File.getInstance(f.getCanonicalPath()), null, 0);
+        if (line instanceof OccurrenceLine o) {
+            final Line source = o.getSourceLine();
+            if (source != null && sourceBuffer != null && sourceBuffer.getFile() != null)
+                return new Occurrence(sourceBuffer.getFile(), source, source.lineNumber());
+            // A find in files occurrence: "N: text" under its "File: path" line.
+            if (search instanceof FindInFiles)
+                for (Line ln = line; ln != null; ln = ln.previous())
+                    if (ln.getText().startsWith("File: ")) {
+                        final int n = Utilities.parseInt(line.getText()) - 1;
+                        return new Occurrence(File.getInstance(ln.getText().substring(6)), null, n);
+                    }
+        }
+        return null;
+    }
+
+    /**
+     * The search's values changed from the bar. The listing itself is not
+     * touched -- rerun re-executes the search -- but the formatter matches
+     * with the new pattern, and every window lays its chips out again.
+     */
+    public void searchChanged() {
+        formatter = mode.getFormatter(this);
+        for (Editor ed : Editor.getEditorList())
+            if (ed.getBuffer() == this)
+                ed.updateFilterBar();
+    }
+
+    @Override
+    public void afterCommand(Editor editor) {
+        if (!preview)
+            return;
+        if (editor.getBuffer() != this || editor.getDot() == null)
+            return;
+        if (editor.getDotLine() == lastPreviewLine)
+            return;
+        followPreview.restart();
+    }
+
+    @Override
+    public synchronized void kill() {
+        closePreview();
+        super.kill();
+    }
+
+    /** Rerun the search this buffer lists, clearing the listing and filling it again. */
+    public void rerun(Editor editor) {
+        if (search instanceof FindInFiles findInFiles && this instanceof ListOccurrencesInFilesBuffer out) {
+            FindInFiles.rerun(editor, findInFiles, out);
+            return;
+        }
+        if (sourceBuffer == null)
+            return;
+        Buffer source = sourceBuffer;
+        if (!Editor.getBufferList().contains(source))
+            source.relink();
+        if (!source.isLoaded()) {
+            if (!source.initialized())
+                source.initialize();
+            source.load();
+        }
+        if (!source.isLoaded()) {
+            editor.status("Unable to load " + source.getTitle());
+            return;
+        }
+        empty();
+        final int[] count = { 0 };
+        withWriteLock(() -> {
+            if (source.getFile() != null)
+                appendLine("File: " + source.getFile().netPath());
+            else
+                appendLine("Buffer: " + source.getTitle());
+            Position pos = new Position(source.getFirstLine(), 0);
+            while ((pos = search.find(source.getMode(), pos)) != null) {
+                appendOccurrenceLine(pos.getLine());
+                ++count[0];
+                final Line next = pos.getNextLine();
+                if (next != null)
+                    pos.moveTo(next, 0);
+                else
+                    break;
+            }
+            if (count[0] > 0) {
+                final StringBuilder sb = new StringBuilder("Pattern found in ");
+                sb.append(count[0]);
+                sb.append(" line");
+                if (count[0] > 1)
+                    sb.append('s');
+                appendStatusLine(sb.toString());
+            } else
+                appendStatusLine("Pattern not found");
+        });
+        formatter = mode.getFormatter(this);
+        renumber();
+        setLoaded(true);
+        for (Editor ed : Editor.getEditorList())
+            if (ed.getBuffer() == this) {
+                ed.setTopLine(getFirstLine());
+                ed.setDot(getInitialDotPos());
+                ed.moveCaretToDotCol();
+                ed.setUpdateFlag(REFRAME | REPAINT);
+                ed.updateDisplay();
+            }
+        editor.status(count[0] > 0 ? "Search rerun" : "Pattern not found");
+    }
+
+    public static void rerunSearch() {
+        final Editor editor = Editor.currentEditor();
+        if (editor.getBuffer() instanceof ListOccurrencesBuffer list)
+            list.rerun(editor);
+    }
+
+    public static void listOccurrencesFilter(Editor editor) {
+        editor.status("Press p pattern, i ignore case, x regex, v preview; Ctrl R reruns");
+    }
+
+    public static void listOccurrencesFilter(Editor editor, String name) {
+        if (!(editor.getBuffer() instanceof ListOccurrencesBuffer list))
+            return;
+        final Item item = name == null ? null : ListOccurrencesFilters.named(name.strip());
+        final Editor shown = Editor.windowShowing(list);
+        final FilterBar bar = shown == null ? null : shown.getFilterBar();
+        if (item == null || bar == null) {
+            if (name != null)
+                editor.status("No filter " + name.strip());
+            return;
+        }
+        switch (item) {
+            case Option o -> bar.choose(o.name());
+            case Switch s -> {
+                s.binding().set(editor, !Boolean.TRUE.equals(s.binding().get(editor)));
+                FilterBar.refreshAll(list);
+            }
+            default -> {}
+        }
     }
 
     @Override
@@ -234,14 +490,17 @@ public class ListOccurrencesBuffer extends Buffer {
     }
 
     public final void appendStatusLine(String s) {
-        appendLine(new ListOccurrencesStatusLine(s));
-    }
-
-    protected String getOptions() {
-        StringBuilder sb = new StringBuilder(search.ignoreCase() ? "ignore case" : "case sensitive");
-        if (search.wholeWordsOnly())
-            sb.append(", whole words only");
-        return sb.toString();
+        withWriteLock(() -> {
+            if (statusLine != null && getFirstLine() == statusLine) {
+                statusLine.setText(s);
+                for (Editor ed : Editor.getEditorList())
+                    if (ed.getBuffer() == this)
+                        ed.update(statusLine);
+            } else {
+                statusLine = new ListOccurrencesStatusLine(s);
+                prependLine(statusLine);
+            }
+        });
     }
 
     public final Search getSearch() {

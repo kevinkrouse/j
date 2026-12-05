@@ -442,9 +442,9 @@ public class TransientPopupTest {
     public void dirModesPopupHasItsFiltersAndModePopupOpensIt() {
         final Transient dir = DirectoryMode.getMode().getTransient(null);
         assertEquals("directories.html#popup", dir.help());
-        assertNotNull(dir.item("-s"));
-        assertNotNull(dir.item("-."));
-        assertEquals("dirRescan", ((Command) dir.item("r")).command());
+        assertNotNull(dir.item("s"));
+        assertNotNull(dir.item("h"));
+        assertEquals("dirRescan", ((Command) dir.item(Transient.ctrl('r'))).command());
         TransientCommands.modePopup(h.editor());
         assertSame(popup, TransientPopup.getOpen(), "plain text has no popup");
     }
@@ -456,9 +456,10 @@ public class TransientPopupTest {
         try {
             assertKeysMapped(mode.getTransient(h.editor()), mode.getKeyMap());
             assertKeysMapped(mode.getTransient(vim.editor()), mode.getModalKeyMap());
-            // Up is Backspace in vim; - is the options' prefix.
-            assertEquals(Transient.BACKSPACE, mode.getTransient(vim.editor()).groups().get(2).items().get(1).key());
+            // Up is - in both, and Backspace too.
+            assertEquals("-", mode.getTransient(vim.editor()).groups().get(2).items().get(1).key());
             assertEquals("dirUpDir", mode.getModalKeyMap().lookup('\b', KeyEvent.VK_BACK_SPACE, 0).getCommand());
+            assertEquals("dirUpDir", mode.getModalKeyMap().lookup('-', 0, 0).getCommand());
         }
         finally {
             vim.close();
@@ -480,12 +481,10 @@ public class TransientPopupTest {
                     case Switch s -> "dirToggleHidden";
                     default -> throw new AssertionError(item);
                 };
-                // Backspace and Ctrl ;, pressed; a key of two, as -r, the second in the first's map.
-                KeyMapping m = item.key().equals(Transient.BACKSPACE) ? km.lookup('\b', KeyEvent.VK_BACK_SPACE, 0)
-                        : Transient.isNamed(item.key()) ? TransientKeys.lookup(km, item.key())
+                // A named key, as Ctrl R and Ctrl ;, is pressed; the rest are typed.
+                KeyMapping m = Transient.isNamed(item.key())
+                        ? TransientKeys.lookup(km, item.key())
                         : km.lookup(item.key().charAt(0), 0, 0);
-                if (item.key().length() == 2 && m != null && m.getCommand() instanceof KeyMap sub)
-                    m = sub.lookup(item.key().charAt(1), 0, 0);
                 assertNotNull(m, item.key());
                 assertEquals(command, m.getCommand(), item.key());
             }

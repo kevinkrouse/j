@@ -331,7 +331,7 @@ final class ScrollMarks {
                     && last.buffer == buffer
                     && last.searchTooSlow
                     && matcher.key().equals(last.searchKey);
-            searching = matcher != null && !searchTooSlow;
+            searching = matcher != null && !searchTooSlow && buffer.showsSearchScrollMarks();
             todoKeywords = buffer.getStringProperty(Property.TODO_KEYWORDS);
             todoTooSlow = last != null && last.buffer == buffer && last.todoTooSlow;
             todoing = !todoTooSlow;

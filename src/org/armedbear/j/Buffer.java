@@ -216,6 +216,31 @@ public class Buffer extends SystemBuffer {
     }
 
     /**
+     * Whether this buffer, shown as a pair's second half, goes beside its
+     * primary rather than under it, as a search preview is a side pane.
+     */
+    public boolean secondaryVertical() {
+        return false;
+    }
+
+    /**
+     * Whether the search's matches are marked on this buffer's scroll bar.
+     * A listing of the matches marks every line there: the marks say
+     * nothing, so a listing turns them off.
+     */
+    public boolean showsSearchScrollMarks() {
+        return true;
+    }
+
+    /**
+     * Whether this buffer's window has no location bar, as a side pane of
+     * another buffer's has nothing of its own to name.
+     */
+    public boolean hidesLocationBar() {
+        return false;
+    }
+
+    /**
      * The buffers shown as part of this one, listed under it in the buffer
      * list: a pair's second half, or a frame view's own buffers. Each is
      * not primary, and its getPrimary is this.

@@ -46,6 +46,16 @@ public class Replacement extends Search {
         return editor;
     }
 
+    /** The editor to run in now, for a search run again from another window. */
+    public final void setEditor(Editor editor) {
+        this.editor = editor;
+    }
+
+    /** The replacement count, forgotten when a search runs again. */
+    public final void resetReplacementCount() {
+        replacementCount = 0;
+    }
+
     public final String getReplaceWith() {
         return replaceWith;
     }
@@ -109,10 +119,7 @@ public class Replacement extends Search {
                     Debug.assertTrue(getMatch() != null);
                     toBeReplaced = getMatch().group();
                 } else {
-                    toBeReplaced = dotLine.substring(
-                        dotOffset,
-                        dotOffset + getPatternLength()
-                    );
+                    toBeReplaced = dotLine.substring(dotOffset, dotOffset + getPatternLength());
                 }
                 String tail = dotLine.substring(dotOffset + toBeReplaced.length());
                 String toBeInserted = getReplacementText(toBeReplaced);

@@ -59,6 +59,7 @@ import org.armedbear.j.Editor;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.Help;
 import org.armedbear.j.Log;
+import org.armedbear.j.transients.Transient.Button;
 import org.armedbear.j.transients.Transient.Command;
 import org.armedbear.j.transients.Transient.Cycle;
 import org.armedbear.j.transients.Transient.Field;
@@ -287,7 +288,7 @@ public final class TransientPopup extends JComponent {
             refresh();
             return true;
         }
-        // A key of its own, as a directory's Backspace up or the status's Ctrl R.
+        // A key of its own, as the status's Ctrl R.
         final String named = otherModifiers ? null : named(keyCode, ctrl);
         if (named != null && pending.isEmpty() && current.item(named) != null) {
             typed(named);
@@ -385,6 +386,11 @@ public final class TransientPopup extends JComponent {
                     openField(o);
             }
             case Command c -> run(c);
+            case Button b -> {
+                close(true);
+                editor.getDispatcher()
+                        .actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, b.command()));
+            }
             case Prefix p -> {
                 back.push(new Level(current, source));
                 source = p.next();
@@ -810,6 +816,7 @@ public final class TransientPopup extends JComponent {
             case Switch s -> s.name().isEmpty() ? s.description() : s.name();
             case Option o -> o.name();
             case Prefix p -> p.description();
+            case Button b -> b.name();
             case null -> null;
         };
     }
