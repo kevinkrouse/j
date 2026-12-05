@@ -134,9 +134,17 @@ public abstract class Formatter {
         return colorCaret;
     }
 
+    // A base background paints the line image whole: a translucent one
+    // cannot erase the pixels before it. The color stands; its alpha does
+    // not. (Falling back to the built-in default instead would drop the
+    // active theme's color.)
+    private static Color opaqueBase(Color c) {
+        return c.getAlpha() == 255 ? c : new Color(c.getRed(), c.getGreen(), c.getBlue());
+    }
+
     public Color getBackgroundColor() {
         if (colorBackground == null) {
-            colorBackground = color("background", Property.COLOR_BACKGROUND);
+            colorBackground = opaqueBase(color("background", Property.COLOR_BACKGROUND));
             if (buffer.isTransient())
                 colorBackground = transientBackground(colorBackground);
         }
@@ -160,7 +168,8 @@ public abstract class Formatter {
 
     public Color getCurrentLineBackgroundColor() {
         if (colorCurrentLineBackground == null)
-            colorCurrentLineBackground = color("currentLineBackground", Property.COLOR_CURRENT_LINE_BACKGROUND);
+            colorCurrentLineBackground = opaqueBase(
+                    color("currentLineBackground", Property.COLOR_CURRENT_LINE_BACKGROUND));
         return colorCurrentLineBackground;
     }
 

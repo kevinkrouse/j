@@ -42,6 +42,12 @@ public class ThemeColorsTest {
         assertEquals(new Color(0xff, 0x88, 0x00), Colors.parseColor("#f80"));
         assertEquals(new Color(0x05, 0x50, 0xae), Colors.parseColor("#0550AE"));
         assertEquals(new Color(0x05, 0x50, 0xae), Colors.parseColor(" #0550ae "));
+        // CSS writes the alpha last, Color packs it first: #80808050 is
+        // grey 0x808080 at alpha 0x50, not alpha 0x80 grey 0x8050.
+        assertEquals(new Color(0x80, 0x80, 0x80, 0x50), Colors.parseColor("#80808050"));
+        // Short form doubles each nibble: #f0ff is ff00ff at alpha ff.
+        assertEquals(new Color(0xff, 0x00, 0xff, 0xff), Colors.parseColor("#f0ff"));
+        assertNull(Colors.parseColor("#f0f0f")); // five nibbles is neither form
         assertNull(Colors.parseColor("#0550a"));
         assertNull(Colors.parseColor("#05g0ae"));
         assertNull(Colors.parseColor("#"));
@@ -122,6 +128,14 @@ public class ThemeColorsTest {
                 heading = l;
         // name, color, style, links to (none), color from, style from.
         assertTrue(heading.getText().matches("  heading +#010203 +bold italic +color\\.heading +default"), text);
+        // The built-in word highlight is translucent grey: listed with the
+        // alpha last, as CSS writes it, and parseHexColor reads it back.
+        Line word = null;
+        for (Line l = buf.getFirstLine(); l != null; l = l.next())
+            if (l.getText().startsWith("  wordHighlightBackground "))
+                word = l;
+        assertTrue(word.getText().contains("#80808050"), text);
+        assertEquals(new Color(128, 128, 128, 80), Colors.parseHexColor("#80808050"));
         assertTrue(text.contains("Shared styles (light background)"), text);
         Line emphasis = null;
         for (Line l = buf.getFirstLine(); l != null; l = l.next())

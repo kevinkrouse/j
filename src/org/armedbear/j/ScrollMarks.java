@@ -410,6 +410,14 @@ final class ScrollMarks {
                     } else {
                         word(line, n, shownTop, shownBottom);
                         wordSpent += System.nanoTime() - began;
+                        // The word's matcher is new every time the caret's
+                        // word changes, so its first lines pay the whole
+                        // scan: stop at once, not at the next checkpoint.
+                        if (wordSpent >= wordTime) {
+                            wording = false;
+                            wordTooSlow = true;
+                            wordMarks.clear();
+                        }
                     }
                 }
                 if (todoing) {

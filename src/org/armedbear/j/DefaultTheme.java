@@ -507,7 +507,7 @@ public final class DefaultTheme {
             return new Color(255, 221, 102);
         // Translucent: subtle behind text on any background.
         if (thing == "wordHighlightBackground")
-            return new Color(128, 128, 128, 80);
+            return new Color(128, 128, 128, 30);
         if (thing == "preprocessor")
             return new Color(255, 0, 0);
         if (thing == "comment")

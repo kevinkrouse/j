@@ -53,10 +53,10 @@ final class WordHighlighter {
     private record Seen(
             Buffer buffer, Line firstLine, Mode mode,
             Line dotLine, int dotOffset, Line markLine, int markOffset,
-            int modCount, boolean enabled) {}
+            boolean column, int modCount, boolean enabled) {}
 
     private static final Seen NOTHING =
-            new Seen(null, null, null, null, -1, null, -1, -1, false);
+            new Seen(null, null, null, null, -1, null, -1, false, -1, false);
     private Seen seen = NOTHING;
 
     // So a cancellation queued by an edit on another thread cannot stop newer work.
@@ -79,7 +79,8 @@ final class WordHighlighter {
             return;
         }
         if (now.buffer == was.buffer && now.modCount != was.modCount) {
-            // An edit, here or in another window: clear and wait for the caret to move.
+            // An edit, here or in another window: clear and wait for the
+            // caret to move.
             clear();
             return;
         }
@@ -110,6 +111,7 @@ final class WordHighlighter {
                 dot == null ? -1 : dot.getOffset(),
                 mark == null ? null : mark.getLine(),
                 mark == null ? -1 : mark.getOffset(),
+                editor.isColumnSelection(),
                 buffer == null ? -1 : buffer.getModCount(),
                 buffer != null && buffer.getBooleanProperty(Property.HIGHLIGHT_WORD));
     }
@@ -133,8 +135,17 @@ final class WordHighlighter {
             return null;
         if (buffer.getModCount() != modCount || buffer.getFirstLine() != firstLine)
             return null;
-        return new SearchMatcher(List.of(buffer, firstLine, mode, word),
-                line -> search.matchesOnLine(mode, line));
+        // The published search and mode, not the fields: a caret move can
+        // clear or republish between this call and the matcher's use.
+        final Search matcherSearch = search;
+        final Mode matcherMode = mode;
+        return new SearchMatcher(List.of(buffer, firstLine, matcherMode, word),
+                line -> matcherSearch.matchesOnLine(matcherMode, line));
+    }
+
+    /** Whether the debounce is armed: for tests. */
+    boolean isPending() {
+        return timer != null && timer.isRunning();
     }
 
     /** Stops a pending computation: for tests. */
@@ -168,13 +179,8 @@ final class WordHighlighter {
             clear();
             return;
         }
-        // An edit since the timer was armed, from this window or another:
-        // the word may be gone. Wait for the caret to move.
-        if (buffer.getModCount() != scheduledModCount) {
-            clear();
-            return;
-        }
         final String word;
+        boolean stale;
         try {
             buffer.lockRead();
         }
@@ -183,19 +189,24 @@ final class WordHighlighter {
             return;
         }
         try {
-            word = wordAt();
+            // An edit since the timer was armed, from this window or
+            // another -- including one that held this lock while the
+            // timer waited for it: the word may be gone. Wait for the
+            // caret to move. Publish under the same lock, so nothing can
+            // edit between the check and the follower's registration.
+            stale = buffer.getModCount() != scheduledModCount;
+            word = stale ? null : wordAt();
+            if (word != null && !word.isEmpty())
+                // Literal, case sensitive, whole words, as hlsearch matches them.
+                publish(buffer, word, new Search(word, false, true));
         }
         finally {
             buffer.unlockRead();
         }
-        if (word == null || word.isEmpty()) {
+        if (stale || word == null || word.isEmpty())
             clear();
-            return;
-        }
-        // Literal, case sensitive, whole words, as hlsearch matches them.
-        final Search search = new Search(word, false, true);
-        publish(buffer, word, search);
-        editor.repaintDisplay();
+        else
+            editor.repaintDisplay();
     }
 
     private void publish(Buffer buffer, String word, Search search) {
@@ -253,9 +264,14 @@ final class WordHighlighter {
             if (markLine == null || markLine != dotLine)
                 return null;
             final int begin = Math.min(dot.getOffset(), mark.getOffset());
-            final int end = Math.max(dot.getOffset(), mark.getOffset());
+            int end = Math.max(dot.getOffset(), mark.getOffset());
             if (begin == end)
                 return identifierAt(mode, dotLine, dot.getOffset());
+            // Vim's visual selection takes in the character under the
+            // caret: v3l on "foo bar" reaches the space, not just foo.
+            final InputHandler inputHandler = editor.getInputHandler();
+            if (inputHandler != null && inputHandler.isVisualSelection())
+                ++end;
             // Inside the selection's last character: the end is exclusive.
             return containedIdentifier(mode, dotLine, end - 1, begin, end);
         }
@@ -321,14 +337,16 @@ final class WordHighlighter {
         SwingUtilities.invokeLater(() -> editedNow(born));
     }
 
-    // Only if nothing newer was published or dropped since the edit.
+    // Only if nothing newer was published or dropped since the edit. The
+    // caret and mark are still mid-edit here -- the delete has not cleared
+    // the selection, a reload has not restored the caret -- so seen is left
+    // at its pre-edit state: the next observation sees the modCount move
+    // and waits for the caret, rather than mistaking the edit's own caret
+    // and mark updates for navigation.
     private void editedNow(long born) {
         if (born != generation)
             return;
         clear();
-        // Re-baseline: the next caret move here must schedule, not be read
-        // as the same edit again.
-        seen = snapshot();
     }
 
     private void addFollower(Buffer buffer) {

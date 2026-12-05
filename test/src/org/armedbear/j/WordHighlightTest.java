@@ -92,26 +92,29 @@ public class WordHighlightTest {
     public void movingWithinTheWordKeepsTheHighlights() {
         text("foo bar foo");
         h.cursor(0, 0).wordHighlight();
-        // Inside the same word: no recompute, nothing cleared. The move
-        // arms the debounce; stop it so a slow test thread cannot publish.
+        // Inside the same word: no recompute, nothing cleared, nothing
+        // scheduled: the keep path returns before the timer is armed.
         h.cursor(0, 1);
         h.editor().wordHighlightObserve();
-        h.editor().wordHighlightCancel();
         assertEquals("0-3 8-11", h.wordHighlightMatches(0));
         // Onto another occurrence of it: the same.
         h.cursor(0, 9);
         h.editor().wordHighlightObserve();
-        h.editor().wordHighlightCancel();
         assertEquals("0-3 8-11", h.wordHighlightMatches(0));
     }
 
     @Test
-    public void movingToAnotherWordClearsUntilTheNextLook() {
+    public void movingToAnotherWordClearsUntilTheNextLook() throws Exception {
         text("foo bar foo");
         h.cursor(0, 0).wordHighlight();
-        h.cursor(0, 4);
-        h.editor().wordHighlightObserve();
-        assertEquals("", h.wordHighlightMatches(0));
+        // Move, observe and assert in one EDT turn: the timer the move
+        // arms cannot fire between them and publish bar early.
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            h.cursor(0, 4);
+            h.editor().wordHighlightObserve();
+            assertEquals("", h.wordHighlightMatches(0));
+        });
+        h.editor().wordHighlightCancel();
         h.wordHighlight();
         assertEquals("4-7", h.wordHighlightMatches(0));
     }
@@ -139,13 +142,24 @@ public class WordHighlightTest {
         assertEquals("", h.wordHighlightMatches(0));
     }
 
+    // The one-shot timer stops itself as it fires, on the EDT, before its
+    // action returns: once it reads as stopped, the computation is done.
+    private void awaitTimer() throws Exception {
+        final long deadline = System.currentTimeMillis() + 5_000;
+        while (h.editor().wordHighlightPending()) {
+            if (System.currentTimeMillis() > deadline)
+                throw new AssertionError("the debounce never fired");
+            Thread.sleep(5);
+        }
+        javax.swing.SwingUtilities.invokeAndWait(() -> {});
+    }
+
     @Test
     public void theRealTimerPublishesAfterTheRest() throws Exception {
         text("foo bar foo");
         h.cursor(0, 0);
         h.editor().wordHighlightObserve();
-        Thread.sleep(200);
-        javax.swing.SwingUtilities.invokeAndWait(() -> {});
+        awaitTimer();
         assertEquals("0-3 8-11", h.wordHighlightMatches(0));
     }
 
@@ -158,8 +172,7 @@ public class WordHighlightTest {
         // may be gone, so nothing publishes until the caret moves again.
         h.buffer().withWriteLock(
                 () -> h.buffer().insertChars(new Position(h.buffer().getLine(0), 0), "barbar "));
-        Thread.sleep(200);
-        javax.swing.SwingUtilities.invokeAndWait(() -> {});
+        awaitTimer();
         assertEquals("", h.wordHighlightMatches(0));
     }
 
@@ -243,6 +256,54 @@ public class WordHighlightTest {
         h.cursor(0, 1);
         h.wordHighlight();
         assertEquals("1-5 11-15", h.wordHighlightMatches(0));
+    }
+
+    @Test
+    public void aVimVisualSelectionTakesInItsLastCharacter() {
+        tearDown();
+        h = EditorHarness.create().vim();
+        h.value("foo bar foo").cursor(0, 0);
+        // v l: the selection is just f, still inside foo.
+        h.keys("vl");
+        h.wordHighlight();
+        assertEquals("0-3 8-11", h.wordHighlightMatches(0));
+        // v 3 l: the selection reaches the space after foo -- more than one
+        // word, so nothing. (A fresh window: a second v would leave visual.)
+        tearDown();
+        h = EditorHarness.create().vim();
+        h.value("foo bar foo").cursor(0, 0);
+        h.keys("v3l");
+        h.wordHighlight();
+        assertEquals("", h.wordHighlightMatches(0));
+    }
+
+    @Test
+    public void turningASelectionRectangularClearsThem() {
+        text("foo bar foo");
+        h.cursor(0, 0).wordHighlight();
+        // The endpoints do not move when the shape changes, so the shape
+        // itself must be observed.
+        h.editor().setColumnSelection(true);
+        h.editor().wordHighlightObserve();
+        assertEquals("", h.wordHighlightMatches(0));
+    }
+
+    @Test
+    public void anEditsOwnCaretUpdateIsNotNavigation() throws Exception {
+        text("foo bar foo");
+        h.cursor(0, 0).wordHighlight();
+        // Select the f and delete it: the follower hears the text change
+        // while the mark is still set, and the delete then moves the caret
+        // and drops the mark. None of that is navigation: nothing may
+        // schedule for the oo left behind.
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            h.editor().setMark(0, 0);
+            h.cursor(0, 1);
+            h.editor().deleteRegion();
+            h.editor().wordHighlightObserve();
+            assertEquals("", h.wordHighlightMatches(0));
+            assertFalse(h.editor().wordHighlightPending());
+        });
     }
 
     @Test

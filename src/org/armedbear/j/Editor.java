@@ -186,6 +186,12 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             wh.onCommand();
     }
 
+    /** Whether the debounce is armed: for tests. */
+    boolean wordHighlightPending() {
+        final WordHighlighter wh = wordHighlighter();
+        return wh != null && wh.isPending();
+    }
+
     /** Stops a pending computation: for tests. */
     void wordHighlightCancel() {
         final WordHighlighter wh = wordHighlighter();
@@ -3446,7 +3452,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         updateScrollBars();
         // A click inside the selection, or a jump to a scroll bar mark,
         // moves the caret without a command: no commandRan to hear it.
-        if (wordHighlighter != null)
+        // A deferred updateDisplay (a finished search preview, say) can
+        // reach a closed window: the disposed flag says stay closed.
+        if (wordHighlighter != null && !wordHighlighterDisposed)
             wordHighlighter.onCommand();
         Sidebar sidebar = getSidebar();
         if (sidebar != null)

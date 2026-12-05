@@ -1374,13 +1374,14 @@ next search. In <a href="editmodes.html">vim edit mode</a> vim's own
 <code><a name="highlightWordUnderCursor">highlightWordUnderCursor</a></code>
 <dl>
 <dd>
-If true, once the caret has rested a moment, every whole-word occurrence of
+If true, once the caret has been still a moment, every whole-word occurrence of
 the word it rests on is highlighted in the window, in a subtler color than a
 search's, and marked on the vertical scroll bar with
-<a href="#scrollBarMarks">scrollBarMarks</a>. An edit clears the highlights
-until the caret moves again; moving within the highlighted word, or onto
-another occurrence of it, keeps them. These are not a search: <code>n</code>
-and <code>N</code> stay with the last one. In
+<a href="#scrollBarMarks">scrollBarMarks</a> (a buffer whose matches take too
+long to scan goes without the marks, not the highlights). An edit clears the
+highlights until the caret moves again; moving within the highlighted word, or
+onto another occurrence of it, keeps them. These are not a search:
+<code>n</code> and <code>N</code> stay with the last one. In
 <a href="editmodes.html">vim edit mode</a> they are separate from
 <code>hlsearch</code>, which shows the last search's matches.
 <p>

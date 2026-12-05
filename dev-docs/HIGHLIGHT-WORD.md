@@ -9,8 +9,8 @@ hlsearch machinery. Branch: `highlight-word`.
 
 - After the caret has been still for `DEBOUNCE_MILLIS` (100 ms), the word under it
   is found with `Mode.getIdentifier(dot)` — the mode's own identifier rules,
-  including Lisp's `:keywords`. Nothing under the caret (punctuation,
-  whitespace, past EOL) → no highlights.
+  including Lisp's `:keywords`. Where the mode finds no identifier (plain
+  punctuation, whitespace, past EOL) → no highlights.
 - Matches are whole-word, case-sensitive: a `Search` with
   `wholeWordsOnly=true, ignoreCase=false`, painted per line with
   `matchesOnLine(mode, line)` — exactly how hlsearch paints.
@@ -46,11 +46,16 @@ Edit policy: an edit cancels the pending computation and clears; nothing is
 looked for until the caret moves again (VS Code's behavior, and the user's
 "cancel in-flight on edit"). Edits in this window are seen in the observation
 snapshot (modCount moved); edits in another window, and reloads, arrive
-through the buffer follower, which clears and re-baselines the snapshot on the
-EDT. An edit that lands while the timer is armed is caught again in `compute()`
-by the scheduled modCount: the word it was going to look for may be gone. One
-accepted wrinkle: the first caret move after a sibling-window edit is read as
-"same edit, still nothing" and does not schedule — the second move does.
+through the buffer follower, on whichever thread made them (text edits under
+the write lock, reloads after it), marshalled to the EDT only when the caller
+is not already there. The follower clears but leaves `seen` alone: the edit's
+own caret and mark updates (a delete clearing the selection, a reload
+restoring the caret) are not navigation, and the next observation's modCount
+move is what ends the wait. An edit that lands while the timer is armed is
+caught again in `compute()` by the scheduled modCount, checked under the same
+read lock as the publication: the word it was going to look for may be gone.
+One accepted wrinkle: the first caret move after a sibling-window edit is read
+as "same edit, still nothing" and does not schedule — the second move does.
 Distinguishing a caret that moved because of typing from one that moved by
 navigation isn't possible from the observation alone, and re-highlighting
 while typing is the worse failure.
@@ -169,22 +174,28 @@ Document `highlightWordUnderCursor`, `color.wordHighlightBackground`,
 `VimHlsearchTest` + `EditorHarness` (assert spans strings, not pixels). The
 harness drives `Editor.wordHighlightNow()` (observe + compute without the
 delay) and `wordHighlightObserve()` (observe only); two tests drive the real
-Swing timer with a sleep: publication after the rest, and an edit during the
-debounce cancelling it:
+Swing timer, waiting on its armed flag rather than sleeping: publication
+after the rest, and an edit during the debounce cancelling it:
 
 - word under caret → `"start-end ..."` spans on each matching line;
-- caret on punctuation/whitespace/past EOL → none;
+- caret on whitespace and past EOL → none (what counts as a word is the
+  mode's: the Lisp test covers a colon that is part of one);
 - case-sensitive: `foo` under caret does not highlight `Foo`;
 - whole-word: `foo` does not match `foobar`;
 - caret moved within an existing highlight (onto another occurrence) → same
-  word kept, nothing cleared (the pending timer cancelled so a slow thread
-  cannot publish);
-- edit clears (modCount guard), a fresh look reads the new text; setText
-  clears (firstLine guard); buffer switch shows nothing until the next look;
+  word kept, nothing cleared, nothing scheduled;
+- edit clears (modCount guard), a fresh look reads the new text; replacing
+  the buffer's lines clears (firstLine guard); buffer switch shows nothing
+  until the next look; an edit's own caret/mark updates (delete of a
+  selection) do not count as navigation;
 - double-click-style single-word selection (dot at the exclusive end) → hits;
-  multi-word and multi-line selections → none;
-- property off → nothing; on again → hits;
+  multi-word and multi-line selections → none; vim visual selections take in
+  their last character (`v3l` on `foo bar` reaches the space → none);
+  turning a selection rectangular clears what is up;
+- property off → nothing; off again while highlights are up → the next
+  observation clears them;
 - not a search: lastSearch null, no search spans; coexists with vim hlsearch
-  spans and both scrollbar kinds;
+  spans and both scrollbar kinds; `:nohlsearch` takes the search's away and
+  leaves the word's; `n` still walks the search;
 - scroll marks: Kind.WORD marks on the match lines, fresh until the word
   changes, and a zero word budget drops them without touching search marks.
