@@ -1573,7 +1573,9 @@ public class LogBufferTest {
         final FilterBar bar = h.editor().getFilterBar();
         onEdt(() -> assertTrue(bar.choose("--author")));
         final Rectangle field = bar.getField().getBounds();
-        assertEquals(bar.boundsOf(LogFilters.AUTHOR).x, field.x);
+        final Rectangle author = bar.boundsOf(LogFilters.AUTHOR);
+        assertTrue(field.x >= author.x, "the field is inside its chip, after its label");
+        assertTrue(field.x + field.width <= author.x + author.width, "the field stays in its chip");
         assertTrue(bar.boundsOf(LogFilters.PATH).x >= field.x + field.width, "the next chip isn't under the field");
         onEdt(() -> bar.acceptField(""));
         onEdt(() -> assertTrue(bar.choose("--repository")));
@@ -1584,7 +1586,10 @@ public class LogBufferTest {
             FilterBar.refreshAll(log);
         });
         assertNotNull(bar.getField(), "still open");
-        assertEquals(bar.boundsOf(LogFilters.REPOSITORY).x, bar.getField().getX(), "the field moved with its chip");
+        final Rectangle repo = bar.boundsOf(LogFilters.REPOSITORY);
+        assertTrue(
+            bar.getField().getX() >= repo.x && bar.getField().getX() < repo.x + repo.width,
+            "the field moved with its chip");
         final Rectangle cross = bar.clearBoundsOf(LogFilters.REPOSITORY);
         assertNotNull(cross, "a set chip's × shows beside its open field");
         onEdt(

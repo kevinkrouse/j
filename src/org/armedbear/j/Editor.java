@@ -594,8 +594,11 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         return bar == null ? null : bar.getTextField();
     }
 
-    // The panel, when the preference says it has no location bar.
+    // The panel, when the preference says it has no location bar, and a
+    // buffer whose window is a side pane of another's, as a search preview.
     private boolean hidesLocationBar() {
+        if (buffer != null && buffer.hidesLocationBar())
+            return true;
         return frame != null
                 && frame.isPanel(this)
                 && !preferences().getBooleanProperty(Property.TRANSIENT_PANEL_LOCATION_BAR);

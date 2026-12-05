@@ -226,6 +226,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#listFiles">listFiles</a></li>
     <li><a href="commands.html#listIncludes">listIncludes</a></li>
     <li><a href="commands.html#listOccurrences">listOccurrences</a></li>
+    <li><a href="commands.html#listOccurrencesFilter">listOccurrencesFilter</a></li>
     <li><a href="commands.html#listOccurrencesOfPatternAtDot">listOccurrencesOfPatternAtDot</a></li>
     <li><a href="commands.html#listRegisters">listRegisters</a></li>
     <li><a href="commands.html#listStyles">listStyles</a></li>
@@ -345,6 +346,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#replace">replace</a></li>
     <li><a href="commands.html#replaceInFiles">replaceInFiles</a></li>
     <li><a href="commands.html#rescanProject">rescanProject</a></li>
+    <li><a href="commands.html#rerunSearch">rerunSearch</a></li>
     <li><a href="commands.html#resetDisplay">resetDisplay</a></li>
     <li><a href="commands.html#resetLisp">resetLisp</a></li>
     <li><a href="commands.html#revertBuffer">revertBuffer</a></li>
@@ -1406,7 +1408,7 @@ You can specify either a filename or a directory as the destination.
 Cycles the listing's sort order: name, date, size. The sort order that is currently in effect is displayed in
 the title bar of the editor window.
 <br><br>
-<b>Default key mapping:</b> '-s', s, and Ctrl S in simple edit mode, in directory buffers
+<b>Default key mapping:</b> s in directory buffers
 <br><br>
 <b>See also:</b> <a href="directories.html">Directory Buffers</a>.
 <br><br>
@@ -1416,7 +1418,7 @@ the title bar of the editor window.
 <p>
 Deletes the marked files, or the file at the caret.
 <br><br>
-<b>Default key mapping:</b> Delete or d in directory buffers
+<b>Default key mapping:</b> Delete or D in directory buffers
 <br><br>
 <b>See also:</b> <a href="directories.html">Directory Buffers</a>.
 <br><br>
@@ -1547,7 +1549,7 @@ listing of its own.
 Opens the file or directory at the caret in a window beside the listing. The
 new window is on the left, as vim's <code>:vsplit</code>.
 <br><br>
-<b>Default key mapping:</b> Ctrl Enter in directory buffers.
+<b>Default key mapping:</b> Ctrl Shift Enter in directory buffers.
 <br><br>
 <b>See also:</b> <a href="#dirOpenFileInSplit">dirOpenFileInSplit</a>
 <br><br>
@@ -1568,7 +1570,7 @@ Opens the file or directory at the caret, then closes the directory buffer.
 <p>
 Picks the file at the caret, or each file the selection covers, or unpicks them if each is picked; the caret goes on to the next. Copy, move, delete and the shell command take the files a selection covers, else those picked, else the file at the caret. A picked file has a box in a column at the left, which a click toggles; a Shift click sets the files from the last clicked to it the same way.
 <br><br>
-<b>Default key mapping:</b> ;, Insert or t in directory buffers
+<b>Default key mapping:</b> ; or Insert in directory buffers
 <br><br>
 <b>See also:</b> <a href="directories.html">Directory Buffers</a>
 <br><br>
@@ -1580,7 +1582,7 @@ Shows the project root in a directory buffer. That is the current buffer, if
 it is one, or else one for the root. See
 <a href="navigation.html#projects">Projects</a> for how the root is found.
 <p>
-<b>Default key mapping:</b> None
+<b>Default key mapping:</b> P in directory buffers
 <p>
 <b>See also:</b>
 <a href="commands.html#findFileInProject">findFileInProject</a>,
@@ -1592,7 +1594,7 @@ it is one, or else one for the root. See
 <p>
 Refreshes the listing and rescans the directory tree.
 <br><br>
-<b>Default key mapping:</b> Ctrl R or r in directory buffers
+<b>Default key mapping:</b> Ctrl R or Ctrl Enter in directory buffers
 <br><br>
 <b>See also:</b> <a href="directories.html">Directory Buffers</a>.
 <br><br>
@@ -1605,7 +1607,7 @@ pattern is typed over the limit chip in the listing's filter bar; Up and
 Down step through the patterns used before.
 Entering a blank string removes the limit, so that all files are displayed.
 <br><br>
-<b>Default key mapping:</b> '-p', and 'l' in simple edit mode, in directory buffers.
+<b>Default key mapping:</b> p in directory buffers.
 <br><br>
 <b>See also:</b> <a href="#dirUnlimit">dirUnlimit</a>,
 <a href="directories.html">Directory Buffers</a>.
@@ -1626,7 +1628,7 @@ The old name of <a href="#dirPickFile">dirPickFile</a>, which it runs.
 <p>
 Steps the listing's date style. The styles are locale (<code>Oct 16 09:02</code>), iso (<code>10-16 09:02</code>) and long-iso (<code>2026-10-16 09:02</code>), as <code>ls --time-style</code> writes them, and age (<code>3h</code>, <code>4mo</code>), as the git log's; with one named, uses it. With <code>ls</code>, only GNU's takes the first three; an age is j's in any listing.
 <br><br>
-<b>Default key mapping:</b> '-t' in directory buffers.
+<b>Default key mapping:</b> t in directory buffers.
 <br><br>
 <b>See also:</b> <a href="directories.html#popup">Directory Buffers</a>.
 <br><br>
@@ -1636,7 +1638,7 @@ Steps the listing's date style. The styles are locale (<code>Oct 16 09:02</code>
 <p>
 Lists directories over the files, whatever the sort, or among them.
 <br><br>
-<b>Default key mapping:</b> '-d' in directory buffers.
+<b>Default key mapping:</b> d in directory buffers.
 <br><br>
 <b>See also:</b> <a href="directories.html#popup">Directory Buffers</a>.
 <br><br>
@@ -1647,7 +1649,7 @@ Lists directories over the files, whatever the sort, or among them.
 Shows or hides the listing's hidden names. They are those starting with
 a dot, those matching filenameCompletionsExcludePattern, and those version control ignores.
 <br><br>
-<b>Default key mapping:</b> '-.' and '.' in directory buffers.
+<b>Default key mapping:</b> h in directory buffers.
 <br><br>
 <b>See also:</b> <a href="directories.html#popup">Directory Buffers</a>.
 <br><br>
@@ -1657,7 +1659,7 @@ a dot, those matching filenameCompletionsExcludePattern, and those version contr
 <p>
 Writes the listing's sizes as <code>ls -h</code> does, 4.0K and 12M, or in bytes.
 <br><br>
-<b>Default key mapping:</b> '-h' in directory buffers.
+<b>Default key mapping:</b> H in directory buffers.
 <br><br>
 <b>See also:</b> <a href="directories.html#popup">Directory Buffers</a>.
 <br><br>
@@ -1667,7 +1669,7 @@ Writes the listing's sizes as <code>ls -h</code> does, 4.0K and 12M, or in bytes
 <p>
 Reverses the listing's sort, with the current and parent directories kept on top.
 <br><br>
-<b>Default key mapping:</b> '-r' in directory buffers.
+<b>Default key mapping:</b> r in directory buffers.
 <br><br>
 <b>See also:</b> <a href="directories.html#popup">Directory Buffers</a>.
 <br><br>
@@ -1698,7 +1700,7 @@ Unpicks every file picked in a directory buffer.
 <p>
 Navigates to the parent of the current directory.
 <br><br>
-<b>Default key mapping:</b> Backspace, and 'u' in simple edit mode, in directory buffers
+<b>Default key mapping:</b> Backspace or - in directory buffers
 <br><br>
 <b>See also:</b> <a href="directories.html">Directory Buffers</a>.
 <br><br>
@@ -2332,7 +2334,7 @@ Goes to the source line of the current List Occurrences line.
 Goes to the source line of the current List Occurrences line, and closes the
 list.
 <p>
-<b>Default key mapping:</b> Ctrl Enter in List Occurrences buffers
+<b>Default key mapping:</b> Ctrl Shift Enter in List Occurrences buffers
 <p>
 <b>See also:</b> <a href="#findOccurrenceAtDot">findOccurrenceAtDot</a>,
 <a href="#mouseFindOccurrence">mouseFindOccurrence</a>
@@ -3390,6 +3392,21 @@ Lists the files the buffer's "#include" directives name, recursively.
 Lists all lines in the current buffer that match the last search.
 <p>
 <b>Default key mapping:</b> Ctrl L, Ctrl F3
+<br><br>
+</dl><!--<hr>-->
+
+<a name="listOccurrencesFilter">listOccurrencesFilter</a><dl><dd>
+<p>
+In a list occurrences buffer: the filter named, its value typed in the field
+over its chip in the filter bar, or a switch turned over. The filters edit
+the search the listing shows; the rerunSearch command runs it again.
+<p>
+<b>Default key mapping:</b> p pattern, r replace, f files, s search
+in, x regex, i ignore case, w whole words, l list occurrences, v preview
+in List Occurrences buffers
+<br><br>
+<b>See also:</b> <a href="#rerunSearch">rerunSearch</a>,
+<a href="#listOccurrences">listOccurrences</a>
 <br><br>
 </dl><!--<hr>-->
 
@@ -4977,6 +4994,19 @@ each replacement.
 <b>Default key mapping:</b> Ctrl Shift R
 <p>
 <b>See also:</b> <a href="#findInFiles">findInFiles</a>, <a href="#replace">replace</a>
+<br><br>
+</dl><!--<hr>-->
+
+<a name="rerunSearch">rerunSearch</a><dl><dd>
+<p>
+In a list occurrences buffer: clears the listing and runs its search again,
+with the pattern, files and options as the filter bar now sets them. A find
+in files still running is cancelled first.
+<p>
+<b>Default key mapping:</b> Ctrl Enter or Ctrl R in List Occurrences buffers
+<br><br>
+<b>See also:</b> <a href="#listOccurrencesFilter">listOccurrencesFilter</a>,
+<a href="#findInFiles">findInFiles</a>
 <br><br>
 </dl><!--<hr>-->
 

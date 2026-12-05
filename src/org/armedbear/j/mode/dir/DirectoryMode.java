@@ -93,14 +93,11 @@ public final class DirectoryMode extends AbstractMode implements Mode {
         km.mapKey(VK_DOUBLE_MOUSE_1, 0, "dirOpenFile");
         km.mapKey(VK_MOUSE_2, 0, "dirOpenFile");
         km.mapKey(KeyEvent.VK_ENTER, SHIFT_MASK, "dirOpenFileInSplit");
-        km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK, "dirOpenFileInVsplit");
+        km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK | SHIFT_MASK, "dirOpenFileInVsplit");
         km.mapKey(KeyEvent.VK_B, CTRL_MASK | SHIFT_MASK, "dirBrowseFile");
         km.mapKey(KeyEvent.VK_BACK_SPACE, 0, "dirUpDir");
-        km.mapKey('u', "dirUpDir");
-        km.mapKey('l', "dirLimit");
+        km.mapKey('u', "dirBack");
         km.mapKey('L', "dirUnlimit");
-        km.mapKey(KeyEvent.VK_S, CTRL_MASK, "dirCycleSortBy");
-        km.mapKey(KeyEvent.VK_R, CTRL_MASK, "dirRescan");
         km.mapKey(KeyEvent.VK_DELETE, 0, "dirDeleteFiles");
         km.mapKey('c', "dirCopyFile");
         km.mapKey('g', "dirGetFile");
@@ -113,14 +110,21 @@ public final class DirectoryMode extends AbstractMode implements Mode {
         km.mapKey(KeyEvent.VK_HOME, 0, "dirHome");
         km.mapKey('b', "dirBack");
         km.mapKey('f', "dirForward");
-        // The popup's keys.
+        // The popup's keys, pressed bare as the chips show them.
         km.mapKey('o', "dirOpenFile");
+        km.mapKey('-', "dirUpDir");
+        km.mapKey('P', "dirProjectDir");
         km.mapKey('s', "dirCycleSortBy");
-        km.mapKey('.', "dirToggleHidden");
-        km.mapKey('-', optionKeys());
+        km.mapKey('p', "dirLimit");
+        km.mapKey('h', "dirToggleHidden");
+        km.mapKey('r', "dirToggleReverse");
+        km.mapKey('d', "dirToggleDirectoriesFirst");
+        km.mapKey('H', "dirToggleHumanSizes");
+        km.mapKey('t', "dirTimeStyle");
         km.mapKey('~', "dirHome");
-        km.mapKey('d', "dirDeleteFiles");
-        km.mapKey('r', "dirRescan");
+        km.mapKey('D', "dirDeleteFiles");
+        km.mapKey(KeyEvent.VK_R, CTRL_MASK, "dirRescan");
+        km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK, "dirRescan");
         km.mapKey('?', "modePopup");
     }
 
@@ -135,7 +139,7 @@ public final class DirectoryMode extends AbstractMode implements Mode {
 
     private static final List<String> SORTS = List.of("name", "date", "size");
 
-    /** The limit option's name, which l picks on the filter bar. */
+    /** The pattern option's name, which p picks on the filter bar. */
     static final String LIMIT = "pattern";
 
     // Built once for each edit mode: the filter bar asks for it on every refresh.
@@ -157,36 +161,37 @@ public final class DirectoryMode extends AbstractMode implements Mode {
                 List.of(
                     Group.of(
                         "Filters",
-                        new Option("-s",
+                        new Option("s",
                                 "sort",
                                 "sort by",
                                 new Cycle(SORTS),
                                 dir(DirectoryMode::sortBy, DirectoryMode::sortBy)),
-                        new Option("-p",
+                        new Option("p",
                                 LIMIT,
-                                "limit to",
+                                "pattern",
                                 new Field("dirLimit"),
                                 dir(DirectoryBuffer::getLimitPattern, DirectoryBuffer::limit)),
-                        new Switch("-.",
+                        new Switch("h",
                                 "ls -a",
                                 "show hidden",
+                                "hidden",
                                 dir(DirectoryBuffer::getShowHidden, DirectoryBuffer::setShowHidden)),
                         Command.of("x", "dirClearFilters", "clear the filters")),
                     Group.of(
                         "View",
-                        new Switch("-r",
+                        new Switch("r",
                                 "-r",
                                 "reverse",
                                 dir(DirectoryBuffer::getReverse, DirectoryBuffer::setReverse)),
-                        new Switch("-d",
+                        new Switch("d",
                                 "--group-directories-first",
                                 "directories first",
                                 dir(DirectoryBuffer::getDirectoriesFirst, DirectoryBuffer::setDirectoriesFirst)),
-                        new Switch("-h",
+                        new Switch("H",
                                 "-h",
                                 "human sizes",
                                 dir(DirectoryBuffer::getHumanSizes, DirectoryBuffer::setHumanSizes)),
-                        new Option("-t",
+                        new Option("t",
                                 "--time-style",
                                 "time style",
                                 new Cycle(ListingStyle.TIME_STYLES),
@@ -194,7 +199,8 @@ public final class DirectoryMode extends AbstractMode implements Mode {
                     Group.of(
                         "Go",
                         Command.of("o", "dirOpenFile", "open"),
-                        Command.of(Transient.BACKSPACE, "dirUpDir", "up"),
+                        Command.of("-", "dirUpDir", "up"),
+                        Command.of("P", "dirProjectDir", "project"),
                         Command.of(vim ? "u" : "b", "dirBack", "back"),
                         Command.of(vim ? "U" : "f", "dirForward", "forward"),
                         Command.of("~", "dirHome", "home")),
@@ -206,9 +212,9 @@ public final class DirectoryMode extends AbstractMode implements Mode {
                         Command.of(Transient.ctrl(';'), "dirUnpickAll", "unpick all"),
                         Command.of(vim ? "C" : "c", "dirCopyFile", "copy"),
                         Command.of(vim ? "R" : "m", "dirMoveFile", "move"),
-                        Command.of(vim ? "D" : "d", "dirDeleteFiles", "delete"),
+                        Command.of("D", "dirDeleteFiles", "delete"),
                         Command.of("!", "dirDoShellCommand", "shell command"),
-                        Command.of("r", "dirRescan", "rescan"))));
+                        Command.of(Transient.ctrl('r'), "dirRescan", "rescan"))));
     }
 
     // The popup's filters, as chips over the listing too.
@@ -251,20 +257,6 @@ public final class DirectoryMode extends AbstractMode implements Mode {
 
     private static KeyMap modalKeyMap;
 
-    // - then a letter: what the listing shows and how, in either edit
-    // mode, as the log's filters are.
-    private static KeyMap optionKeys() {
-        final KeyMap km = new KeyMap();
-        km.mapKey('s', "dirCycleSortBy");
-        km.mapKey('p', "dirLimit");
-        km.mapKey('.', "dirToggleHidden");
-        km.mapKey('r', "dirToggleReverse");
-        km.mapKey('d', "dirToggleDirectoriesFirst");
-        km.mapKey('h', "dirToggleHumanSizes");
-        km.mapKey('t', "dirTimeStyle");
-        return km;
-    }
-
     // As netrw has them, on keys vim edits with: there is nothing to edit.
     @Override
     public synchronized KeyMap getModalKeyMap() {
@@ -272,11 +264,12 @@ public final class DirectoryMode extends AbstractMode implements Mode {
             final KeyMap km = new KeyMap();
             km.mapKey(KeyEvent.VK_ENTER, 0, "dirOpenFile"); // First, so the hint shows it, not o.
             km.mapKey(KeyEvent.VK_ENTER, SHIFT_MASK, "dirOpenFileInSplit");
-            km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK, "dirOpenFileInVsplit");
-            // Backspace, not netrw's -, which is the options' prefix here as in the log.
+            km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK | SHIFT_MASK, "dirOpenFileInVsplit");
             km.mapKey(KeyEvent.VK_BACK_SPACE, 0, "dirUpDir");
+            km.mapKey('-', "dirUpDir");
             km.mapKey('u', "dirBack");
             km.mapKey('U', "dirForward");
+            km.mapKey('P', "dirProjectDir");
             km.mapKey('~', "dirHome");
             km.mapKey('D', "dirDeleteFiles");
             km.mapKey(KeyEvent.VK_DELETE, 0, "dirDeleteFiles");
@@ -287,24 +280,27 @@ public final class DirectoryMode extends AbstractMode implements Mode {
             km.mapKey('a', "dirNewFile");
             km.mapKey('A', "dirNewDirectory");
             km.mapKey('!', "dirDoShellCommand");
-            km.mapKey('s', "dirCycleSortBy");
             km.mapKey('O', "dirBrowseFile");
-            km.mapKey(KeyEvent.VK_R, CTRL_MASK, "dirRescan");
-            // The popup's keys.
+            // The popup's keys, pressed bare as the chips show them.
             km.mapKey('o', "dirOpenFile");
-            km.mapKey('.', "dirToggleHidden");
-            km.mapKey('-', optionKeys());
-            km.mapKey('r', "dirRescan");
+            km.mapKey('s', "dirCycleSortBy");
+            km.mapKey('p', "dirLimit");
+            km.mapKey('h', "dirToggleHidden");
+            km.mapKey('r', "dirToggleReverse");
+            km.mapKey('d', "dirToggleDirectoriesFirst");
+            km.mapKey('H', "dirToggleHumanSizes");
+            km.mapKey('t', "dirTimeStyle");
+            km.mapKey(KeyEvent.VK_R, CTRL_MASK, "dirRescan");
+            km.mapKey(KeyEvent.VK_ENTER, CTRL_MASK, "dirRescan");
             km.mapKey('?', "modePopup");
             modalKeyMap = km;
         }
         return modalKeyMap;
     }
 
-    // t, as ever, ; and the file managers' Insert pick; Ctrl ; unpicks
-    // all, as in the git status.
+    // ; and the file managers' Insert pick; Ctrl ; unpicks all, as in the
+    // git status. t is the time style now, so it no longer picks.
     private static void pickKeys(KeyMap km) {
-        km.mapKey('t', "dirPickFile");
         km.mapKey(KeyEvent.VK_INSERT, 0, "dirPickFile");
         km.mapKey(';', "dirPickFile");
         km.mapKey(KeyEvent.VK_SEMICOLON, CTRL_MASK, "dirUnpickAll");
