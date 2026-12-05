@@ -39,7 +39,7 @@ final class WordHighlighter {
     private final Editor editor;
     private Timer timer;
 
-    // What is published now, or null word for nothing.
+    // Published now; word null for nothing.
     private Buffer buffer;
     private Line firstLine;
     private Mode mode;
@@ -61,6 +61,9 @@ final class WordHighlighter {
 
     // So a cancellation queued by an edit on another thread cannot stop newer work.
     private long generation;
+    // The buffer's revision when the timer was armed: an edit since means the
+    // word may be gone before the timer fires.
+    private int scheduledModCount;
 
     WordHighlighter(Editor editor) {
         this.editor = editor;
@@ -87,8 +90,9 @@ final class WordHighlighter {
             schedule();
             return;
         }
-        // Within the highlighted word, or onto another occurrence: keep, ask nothing.
-        if (word != null && word.equals(wordAt()))
+        // Within the highlighted word, or onto another occurrence: keep, ask
+        // nothing. Only while the mode still delimits words the same way.
+        if (word != null && mode == now.mode && word.equals(wordAt()))
             return;
         clear();
         schedule();
@@ -114,7 +118,7 @@ final class WordHighlighter {
     int[] matches(Line line) {
         if (word == null || search == null)
             return null;
-        if (editor.getBuffer() != buffer)
+        if (editor.getBuffer() != buffer || !buffer.getBooleanProperty(Property.HIGHLIGHT_WORD))
             return null;
         if (buffer.getModCount() != modCount || buffer.getFirstLine() != firstLine)
             return null;
@@ -125,7 +129,7 @@ final class WordHighlighter {
     SearchMatcher matcher() {
         if (word == null || search == null)
             return null;
-        if (editor.getBuffer() != buffer)
+        if (editor.getBuffer() != buffer || !buffer.getBooleanProperty(Property.HIGHLIGHT_WORD))
             return null;
         if (buffer.getModCount() != modCount || buffer.getFirstLine() != firstLine)
             return null;
@@ -133,11 +137,20 @@ final class WordHighlighter {
                 line -> search.matchesOnLine(mode, line));
     }
 
+    /** Stops a pending computation: for tests. */
+    void cancelPending() {
+        if (timer != null)
+            timer.stop();
+    }
+
     /** Computes now: for tests. */
     void highlightNow() {
         onCommand();
         if (timer != null)
             timer.stop();
+        // A forced look is not stale by definition.
+        final Buffer buffer = editor.getBuffer();
+        scheduledModCount = buffer == null ? -1 : buffer.getModCount();
         compute();
     }
 
@@ -149,10 +162,15 @@ final class WordHighlighter {
         search = null;
     }
 
-    // The timer fired, or a test asked now.
     private void compute() {
         final Buffer buffer = editor.getBuffer();
         if (buffer == null || !buffer.getBooleanProperty(Property.HIGHLIGHT_WORD)) {
+            clear();
+            return;
+        }
+        // An edit since the timer was armed, from this window or another:
+        // the word may be gone. Wait for the caret to move.
+        if (buffer.getModCount() != scheduledModCount) {
             clear();
             return;
         }
@@ -210,6 +228,8 @@ final class WordHighlighter {
             timer = new Timer(DEBOUNCE_MILLIS, e -> compute());
             timer.setRepeats(false);
         }
+        final Buffer buffer = editor.getBuffer();
+        scheduledModCount = buffer == null ? -1 : buffer.getModCount();
         timer.restart();
     }
 
@@ -222,9 +242,13 @@ final class WordHighlighter {
     private String wordAt() {
         final Mode mode = editor.getBuffer().getMode();
         final Position dot = editor.getDot();
+        if (dot == null || dot.getLine() == null)
+            return null;
         final Line dotLine = dot.getLine();
         final Position mark = editor.getMark();
-        if (mark != null && !editor.isColumnSelection()) {
+        if (editor.isColumnSelection())
+            return null;
+        if (mark != null) {
             final Line markLine = mark.getLine();
             if (markLine == null || markLine != dotLine)
                 return null;
@@ -238,86 +262,87 @@ final class WordHighlighter {
         return identifierAt(mode, dotLine, dot.getOffset());
     }
 
-    // getIdentifier by range: it reads past the end for some modes' trailing
-    // characters and hides where the word starts. One read of the line's
-    // text, which another thread may be replacing.
+    // Some modes' getIdentifier reads past the end for a trailing character
+    // (Lisp's '#'); a word cannot start there anyway.
     private static String identifierAt(Mode mode, Line line, int offset) {
-        final String text = line.getText();
-        final int[] range = identifierRange(mode, text, offset);
-        return range == null ? null : text.substring(range[0], range[1]);
+        try {
+            return mode.getIdentifier(line, offset);
+        }
+        catch (IndexOutOfBoundsException e) {
+            return null;
+        }
     }
 
     // The identifier at offset only if it holds the selection, as a double-click's does.
     private static String containedIdentifier(
             Mode mode, Line line, int offset, int begin, int end) {
         final String text = line.getText();
-        final int[] range = identifierRange(mode, text, offset);
-        if (range == null || range[0] > begin || range[1] < end)
+        final String word = identifierAt(mode, line, offset);
+        if (word == null || text == null)
             return null;
-        return text.substring(range[0], range[1]);
+        // getIdentifier scans back to the word's start without saying where
+        // it is; the occurrence covering offset is the last one before it.
+        final int start = text.lastIndexOf(word, offset);
+        if (start < 0 || start > begin || start + word.length() < end)
+            return null;
+        return word;
     }
 
-    private static int[] identifierRange(Mode mode, String text, int offset) {
-        if (text == null || offset < 0 || offset >= text.length())
-            return null;
-        if (!mode.isIdentifierPart(text.charAt(offset)))
-            return null;
-        int begin = offset;
-        while (begin > 0 && mode.isIdentifierPart(text.charAt(begin - 1)))
-            --begin;
-        if (!mode.isIdentifierStart(text.charAt(begin)))
-            return null;
-        int end = offset + 1;
-        while (end < text.length() && mode.isIdentifierPart(text.charAt(end)))
-            ++end;
-        return new int[] { begin, end };
-    }
+    // One instance per publication: a callback from a detached registration
+    // must not cancel what replaced it.
+    private Edits edits;
 
-    // An edit from another window, or a reload, hears through the buffer, on
-    // whichever thread made it.
-    private final Buffer.Follower edits = new Buffer.Follower() {
+    private final class Edits implements Buffer.Follower {
+        private final long born;
+
+        Edits(long born) {
+            this.born = born;
+        }
+
         @Override
         public void textChanged() {
-            edited();
+            edited(born);
         }
 
         @Override
         public void reloaded() {
-            edited();
+            edited(born);
         }
 
         @Override
         public void vcsChecked() {}
-    };
+    }
 
-    private void edited() {
-        final long generation = this.generation;
+    private void edited(long born) {
         if (SwingUtilities.isEventDispatchThread()) {
-            editedNow(generation);
+            editedNow(born);
             return;
         }
-        SwingUtilities.invokeLater(() -> editedNow(generation));
+        SwingUtilities.invokeLater(() -> editedNow(born));
     }
 
     // Only if nothing newer was published or dropped since the edit.
-    private void editedNow(long generation) {
-        if (generation != this.generation)
+    private void editedNow(long born) {
+        if (born != generation)
             return;
         clear();
+        // Re-baseline: the next caret move here must schedule, not be read
+        // as the same edit again.
+        seen = snapshot();
     }
 
     private void addFollower(Buffer buffer) {
-        if (followed != buffer) {
-            dropFollower();
-            buffer.addFollower(edits);
-            followed = buffer;
-        }
+        dropFollower();
+        edits = new Edits(generation);
+        buffer.addFollower(edits);
+        followed = buffer;
     }
 
     private void dropFollower() {
         if (followed != null) {
             followed.removeFollower(edits);
             followed = null;
+            edits = null;
         }
     }
 }

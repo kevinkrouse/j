@@ -92,13 +92,16 @@ public class WordHighlightTest {
     public void movingWithinTheWordKeepsTheHighlights() {
         text("foo bar foo");
         h.cursor(0, 0).wordHighlight();
-        // Inside the same word: no recompute, nothing cleared.
+        // Inside the same word: no recompute, nothing cleared. The move
+        // arms the debounce; stop it so a slow test thread cannot publish.
         h.cursor(0, 1);
         h.editor().wordHighlightObserve();
+        h.editor().wordHighlightCancel();
         assertEquals("0-3 8-11", h.wordHighlightMatches(0));
         // Onto another occurrence of it: the same.
         h.cursor(0, 9);
         h.editor().wordHighlightObserve();
+        h.editor().wordHighlightCancel();
         assertEquals("0-3 8-11", h.wordHighlightMatches(0));
     }
 
@@ -137,6 +140,30 @@ public class WordHighlightTest {
     }
 
     @Test
+    public void theRealTimerPublishesAfterTheRest() throws Exception {
+        text("foo bar foo");
+        h.cursor(0, 0);
+        h.editor().wordHighlightObserve();
+        Thread.sleep(200);
+        javax.swing.SwingUtilities.invokeAndWait(() -> {});
+        assertEquals("0-3 8-11", h.wordHighlightMatches(0));
+    }
+
+    @Test
+    public void anEditDuringTheDebounceCancelsIt() throws Exception {
+        text("foo bar foo");
+        h.cursor(0, 4);
+        h.editor().wordHighlightObserve();
+        // An edit before the timer fires: the word it was going to look for
+        // may be gone, so nothing publishes until the caret moves again.
+        h.buffer().withWriteLock(
+                () -> h.buffer().insertChars(new Position(h.buffer().getLine(0), 0), "barbar "));
+        Thread.sleep(200);
+        javax.swing.SwingUtilities.invokeAndWait(() -> {});
+        assertEquals("", h.wordHighlightMatches(0));
+    }
+
+    @Test
     public void anotherBufferShowsNothingUntilTheNextLook() {
         text("foo bar foo");
         h.cursor(0, 0).wordHighlight();
@@ -150,6 +177,8 @@ public class WordHighlightTest {
         other.setText("foo foo");
         h.showBuffer(other);
         assertNull(h.editor().getWordHighlightMatches(other.getLine(0)));
+        // close() removes only the harness buffer; this one registered itself.
+        Editor.getBufferList().remove(other);
     }
 
     @Test
@@ -189,6 +218,34 @@ public class WordHighlightTest {
     }
 
     @Test
+    public void turningThePreferenceOffClearsWhatIsUp() {
+        text("foo bar foo");
+        h.cursor(0, 0).wordHighlight();
+        assertEquals("0-3 8-11", h.wordHighlightMatches(0));
+        // Off, with the caret not moving: the next observation, from any
+        // command, takes the highlights away.
+        h.buffer().setProperty(Property.HIGHLIGHT_WORD, false);
+        h.editor().wordHighlightObserve();
+        assertEquals("", h.wordHighlightMatches(0));
+    }
+
+    @Test
+    public void lispKeywordsAreWordsToo() {
+        tearDown();
+        h = EditorHarness.create().mode(org.armedbear.j.mode.lisp.LispMode.getMode());
+        h.value("(:foo :bar :foo)\nfoo").cursor(0, 2);
+        // The mode's own rules: on the f of :foo, the word is the whole
+        // keyword, and a bare foo elsewhere is not it.
+        h.wordHighlight();
+        assertEquals("1-5 11-15", h.wordHighlightMatches(0));
+        assertEquals("", h.wordHighlightMatches(1));
+        // On the colon: the same word.
+        h.cursor(0, 1);
+        h.wordHighlight();
+        assertEquals("1-5 11-15", h.wordHighlightMatches(0));
+    }
+
+    @Test
     public void theseAreNotASearch() {
         text("foo bar foo");
         h.cursor(0, 0).wordHighlight();
@@ -210,6 +267,19 @@ public class WordHighlightTest {
         final List<Mark> marks = ScrollMarks.build(h.editor()).marks;
         assertTrue(marks.stream().anyMatch(m -> m.kind() == Kind.WORD));
         assertTrue(marks.stream().anyMatch(m -> m.kind() == Kind.SEARCH));
+        // :nohlsearch hides the search's spans and marks; the word's stay.
+        h.keys(":nohlsearch<CR>");
+        assertEquals("", h.searchMatches(0));
+        assertEquals("0-3 8-11", h.wordHighlightMatches(0));
+        final List<Mark> after = ScrollMarks.build(h.editor()).marks;
+        assertFalse(after.stream().anyMatch(m -> m.kind() == Kind.SEARCH));
+        assertTrue(after.stream().anyMatch(m -> m.kind() == Kind.WORD));
+        // n still walks the search, not the word: from the start of line 0
+        // the next bar is the one on this line.
+        h.cursor(0, 0);
+        h.keys("n");
+        assertEquals(0, h.editor().getDot().lineNumber());
+        assertEquals(4, h.editor().getDot().getOffset());
     }
 
     @Test

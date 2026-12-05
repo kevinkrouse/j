@@ -3684,15 +3684,33 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         final int length = line.length();
         final int maxCols = getMaxCols();
         g2d.setColor(color);
+        // One walk over the line for every span's columns: getCol rescans
+        // from the line's start, and a line thick with matches would cost
+        // every span the whole line. Spans come in order; one out of its
+        // turn scans itself.
+        final int tabWidth = buffer.getTabWidth();
+        final int[] cols = new int[spans.length];
+        int col = 0;
+        int walked = 0;
+        for (int i = 0; i < spans.length; i++) {
+            final int at = Math.min(spans[i], length);
+            if (at < walked) {
+                cols[i] = Buffer.getCol(line, at, tabWidth);
+                continue;
+            }
+            while (walked < at)
+                col = line.charAt(walked++) == '\t' ? col + tabWidth - col % tabWidth : col + 1;
+            cols[i] = col;
+        }
         for (int i = 0; i + 1 < spans.length; i += 2) {
             final int start = Math.min(spans[i], length);
             final int end = spans[i + 1];
-            int beginCol = buffer.getCol(line, start) - shift;
+            int beginCol = cols[i] - shift;
             int endCol;
             if (end > length)
-                endCol = buffer.getCol(line, length) - shift + 1;
+                endCol = cols[i + 1] - shift + 1;
             else if (end > start)
-                endCol = buffer.getCol(line, end) - shift;
+                endCol = cols[i + 1] - shift;
             else
                 endCol = beginCol + 1;
             beginCol = Math.max(0, beginCol);

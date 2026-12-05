@@ -121,13 +121,13 @@ public class ThemeColorsTest {
             if (l.getText().startsWith("  heading "))
                 heading = l;
         // name, color, style, links to (none), color from, style from.
-        assertTrue(heading.getText().matches("  heading +#010203  bold italic +color\\.heading +default"), text);
+        assertTrue(heading.getText().matches("  heading +#010203 +bold italic +color\\.heading +default"), text);
         assertTrue(text.contains("Shared styles (light background)"), text);
         Line emphasis = null;
         for (Line l = buf.getFirstLine(); l != null; l = l.next())
             if (l.getText().startsWith("  emphasis "))
                 emphasis = l;
-        assertTrue(emphasis.getText().matches("  emphasis +#[0-9a-f]{6}  italic +\u2192 text +.*default"), text);
+        assertTrue(emphasis.getText().matches("  emphasis +#[0-9a-f]{6}([0-9a-f]{2})? +italic +\u2192 text +.*default"), text);
         Formatter f = buf.getFormatter();
         assertEquals(new Color(1, 2, 3), f.getGutterColor(heading));
         LineSegmentList segments = f.formatLine(heading);

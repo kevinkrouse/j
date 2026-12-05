@@ -21,9 +21,9 @@ public final class Colors {
 
     /**
      * A color as preferences write one: a name (black, white, yellow, blue,
-     * red, gray, green), "#rgb", "#rrggbb", or three numbers 0-255 for red,
-     * green and blue. Returns null for anything else, and says nothing about
-     * it, so it can be asked of any text.
+     * red, gray, green), "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa", or three
+     * numbers 0-255 for red, green and blue. Returns null for anything else,
+     * and says nothing about it, so it can be asked of any text.
      */
     public static Color parseColor(String s) {
         if (s == null)
@@ -65,22 +65,37 @@ public final class Colors {
     }
 
     /**
-     * "#rgb" or "#rrggbb", as CSS writes them; null for anything else. In
-     * "#rgb" each digit is doubled, so "#f80" is "#ff8800".
+     * "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa", as CSS writes them; null for
+     * anything else. In the short forms each digit is doubled, so "#f80" is
+     * "#ff8800".
      */
     public static Color parseHexColor(String s) {
-        final int length = s.length();
-        if (length != 4 && length != 7 || s.charAt(0) != '#')
+        final int nibbles = s.length() - 1;
+        if (nibbles != 3 && nibbles != 4 && nibbles != 6 && nibbles != 8 || s.charAt(0) != '#')
             return null;
-        int rgb = 0;
-        for (int i = 1; i < length; i++) {
-            final int digit = Character.digit(s.charAt(i), 16);
-            if (digit < 0)
+        final int[] d = new int[nibbles];
+        for (int i = 0; i < nibbles; i++) {
+            d[i] = Character.digit(s.charAt(i + 1), 16);
+            if (d[i] < 0)
                 return null;
-            rgb = rgb << 4 | digit;
-            if (length == 4)
-                rgb = rgb << 4 | digit;
         }
-        return new Color(rgb);
+        int r;
+        int g;
+        int b;
+        int a = 255;
+        if (nibbles == 3 || nibbles == 4) {
+            r = d[0] << 4 | d[0];
+            g = d[1] << 4 | d[1];
+            b = d[2] << 4 | d[2];
+            if (nibbles == 4)
+                a = d[3] << 4 | d[3];
+        } else {
+            r = d[0] << 4 | d[1];
+            g = d[2] << 4 | d[3];
+            b = d[4] << 4 | d[5];
+            if (nibbles == 8)
+                a = d[6] << 4 | d[7];
+        }
+        return new Color(r, g, b, a);
     }
 }

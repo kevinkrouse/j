@@ -296,7 +296,10 @@ public final class ListStyles {
     }
 
     private static String hex(Color color) {
-        return String.format("#%06x", color.getRGB() & 0xffffff);
+        final int alpha = color.getAlpha();
+        return alpha == 255
+                ? String.format("#%06x", color.getRGB() & 0xffffff)
+                : String.format("#%08x", color.getRGB() & 0xffffffffL);
     }
 
     /**

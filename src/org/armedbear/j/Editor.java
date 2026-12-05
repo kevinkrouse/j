@@ -143,6 +143,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     // The caret's word's occurrences: see WordHighlighter.
     private WordHighlighter wordHighlighter;
+    // A closed window stays closed: commandRan still runs once after the
+    // command that closed it, and must not build a highlighter again.
+    private boolean wordHighlighterDisposed;
 
     /** The caret's word's matches on a line, as offset pairs, or null. */
     public final int[] getWordHighlightMatches(Line line) {
@@ -155,6 +158,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     private WordHighlighter wordHighlighter() {
+        if (wordHighlighterDisposed)
+            return null;
         if (wordHighlighter == null)
             wordHighlighter = new WordHighlighter(this);
         return wordHighlighter;
@@ -162,18 +167,30 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     /** The window is closing: stop the timer and leave the buffer's followers. */
     void disposeWordHighlighter() {
+        wordHighlighterDisposed = true;
         if (wordHighlighter != null)
             wordHighlighter.dispose();
     }
 
     /** Now, without the delay: for tests. */
     void wordHighlightNow() {
-        wordHighlighter().highlightNow();
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.highlightNow();
     }
 
     /** Notes the caret moved, without computing: for tests. */
     void wordHighlightObserve() {
-        wordHighlighter().onCommand();
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.onCommand();
+    }
+
+    /** Stops a pending computation: for tests. */
+    void wordHighlightCancel() {
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.cancelPending();
     }
 
     /** The shareSearch preference, which vim edit mode's n reads too. */
@@ -1380,7 +1397,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             buffer.afterCommand(this);
         MarkdownInlineImages.onEdit(this);
         MarkdownFences.onEdit(this);
-        wordHighlighter().onCommand();
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.onCommand();
         viewChanged(this);
         final Editor current = currentEditor();
         if (current != null && current.getFrame() != null)

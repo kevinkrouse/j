@@ -8,8 +8,8 @@ hlsearch machinery. Branch: `highlight-word`.
 ## Behavior contract
 
 - After the caret has been still for `DEBOUNCE_MILLIS` (100 ms), the word under it
-  is found with `Mode.getIdentifier(dot)` — the same machinery vim's `*` uses
-  (`SearchCommands.wordAt` calls it). Nothing under the caret (punctuation,
+  is found with `Mode.getIdentifier(dot)` — the mode's own identifier rules,
+  including Lisp's `:keywords`. Nothing under the caret (punctuation,
   whitespace, past EOL) → no highlights.
 - Matches are whole-word, case-sensitive: a `Search` with
   `wholeWordsOnly=true, ignoreCase=false`, painted per line with
@@ -44,7 +44,16 @@ SEARCH's.
 
 Edit policy: an edit cancels the pending computation and clears; nothing is
 looked for until the caret moves again (VS Code's behavior, and the user's
-"cancel in-flight on edit").
+"cancel in-flight on edit"). Edits in this window are seen in the observation
+snapshot (modCount moved); edits in another window, and reloads, arrive
+through the buffer follower, which clears and re-baselines the snapshot on the
+EDT. An edit that lands while the timer is armed is caught again in `compute()`
+by the scheduled modCount: the word it was going to look for may be gone. One
+accepted wrinkle: the first caret move after a sibling-window edit is read as
+"same edit, still nothing" and does not schedule — the second move does.
+Distinguishing a caret that moved because of typing from one that moved by
+navigation isn't possible from the observation alone, and re-highlighting
+while typing is the worse failure.
 
 ### New file: `src/org/armedbear/j/WordHighlighter.java`
 
@@ -89,9 +98,15 @@ Exposed state (via Editor, null-safe when no highlighter yet):
 
 ### `Editor.java`
 
-- Field `WordHighlighter wordHighlighter` + lazy getter; call
-  `wordHighlighter.onCommand(this)` from `commandRan()` (null-safe: only when
-  one exists — created on first `commandRan` when the property is on).
+- Field `WordHighlighter wordHighlighter` + lazy getter `wordHighlighter()`,
+  which returns null once `wordHighlighterDisposed` is set (a closed window
+  stays closed: `commandRan()` still runs once after the command that closed
+  it). `commandRan()` calls `onCommand()` through the getter, so the first
+  command creates the highlighter even when the property is off (the
+  observation is what notices the preference). `updateDisplay()` observes
+  through the field directly, never creating one.
+- `disposeWordHighlighter()` sets the flag and disposes; called from
+  `removeEditor`.
 - Public getters delegating to it (`getWordHighlightMatches`,
   `getWordHighlightMatcher`), returning null when absent.
 
@@ -151,23 +166,25 @@ Document `highlightWordUnderCursor`, `color.wordHighlightBackground`,
 ## Tests
 
 `test/src/org/armedbear/j/WordHighlightTest.java`, following
-`VimHlsearchTest` + `EditorHarness` (assert spans strings, not pixels):
+`VimHlsearchTest` + `EditorHarness` (assert spans strings, not pixels). The
+harness drives `Editor.wordHighlightNow()` (observe + compute without the
+delay) and `wordHighlightObserve()` (observe only); two tests drive the real
+Swing timer with a sleep: publication after the rest, and an edit during the
+debounce cancelling it:
 
-- word under caret → `"start-end ..."` spans on each matching line after
-  `highlightNow()`; harness helper `wordHighlightMatches(line)` mirroring
-  `searchMatches` (EditorHarness.java:240).
-- caret on punctuation/whitespace → none.
-- case-sensitive: `foo` under caret does not highlight `Foo`.
-- whole-word: `foo` does not match `foobar`.
+- word under caret → `"start-end ..."` spans on each matching line;
+- caret on punctuation/whitespace/past EOL → none;
+- case-sensitive: `foo` under caret does not highlight `Foo`;
+- whole-word: `foo` does not match `foobar`;
 - caret moved within an existing highlight (onto another occurrence) → same
-  word kept, no recompute (assert via identity of the stored matcher key).
-- edit clears: type a char, assert no spans even after `highlightNow()` on the
-  stale state path (modCount guard) and that a fresh `highlightNow()` reflects
-  the new text.
-- multi-line selection → none; double-click-style single-word selection → hits.
-- property off → nothing.
-- scroll marks: `ScrollMarks.build` includes `Kind.WORD` marks for match lines
-  and still includes search marks when the word scan is present.
-
-Verification: `javac` build via existing build script, run
-`WordHighlightTest` + `VimHlsearchTest` + `ScrollMarks`-adjacent tests.
+  word kept, nothing cleared (the pending timer cancelled so a slow thread
+  cannot publish);
+- edit clears (modCount guard), a fresh look reads the new text; setText
+  clears (firstLine guard); buffer switch shows nothing until the next look;
+- double-click-style single-word selection (dot at the exclusive end) → hits;
+  multi-word and multi-line selections → none;
+- property off → nothing; on again → hits;
+- not a search: lastSearch null, no search spans; coexists with vim hlsearch
+  spans and both scrollbar kinds;
+- scroll marks: Kind.WORD marks on the match lines, fresh until the word
+  changes, and a zero word budget drops them without touching search marks.
