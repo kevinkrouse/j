@@ -25,10 +25,11 @@
     - [x] add mechanism to clean the backup directory (on startup? delete files older than 30/60/90 days?)
 - [ ] drop the `~/.j` fallback once users have had time to migrate
 - [ ] sessions
-    - cli option to list avilable sessions
-    - cli option and command to delete a session
-    - switch between sessions in ui
-    - open new frame with previous/new session
+    - [ ] save window layout and restore when restarting
+    - [ ] cli option to list avilable sessions
+    - [ ] cli option and command to delete a session
+    - [ ] switch between sessions in ui
+    - [ ] open new frame with previous/new session
 - [/] project-level settings
     - [x] find project root based on vcs dir (.git, .svn)
         - `projectRoot`, then outermost `.j-project` dir, then VCS root; see doc/navigation.html
@@ -92,12 +93,22 @@
     - dialogs slide/animate in from top of the buffer area and are not separate windows
 - [x] '/' search highlights next search hit with cursor and all other hits in doc
     - hlsearch and incsearch
+- [ ] option to show highlight occurrences of the word under the cursor
+    - (i think IntelliJ is actually only showing usages of the symbol instead of just dumb text search)
+- [ ] commands to increase/decrease/reset font size
+    - keymap: increase -> ctrl-= / ctrl-+, decrease -> ctrl--, reset -> ctrl-0
+- [ ] bug: fix close icon and add tooltip
+- [ ] bookmarks tab next to changes tab?
+- [ ] "Bookmarks..." from Go menu:
+    - bug: key mapping shows "Ctrl 0xc0" - what is even that?
+    - bug: after selecting a bookmark from the list, you don't jump there immediately. you have to press enter again.
 - [/] scrollbar with info/warn/error/bookmarks/search-hits ... highlighted ala intellij
     - [x] dev-docs/SCROLLBAR-MARKS.md: bookmarks, changes, conflicts, search done
     - [ ] diagnostics (info/warn/error) wait for LSP
+    - [ ] show preview of lines on mouse hover
 - [x] smooth scrolling
 - [x] rainbow parens
-- [/] special highlighting for control characters and escape sequence in strings
+- [x] special highlighting for control characters and escape sequence in strings
     - dev-docs/ESCAPE-SEQUENCES.md
 - [ ] injected languages
       [IntelliJ Injected Languages](https://www.jetbrains.com/help/idea/using-language-injections.html#add-language-injections)
@@ -112,7 +123,6 @@
     - add `showWhitespace` setting and command (alias `visibleTabs` to it)
     - add `whitespaceStyle` setting similar to nvim `listchars` setting
     - with a comma separated list of values: `tabs,space,eol,trail`
-
 - [ ] bug: after maximizing window, toolbar disappeared? not sure what happened
 - [x] how do we indicate the icon to use for cosmic desktop? is it a packaging issue or is it something the executable can hint to the desktop?
     - add option to the j wrapper shell script to install a `~/.local/share/applications/j.desktop` and `~/.local/share/icons/hicolor/scalable/apps/j.svg` 
@@ -201,17 +211,21 @@
     - Deferred: this is a well-formedness diagnostic, not reference highlighting. The
         current feature leaves `<` as value content (neutral), per the "neutral over
         confidently wrong" rule. Needs a separate well-formedness-checking pass.
-- [ ] highlight TODO/FIXME/XXX/NOTE/INFO/etc... comments
+- [x] highlight TODO/FIXME/XXX/NOTE/INFO/etc... comments
     - dev-docs/TODO-NOTES.md
     - add marks for these in the scrollbar
     - command to do a search for all TODOs in the file/directory/project
 
 
 ## Search
+- [x] show preview of the matched lines
+    - dev-docs/SEARCH-RESULTS-TOOLBAR.md: the results buffer's preview switch
+      opens a bound window beside the list, following the caret
 - [ ] navigate search results when non-search buffer has focus
     - similar to `:cnext` and `:cprev` -- does j already do this?
-- [ ] update search options to redo the search:
-    - maybe click on the pattern, option, file-set to start the search again
+- [x] update search options to redo the search:
+    - dev-docs/SEARCH-RESULTS-TOOLBAR.md: the results buffer's filter bar
+      edits the search; the rerun button (Ctrl Enter) re-executes it in place
 - [ ] ability to mark or ignore (exclude or delete?) search results
     - then do... *something* with marked results?
     - `:cnext` and `:cprev` would ignore the deleted results
@@ -328,6 +342,8 @@
 - [x] diff view
 - [ ] ability to have `git difftool` run j
 - [x] changes tab on file-tree view
+- [ ] bug: the git status and log views should have the same current directory as the project. when i run a search from the git status view, it shouldn't search from my home dir.
+- [ ] bug: ? the ignore whitespace is nice but i can't stage changes/hunks when it is enabled
 
 
 ## Issues

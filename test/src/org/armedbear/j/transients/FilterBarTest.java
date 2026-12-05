@@ -123,29 +123,25 @@ public class FilterBarTest {
     @Test
     public void theListingHasChipsForItsSortLimitAndHiddenFiles() {
         assertNotNull(bar(), "a directory has a filter bar");
-        assertEquals(List.of("-s sort by: name ▾", "-p limit to ▾", "-. show hidden"), bar().text());
+        assertEquals(List.of("s sort by: name ▾", "p pattern ▾", "h show hidden"), bar().text());
     }
 
     @Test
     public void aCycleIsSetOnlyAwayFromItsFirstValueAndItsCrossGoesBack() throws Exception {
         click("sort by", false);
-        assertEquals("-s sort by: date ▾ ×", bar().text().get(0));
+        assertEquals("s sort by: date ▾ ×", bar().text().get(0));
         click("sort by", true);
-        assertEquals("-s sort by: name ▾", bar().text().get(0));
+        assertEquals("s sort by: name ▾", bar().text().get(0));
     }
 
     @Test
     public void aSwitchTurnsOverOnAClick() throws Exception {
         assertFalse(lists(".hidden"), "hidden by default");
         click("show hidden", false);
-        assertEquals("-. show hidden ×", bar().text().get(2));
         assertTrue(lists(".hidden"));
+        // An icon chip has no ×: clicking it again turns it back off.
         click("show hidden", false);
-        assertEquals("-. show hidden", bar().text().get(2));
         assertFalse(lists(".hidden"));
-        click("show hidden", false);
-        click("show hidden", true);
-        assertFalse(lists(".hidden"), "its × turns it off");
     }
 
     @Test
@@ -155,7 +151,7 @@ public class FilterBarTest {
             dir.setShowHidden(true);
             dir.resort(DirectoryBuffer.SORT_BY_SIZE);
         });
-        assertEquals(List.of("-s sort by: size ▾ ×", "-p limit to: *.txt ▾ ×", "-. show hidden ×"), bar().text());
+        assertEquals(List.of("s sort by: size ▾ ×", "p pattern: *.txt ▾ ×", "h show hidden"), bar().text());
         onEdt(() -> {
             try {
                 h.editor().execute("dirClearFilters");
@@ -164,7 +160,7 @@ public class FilterBarTest {
                 throw new AssertionError(e);
             }
         });
-        assertEquals(List.of("-s sort by: name ▾", "-p limit to ▾", "-. show hidden"), bar().text());
+        assertEquals(List.of("s sort by: name ▾", "p pattern ▾", "h show hidden"), bar().text());
         assertTrue(lists("b.java"));
         assertFalse(lists(".hidden"), "as dirShowHidden says");
     }
@@ -172,13 +168,13 @@ public class FilterBarTest {
     @Test
     public void theKeysChangeTheChipsToo() throws Exception {
         onEdt(DirectoryBuffer::dirToggleHidden);
-        assertEquals("-. show hidden ×", bar().text().get(2));
-        // l types the pattern over its chip, not in a dialog.
+        assertEquals("h show hidden", bar().text().get(2));
+        // p types the pattern over its chip, not in a dialog.
         onEdt(DirectoryBuffer::dirLimit);
-        assertNotNull(bar().getField(), "the field over the limit's chip");
+        assertNotNull(bar().getField(), "the field over the pattern's chip");
         onEdt(() -> bar().acceptField("*.txt"));
         assertEquals("*.txt", dir.getLimitPattern());
-        assertEquals("-p limit to: *.txt ▾ ×", bar().text().get(1));
+        assertEquals("p pattern: *.txt ▾ ×", bar().text().get(1));
         assertTrue(lists("a.txt"));
         assertFalse(lists("b.java"));
     }

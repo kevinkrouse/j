@@ -411,6 +411,24 @@ public class Search implements Cloneable {
         re = Pattern.compile(pattern, cflags);
     }
 
+    /**
+     * The compiled pattern, made from the pattern text when it isn't compiled
+     * yet -- as after the pattern or the regex flag changed. False, and nothing
+     * matched, if the pattern doesn't compile.
+     */
+    private boolean ensureRE() {
+        if (re != null)
+            return true;
+        try {
+            setREFromPattern();
+            return true;
+        }
+        catch (PatternSyntaxException e) {
+            Log.error(e);
+            return false;
+        }
+    }
+
     // Search is restricted to region if restrictToSelection is true and
     // region is not null.
     private Position findMultilineRegExp(Buffer buffer, Position start) {
@@ -517,6 +535,8 @@ public class Search implements Cloneable {
     }
 
     private Position findRegExpInLine(Mode mode, Line line, int begin, int end) {
+        if (!ensureRE())
+            return null;
         String toBeSearched;
         if (end < line.length())
             toBeSearched = line.substring(0, end);
@@ -541,6 +561,8 @@ public class Search implements Cloneable {
     }
 
     private boolean findRegExp(String toBeSearched) {
+        if (!ensureRE())
+            return false;
         int index = 0;
         int limit = toBeSearched.length();
         match = re.matcher(toBeSearched);
@@ -558,6 +580,8 @@ public class Search implements Cloneable {
 
     private boolean findRegExpDelimited(String s, Mode mode) {
         Debug.assertTrue(wholeWordsOnly);
+        if (!ensureRE())
+            return false;
         int index = 0;
         int limit = s.length();
         match = re.matcher(s);
@@ -600,6 +624,8 @@ public class Search implements Cloneable {
     }
 
     private Position reverseFindRegExpInLine(Buffer buffer, Line line, int begin, int end) {
+        if (!ensureRE())
+            return null;
         int index = end;
         match = re.matcher(line.getText());
         while (index >= begin) {

@@ -941,13 +941,19 @@ public final class Frame extends JFrame
             editors.addAfter(bound, primaryEditor);
             bound.activate(secondary);
             bound.updateLocation();
-            editorPane.split(primaryEditor, bound, false);
+            // A side pane, as a search preview is, goes beside; else under.
+            // Opening it takes its space from the primary window alone:
+            // the other windows keep their sizes.
+            editorPane.split(primaryEditor, bound, secondary.secondaryVertical(), secondary.secondaryVertical());
             validate();
             boundWindows.put(primaryEditor, bound);
         } else if (bound.getBuffer() != secondary) {
             bound.activate(secondary);
             bound.updateLocation();
         }
+        // A side pane has nothing of its own to name over it.
+        if (secondary.hidesLocationBar())
+            bound.removeLocationBar();
         Editor.setCurrentEditor(focus ? bound : primaryEditor);
         setMenu();
         setToolbar();
@@ -1307,7 +1313,12 @@ public final class Frame extends JFrame
         final Editor above = getPrimaryWindow(editor);
         Editor keep = above != null ? above : toSuccessor ? editorPane.successor(editor) : getOtherEditor(editor);
         Editor kill = editor;
-        unsplitInternal(keep, kill);
+        // A side pane's space goes back to its primary alone; the other
+        // windows keep their sizes, as they did when it opened.
+        unsplitInternal(
+            keep,
+            kill,
+            above != null && editor.getBuffer() != null && editor.getBuffer().secondaryVertical() ? keep : null);
     }
 
     public void unsplitWindow() {
@@ -1423,10 +1434,14 @@ public final class Frame extends JFrame
     }
 
     private void unsplitInternal(final Editor keep, final Editor kill) {
+        unsplitInternal(keep, kill, null);
+    }
+
+    private void unsplitInternal(final Editor keep, final Editor kill, final Editor giveTo) {
         Editor.getSessionProperties().saveSidebarState(this);
         // Current first, so focus leaving kill goes to keep.
         Editor.setCurrentEditor(keep);
-        editorPane.unsplit(kill);
+        editorPane.unsplit(kill, giveTo);
         validate();
         unsplitInternal(keep, Collections.singletonList(kill));
     }

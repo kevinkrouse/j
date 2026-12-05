@@ -122,6 +122,9 @@ public abstract class ViewBuffer extends Buffer {
                 appendLine("");
             renumber();
         });
+        // empty() says there is nothing to show; now there is, and a view's
+        // lines are all it has -- nothing else loads them.
+        setLoaded(true);
         invalidate();
     }
 

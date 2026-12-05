@@ -372,6 +372,23 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
         cancelled = true;
     }
 
+    public final boolean isCancelled() {
+        return cancelled;
+    }
+
+    public final void clearCancelled() {
+        cancelled = false;
+    }
+
+    /** Forgets what the last run found, so a rerun counts from nothing. */
+    public final void resetResults() {
+        results = new ArrayList<>();
+        numFilesExamined = 0;
+        numFilesUnreadable = 0;
+        numFilesModified = 0;
+        resetReplacementCount();
+    }
+
     private static boolean accepts(List<Filter> filters, String name) {
         for (Filter filter : filters) {
             if (filter.accepts(name))
@@ -1008,6 +1025,32 @@ public final class FindInFiles extends Replacement implements BackgroundProcess 
         // After the new one is in the panel, so the panel stays open.
         if (oldOutputBuffer != null && Editor.getBufferList().contains(oldOutputBuffer))
             oldOutputBuffer.kill();
+    }
+
+    /**
+     * Runs search again into the buffer it already listed into: the listing
+     * is cleared and filled again, in place. A search still running is
+     * cancelled first, and the rerun waits for it to stop, so two never
+     * write one buffer.
+     */
+    public static void rerun(Editor editor, FindInFiles search, ListOccurrencesInFilesBuffer output) {
+        if (findInFiles != null && !findInFiles.isCancelled())
+            findInFiles.cancel();
+        if (output.isBusy()) {
+            // The cancelled run is still walking files: try again once it stops.
+            final javax.swing.Timer retry = new javax.swing.Timer(250, e -> rerun(editor, search, output));
+            retry.setRepeats(false);
+            retry.start();
+            return;
+        }
+        search.clearCancelled();
+        search.setEditor(editor);
+        search.resetResults();
+        search.setOutputBuffer(output);
+        findInFiles = search;
+        output.clearListing();
+        Background.start("FindInFiles", search);
+        editor.status("Press Escape to cancel search");
     }
 
     public static void listFiles() {

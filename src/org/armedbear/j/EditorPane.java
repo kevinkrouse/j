@@ -82,20 +82,33 @@ public class EditorPane extends JXMultiSplitPane {
     }
 
     public void split(Editor splitAtEditor, Editor newEditor, boolean vertical) {
+        split(splitAtEditor, newEditor, vertical, false);
+    }
+
+    /**
+     * @param keepWeights the windows that were there keep their sizes: the
+     *     new one takes its share from the one it is split from, and no
+     *     other weight is touched, as when a side pane opens beside its
+     *     buffer without disturbing the rest of the frame
+     */
+    public void split(Editor splitAtEditor, Editor newEditor, boolean vertical, boolean keepWeights) {
         assert checkEditorLeafCount() : "count mismatch before split";
         Leaf leaf = splitAtEditor.getLayoutLeaf();
         Split split = leaf.getParent();
-        //Log.debug((vertical ? "v" : "h") + "split on " + leaf.getName());
+        final double weight = leaf.getWeight();
+        //Log.debug((vertical ? "v" + "split on " + leaf.getName()));
 
         Debug.bugIf(newEditor.getLayoutLeaf() != null);
         Leaf newLeaf = new LayoutLeaf();
         newEditor.setLayoutLeaf(newLeaf);
+        Split wrapped = null;
 
         if (split == null) {
             split = new Split();
             split.setRowLayout(vertical);
             split.setChildren(leaf, new Divider(), newLeaf);
             setModel(split);
+            wrapped = split;
         } else {
             List<Node> children = split.getChildren();
             int index = children.indexOf(leaf);
@@ -112,10 +125,26 @@ public class EditorPane extends JXMultiSplitPane {
                 split.setChildren(children);
                 newSplit.setRowLayout(vertical);
                 newSplit.setChildren(Arrays.asList(leaf, new Divider(), newLeaf));
+                wrapped = newSplit;
             }
         }
 
-        evenOut();
+        if (keepWeights) {
+            // The new window's space comes from the one it is split from:
+            // half of its share, or of the new split's when the two are
+            // wrapped in one. The rest of the tree is left as it is.
+            if (wrapped != null) {
+                if (weight > 0)
+                    wrapped.setWeight(weight);
+                leaf.setWeight(0.5);
+                newLeaf.setWeight(0.5);
+            } else if (weight > 0) {
+                leaf.setWeight(weight / 2);
+                newLeaf.setWeight(weight / 2);
+            }
+            placeModel();
+        } else
+            evenOut();
 
         // Editor is bound to the LayoutLeaf the unique leaf name.
         add(newEditor, newLeaf.getName());
@@ -125,6 +154,16 @@ public class EditorPane extends JXMultiSplitPane {
     }
 
     public void unsplit(Editor editor) {
+        unsplit(editor, null);
+    }
+
+    /**
+     * @param giveTo when set, the closed window's space goes to that window
+     *     alone and the rest keep their sizes, as when a side pane closes
+     *     and its buffer takes back what it lent; null rebalances
+     *     everything, as an ordinary close does
+     */
+    public void unsplit(Editor editor, Editor giveTo) {
         assert checkEditorLeafCount() : "count mismatch before unsplit";
         Leaf leaf = editor.getLayoutLeaf();
         Split split = leaf.getParent();
@@ -132,11 +171,32 @@ public class EditorPane extends JXMultiSplitPane {
 
         assert split != null : "Can't unsplit last Editor";
 
+        final double weight = leaf.getWeight();
+        // Whether the split holds just the two windows: when it goes, the
+        // window left in it takes the split's place, and its share.
+        final boolean collapses = giveTo != null && split.getChildren().size() == 3;
+        final double splitWeight = split.getWeight();
+        final Leaf keepLeaf = giveTo == null ? null : giveTo.getLayoutLeaf();
+        final boolean sameSplit = keepLeaf != null && keepLeaf.getParent() == split;
+
         getMultiSplitLayout().removeLayoutNode(leaf.getName());
         // The panel goes with its leaf, or is all that is left.
         if (leaf == panel || getMultiSplitLayout().getModel() == panel)
             panel = null;
-        evenOut();
+        if (sameSplit) {
+            // The window left in the split that goes takes its share; else
+            // the closed one's share joins its keeper's.
+            if (collapses && splitWeight > 0)
+                keepLeaf.setWeight(splitWeight);
+            else {
+                final double kw = keepLeaf.getWeight();
+                if (kw > 0 || weight > 0)
+                    keepLeaf.setWeight(Math.min(1, kw + weight));
+            }
+            placeModel();
+        } else
+            // The keeper moved elsewhere since: nothing simple to give to.
+            evenOut();
         remove(editor);
         editor.setLayoutLeaf(null);
 
@@ -229,6 +289,11 @@ public class EditorPane extends JXMultiSplitPane {
      */
     private void evenOut() {
         adjustWeights();
+        placeModel();
+    }
+
+    // Lays the model out as its weights are now, changing none of them.
+    private void placeModel() {
         final MultiSplitLayout layout = getMultiSplitLayout();
         if (!layout.getFloatingDividers()) {
             final Insets insets = getInsets();

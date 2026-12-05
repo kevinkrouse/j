@@ -246,6 +246,7 @@ public final class GuiDriver {
         "diffGotoFile",
         "dropBookmark",
         "eol",
+        "findInFiles",
         "findTagAtDot",
         "finish",
         "help",
