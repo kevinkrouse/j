@@ -69,6 +69,7 @@ public final class ClojureExtension implements Extension {
         context.registerCommand("cljReload", ClojureReload.class, "reload");
         context.registerCommand("cljReloadAll", ClojureReload.class, "reloadAll");
         context.registerCommand("cljReloadClear", ClojureReload.class, "reloadClear");
+        context.registerCommand("cljRunTests", ClojureSourceCommands.class, "runTests");
         context.registerCommand("cljSetRuntimeProfile", ClojureSourceCommands.class, "setRuntimeProfile");
         context.registerCommand("cljVerifySession", ClojureSourceCommands.class, "verifySession");
         context.registerCommand("cljSetSessionDialect", ClojureSourceCommands.class, "setSessionDialect");

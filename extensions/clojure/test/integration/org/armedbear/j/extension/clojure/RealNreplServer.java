@@ -37,9 +37,10 @@ final class RealNreplServer implements AutoCloseable {
         if (classpath == null || classpath.isBlank())
             throw new IllegalStateException("Missing server classpath; run bb test RealNreplTest");
         String handler = cider ? ":handler (nrepl/default-handler (requiring-resolve 'cider.nrepl/wrap-inspect)"
-                + " (requiring-resolve 'cider.nrepl/wrap-macroexpand))" : "";
+                + " (requiring-resolve 'cider.nrepl/wrap-macroexpand) (requiring-resolve 'cider.nrepl/wrap-test))" : "";
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", classpath, "clojure.main", "-e", START.formatted(handler, READY))
+                "-cp", directory.toAbsolutePath() + java.io.File.pathSeparator + classpath,
+                "clojure.main", "-e", START.formatted(handler, READY))
                 .directory(directory.toFile()).redirectErrorStream(true).start();
         try {
             var port = new CompletableFuture<Integer>();

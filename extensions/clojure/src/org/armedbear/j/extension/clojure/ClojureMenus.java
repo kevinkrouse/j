@@ -38,6 +38,9 @@ public final class ClojureMenus {
             menu.add(editor, "Reload Changed Namespaces", 'Y', "cljReload", connected);
             menu.add(editor, "Reload All Namespaces", 'B', "cljReloadAll", connected);
             menu.add(editor, "Clear Reload State", '\0', "cljReloadClear", connected);
+            menu.add(editor, "Run Current Test", '\0', "cljRunTests current", connected);
+            menu.add(editor, "Run Namespace Tests", '\0', "cljRunTests namespace", connected);
+            menu.add(editor, "Run Project Tests", '\0', "cljRunTests project", connected);
         } else {
             menu.addSeparator();
             menu.add(editor, "Newline", 'N', "replNewline",

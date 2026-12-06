@@ -508,6 +508,28 @@ in <code>cljShowMessages</code>. On a server without the middleware,
 buffer instead; <code>cljReloadAll</code> and <code>cljReloadClear</code> say
 the server does not support them and do nothing.
 
+<h3><a name="tests">Running Tests</a></h3>
+<p>
+In a connected Clojure source buffer, use the Clojure menu or run
+<code>cljRunTests current</code>, <code>cljRunTests namespace</code>, or
+<code>cljRunTests project</code>. For <code>current</code>, place the caret
+inside a top-level <code>deftest</code>. The namespace comes from the source
+file, not the REPL prompt. Tests run on the project's Clojure user session:
+use <code>cljLoadFile</code> first to test what is in the editor rather than
+an older definition. Use <code>cljInterrupt</code> to stop a run.
+<p>
+The current-test command runs only that var with its fixtures; a
+<code>test-ns-hook</code> cannot substitute a whole namespace run. For
+namespace and project runs, j prefers the advertised cider-nrepl test
+operation. In that case, project scope uses the server's project classpath.
+Babashka's built-in test operations only see loaded namespaces, so project
+scope uses the fallback there as well. The fallback discovers namespaces in
+classpath directories the server reports inside the local project.
+The results buffer lists failures and errors. Press Enter on a failure
+to visit its reported source line in the local project, or <code>q</code>
+to close the listing. If the runtime reports only a filename, j uses the
+test namespace and declines ambiguous local matches.
+
 <h3><a name="keys">Key Bindings</a></h3>
 <p>
 In j's own editing, Clojure mode binds evaluation as
@@ -540,6 +562,7 @@ definition as everywhere.
 <tr><td>&lt;localleader&gt;cf, &lt;localleader&gt;cd</td><td><code>cljConnect</code>, <code>cljDisconnect</code></td></tr>
 <tr><td>&lt;localleader&gt;car</td><td><code>cljRestart</code></td></tr>
 <tr><td>&lt;localleader&gt;rr, &lt;localleader&gt;ra, &lt;localleader&gt;rc</td><td><code>cljReload</code>, <code>cljReloadAll</code>, <code>cljReloadClear</code></td></tr>
+<tr><td>&lt;localleader&gt;tc, &lt;localleader&gt;tn, &lt;localleader&gt;ta</td><td><code>cljRunTests</code>: current test, namespace, project</td></tr>
 <tr><td>&lt;localleader&gt;ls, &lt;localleader&gt;lv</td><td><code>cljShowRepl</code></td></tr>
 <tr><td>&lt;localleader&gt;gd</td><td><code>findDefinitionAtDot</code></td></tr>
 <tr><td>&lt;localleader&gt;x1, &lt;localleader&gt;xr</td><td><code>cljMacroexpand1</code>, <code>cljMacroexpand</code></td></tr>

@@ -68,6 +68,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljReloadAll">cljReloadAll</a></li>
     <li><a href="commands.html#cljReloadClear">cljReloadClear</a></li>
     <li><a href="commands.html#cljRestart">cljRestart</a></li>
+    <li><a href="commands.html#cljRunTests">cljRunTests</a></li>
     <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
     <li><a href="commands.html#cljSetSessionDialect">cljSetSessionDialect</a></li>
     <li><a href="commands.html#cljShowMessages">cljShowMessages</a></li>
@@ -1051,6 +1052,17 @@ Stops the nREPL server j started for the current project and starts the same tar
 again with a new connection. A server j did not start is never restarted.
 <br><br>
 <b>Default key mapping:</b> &lt;localleader&gt;car in Clojure buffers in vim edit mode
+<br><br></dl><!--<hr>-->
+
+<a name="cljRunTests">cljRunTests</a><dl><dd>
+Runs Clojure tests and lists the results. Give <code>current</code> to run the
+test at the caret, <code>namespace</code> to run the tests in the current
+namespace, or <code>project</code> to run the project's tests. Without an
+argument, prompts for the scope. Press Enter on a failure to visit its source.
+See <a href="mode-clojure.html#tests">Running Tests</a>.
+<br><br>
+<b>Default key mappings:</b> &lt;localleader&gt;tc, &lt;localleader&gt;tn and
+&lt;localleader&gt;ta in Clojure buffers in vim edit mode
 <br><br></dl><!--<hr>-->
 
 <a name="cljSetRuntimeProfile">cljSetRuntimeProfile</a><dl><dd>

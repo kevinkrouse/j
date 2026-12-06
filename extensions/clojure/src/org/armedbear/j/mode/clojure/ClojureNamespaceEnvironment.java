@@ -22,36 +22,60 @@ package org.armedbear.j.mode.clojure;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Static namespace facts only: unknown imports never trigger project loading. */
 final class ClojureNamespaceEnvironment {
+    private static final String TEST_NS = "clojure.test";
+    private static final List<String> TEST_MACROS = List.of("deftest", "deftest-");
     private static final ClojureNamespaceEnvironment EMPTY =
-            new ClojureNamespaceEnvironment(null, Map.of(), Map.of(), true);
+            new ClojureNamespaceEnvironment(null, Map.of(), Map.of(), Set.of(), true);
 
     private final String namespace;
     private final Map<String, String> aliases;
     private final Map<String, String> referred;
+    private final Set<String> testRefers;
     private final boolean coreCommentAvailable;
 
     private ClojureNamespaceEnvironment(String namespace, Map<String, String> aliases,
-            Map<String, String> referred, boolean coreCommentAvailable) {
+            Map<String, String> referred, Set<String> testRefers, boolean coreCommentAvailable) {
         this.namespace = namespace;
         this.aliases = aliases;
         this.referred = referred;
+        this.testRefers = testRefers;
         this.coreCommentAvailable = coreCommentAvailable;
     }
 
     static ClojureNamespaceEnvironment from(ClojureForms forms, String dialect) {
         Expanded roots = new Expanded(forms, forms.index().root(), dialect);
-        ClojureForm ns = roots.nextNamespace();
+        return from(forms, roots.nextNamespace(), dialect);
+    }
+
+    static ClojureNamespaceEnvironment from(ClojureForms forms, ClojureForm ns, String dialect) {
         if (ns == null)
             return EMPTY;
         Builder builder = new Builder();
         parseNs(forms, ns, dialect, builder);
         return builder.build();
+    }
+
+    boolean testMacro(String head) {
+        if (head == null)
+            return false;
+        int slash = head.indexOf('/');
+        if (slash < 0)
+            return testRefers.contains(head);
+        String qualifier = head.substring(0, slash);
+        return TEST_NS.equals(aliases.getOrDefault(qualifier, qualifier))
+                && TEST_MACROS.contains(head.substring(slash + 1));
+    }
+
+    boolean ownsVar(String qualifier) {
+        return qualifier.equals(namespace);
     }
 
     boolean coreCommentAvailable() {
@@ -113,8 +137,8 @@ final class ClojureNamespaceEnvironment {
                 continue;
             List<ClojureForms.Value> elements = expandedValues(forms, clause.form(), dialect);
             String directive = elements.isEmpty() ? null : keyword(elements.get(0));
-            if ("require".equals(directive) || "require-macros".equals(directive))
-                parseRequire(forms, elements, dialect, builder);
+            if ("require".equals(directive) || "require-macros".equals(directive) || "use".equals(directive))
+                parseRequire(forms, elements, dialect, "use".equals(directive), builder);
             else if ("refer-clojure".equals(directive))
                 parseReferClojure(forms, elements, dialect, builder);
         }
@@ -173,7 +197,7 @@ final class ClojureNamespaceEnvironment {
     }
 
     private static void parseRequire(ClojureForms forms, List<ClojureForms.Value> clause,
-            String dialect, Builder builder) {
+            String dialect, boolean use, Builder builder) {
         ArrayDeque<Requires> stack = new ArrayDeque<>();
         stack.push(new Requires(clause, null));
         while (!stack.isEmpty()) {
@@ -183,24 +207,22 @@ final class ClojureNamespaceEnvironment {
                 continue;
             }
             ClojureForms.Value spec = current.values.get(current.position++);
-            if (!sequence(spec))
-                continue;
-            List<ClojureForms.Value> elements = expandedValues(forms, spec.form(), dialect);
-            String library = elements.isEmpty() ? null : symbol(elements.get(0));
+            List<ClojureForms.Value> elements = sequence(spec) ? expandedValues(forms, spec.form(), dialect) : List.of();
+            String library = elements.isEmpty() ? symbol(spec) : symbol(elements.getFirst());
             if (library == null)
                 continue;
             if (current.prefix != null)
                 library = current.prefix + "." + library;
-            if (elements.size() > 1 && sequence(elements.get(1)))
+            if (elements.size() > 1 && keyword(elements.get(1)) == null)
                 stack.push(new Requires(elements, library));
             else
-                parseLibSpec(forms, elements, library, builder);
+                parseLibSpec(forms, elements, library, dialect, use, builder);
         }
     }
 
     private static void parseLibSpec(ClojureForms forms, List<ClojureForms.Value> elements,
-            String library, Builder builder) {
-        ClojureForms.Value refer = null;
+            String library, String dialect, boolean use, Builder builder) {
+        ClojureForms.Value refer = null, only = null, exclude = null, rename = null;
         for (int i = 1; i + 1 < elements.size(); i += 2) {
             String option = keyword(elements.get(i));
             ClojureForms.Value argument = elements.get(i + 1);
@@ -209,17 +231,55 @@ final class ClojureNamespaceEnvironment {
                 if (alias != null)
                     builder.alias(alias, library);
             } else if ("refer".equals(option) || "refer-macros".equals(option)) {
-                if (sequence(argument))
-                    refer = argument;
+                refer = argument;
+            } else if ("only".equals(option)) {
+                only = argument;
+            } else if ("exclude".equals(option)) {
+                exclude = argument;
+            } else if ("rename".equals(option)) {
+                rename = argument;
             }
         }
-        if (refer != null) {
-            for (ClojureForms.Value value : forms.values(refer.form())) {
+        if (sequence(refer)) {
+            for (ClojureForms.Value value : expandedValues(forms, refer.form(), dialect)) {
                 String original = symbol(value);
                 if (original != null)
                     builder.refer(original, library + "/" + original);
             }
         }
+        if (TEST_NS.equals(library) && (use || refer != null)) {
+            var included = refer == null ? only : "all".equals(keyword(refer)) ? null : refer;
+            var includeNames = included == null ? null : collectionValues(forms, included, dialect);
+            var excludeNames = collectionValues(forms, exclude, dialect);
+            var renames = collectionValues(forms, rename, dialect);
+            // Indentation deliberately keeps the original spelling. Only
+            // current-test selection needs the actual referred macro name.
+            for (String macro : TEST_MACROS) {
+                if (includeNames != null && !containsSymbol(includeNames, macro)
+                        || containsSymbol(excludeNames, macro))
+                    continue;
+                String local = macro;
+                for (int i = 0; i + 1 < renames.size(); i += 2)
+                    if (macro.equals(symbol(renames.get(i)))) {
+                        local = symbol(renames.get(i + 1));
+                        break;
+                    }
+                if (local != null)
+                    builder.referTest(local);
+            }
+        }
+    }
+
+    private static List<ClojureForms.Value> collectionValues(ClojureForms forms, ClojureForms.Value value,
+            String dialect) {
+        return plain(value) && value.form() != null ? expandedValues(forms, value.form(), dialect) : List.of();
+    }
+
+    private static boolean containsSymbol(List<ClojureForms.Value> values, String name) {
+        for (var value : values)
+            if (name.equals(symbol(value)))
+                return true;
+        return false;
     }
 
     static final class Expanded {
@@ -237,7 +297,9 @@ final class ClojureNamespaceEnvironment {
             for (ClojureForms.Value value; (value = next()) != null;) {
                 if (!plain(value) || !value.collection('('))
                     continue;
-                String head = symbol(forms.cursor(value.form()).next());
+                ClojureForms.Value first = forms.cursor(value.form()).next();
+                String head = symbol(first != null && first.readerConditionalRole() != null
+                        ? new Expanded(forms, value.form(), dialect).next() : first);
                 if ("ns".equals(head) || "clojure.core/ns".equals(head))
                     return value.form();
             }
@@ -283,6 +345,7 @@ final class ClojureNamespaceEnvironment {
     private static final class Builder {
         final Map<String, String> aliases = new LinkedHashMap<>();
         final Map<String, String> referred = new LinkedHashMap<>();
+        Set<String> testRefers;
         String namespace;
         boolean coreCommentAvailable = true;
 
@@ -294,10 +357,17 @@ final class ClojureNamespaceEnvironment {
             referred.put(name, canonical);
         }
 
+        void referTest(String name) {
+            if (testRefers == null)
+                testRefers = new HashSet<>();
+            testRefers.add(name);
+        }
+
         ClojureNamespaceEnvironment build() {
-            return namespace == null && aliases.isEmpty() && referred.isEmpty() && coreCommentAvailable ? EMPTY
+            return namespace == null && aliases.isEmpty() && referred.isEmpty() && testRefers == null
+                    && coreCommentAvailable ? EMPTY
                     : new ClojureNamespaceEnvironment(namespace, Map.copyOf(aliases), Map.copyOf(referred),
-                            coreCommentAvailable);
+                            testRefers == null ? Set.of() : Set.copyOf(testRefers), coreCommentAvailable);
         }
     }
 }

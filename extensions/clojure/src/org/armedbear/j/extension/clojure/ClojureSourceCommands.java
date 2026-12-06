@@ -70,6 +70,79 @@ public final class ClojureSourceCommands {
     /** A project's live session, captured with its key at invocation. */
     private record Target(String key, NreplSession session) {}
 
+    public static void runTests() {
+        runTests(null);
+    }
+
+    /** Run a single test var, the source namespace, or the project's tests on its USER session. */
+    public static void runTests(String argument) {
+        Editor editor = Editor.currentEditor();
+        String answer = argument == null || argument.isBlank()
+                ? InputDialog.showInputDialog(editor, "Test scope (current, namespace, project):",
+                        "Run Clojure Tests", "namespace") : argument;
+        if (answer == null)
+            return;
+        String scope = answer.strip().toLowerCase(Locale.ROOT);
+        if (!scope.equals("current") && !scope.equals("namespace") && !scope.equals("project")) {
+            editor.status("Unknown test scope: " + answer + " (use current, namespace or project)");
+            return;
+        }
+        ClojureSourceCapture.TestTarget source;
+        try {
+            source = ClojureSourceCapture.testTarget(editor, scope);
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            editor.status(failure.getMessage());
+            return;
+        }
+        String namespace = source.namespace();
+        String var = source.var();
+        var target = sourceTarget(editor);
+        if (target.isEmpty())
+            return;
+        var t = target.get();
+        var setup = setup(editor, t);
+        if (setup.isEmpty())
+            return;
+        String label = "Tests: " + (namespace == null ? t.key() : var == null ? namespace : namespace + "/" + var);
+        // Tests run on USER, but a later initializer runs on TOOLING. Don't
+        // let it redefine a namespace mid-run or credit the tests as a load.
+        var finished = new CompletableFuture<Boolean>();
+        var gate = setup.get().beforeLoad(NamespaceSetup.LoadDeclarations.NONE, finished);
+        enqueue(editor, t, setup.get(), label, null, finished, true, gate, ignored -> {
+            var run = ClojureTestRequest.send(t.session(), scope, namespace, var, source.path(), t.key());
+            var request = run.request();
+            setup.get().loadDispatched(request);
+            trackInput(t, request);
+            if (Editor.currentEditor() == editor && editor.getBuffer() == source.buffer())
+                editor.status(label + " ...");
+            request.result().whenComplete((reply, failure) -> SwingUtilities.invokeLater(() -> {
+                if (!current(t))
+                    return;
+                boolean foreground = Editor.currentEditor() == editor && editor.getBuffer() == source.buffer();
+                String message;
+                if (reply != null && reply.status().contains("namespace-not-found"))
+                    message = label + ": namespace not loaded (use cljLoadFile first)";
+                else if (failure != null || reply.interrupted() || reply.error())
+                    message = outcome(label, reply, failure);
+                else {
+                    try {
+                        var report = run.bare() ? ClojureTestReport.bare(reply.value())
+                                : ClojureTestReport.cider(reply.data());
+                        ClojureTestBuffer.show(editor, source.buffer(), t.key(), report);
+                        message = label + ": " + report.summary();
+                    } catch (IllegalArgumentException malformed) {
+                        message = label + ": " + malformed.getMessage();
+                    }
+                }
+                if (foreground)
+                    editor.status(message);
+                String entry = message + "\n";
+                ClojureExtension.runtime().messagesConsole(t.key()).ifPresent(log -> log.append(entry));
+            }));
+            return request;
+        });
+    }
+
     /** {@code cljEvalRegion}: send the selected source exactly; no selection is an error. */
     public static void evalRegion() {
         evalSource(ClojureSourceCapture.Kind.REGION);

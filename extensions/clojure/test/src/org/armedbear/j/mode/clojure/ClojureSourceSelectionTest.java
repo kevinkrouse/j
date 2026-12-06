@@ -21,6 +21,53 @@ class ClojureSourceSelectionTest {
         return text.substring(selection.start(), selection.end());
     }
 
+    @Test
+    void currentTestSelectsOnlyTheNameOfALiveJvmTest() {
+        String source = "(ns docs (:require [docs :as t]))\n(ns mine (:require [clojure.test :as t]))\n"
+                + "#_(deftest skipped) '(deftest quoted) (comment (deftest example)) (docs/deftest not-code)\n"
+                + "#?(:cljs (deftest js-only) :clj (t/deftest ^:slow #_old actual (is true))); trailing";
+        var index = ClojureReader.parse(source);
+        var span = ClojureSourceSelection.testVar(index, source.indexOf("(is true)"));
+        assertEquals("actual", source.substring(span.start(), span.end()));
+        for (String data : new String[]{"skipped", "quoted", "example", "not-code", "js-only", "; trailing"})
+            assertThrows(IllegalArgumentException.class, () -> ClojureSourceSelection.testVar(index, source.indexOf(data)));
+    }
+
+    @Test
+    void currentTestResolvesTheJvmNamespaceAndItsReferredTestMacros() {
+        for (String clause : new String[] {
+                ":require [clojure.test :refer [#?(:clj deftest)] :rename {deftest check}]",
+                ":use [clojure.test :only [deftest] :rename {deftest check}]",
+                ":require (clojure set [test :as t])",
+                ":require [clojure.test :refer :all]",
+                ":use clojure.test"
+        }) {
+            String macro = clause.contains("check") ? "check" : clause.contains(":as t") ? "t/deftest" : "deftest";
+            String text = "(ns first)\n(#?(:clj ns) second (" + clause + "))\n(" + macro + " second/works)";
+            var index = ClojureReader.parse(text);
+            var span = ClojureSourceSelection.testVar(index, text.indexOf("works"));
+            assertEquals("works", text.substring(span.start(), span.end()), clause);
+            assertEquals("second", ClojureSourceNamespace.find(index, span.start()).orElseThrow().name(), clause);
+        }
+        String slash = "(ns app (:refer-clojure :exclude [/]) (:require [clojure.test :refer [deftest]])) (deftest /)";
+        var span = ClojureSourceSelection.testVar(ClojureReader.parse(slash), slash.lastIndexOf('/'));
+        assertEquals("/", slash.substring(span.start(), span.end()));
+    }
+
+    @Test
+    void currentTestRejectsAnUnrelatedDeftestAndAForeignQualifiedVar() {
+        for (String text : new String[] {
+                "(ns app)\n(defn deftest [n] n)\n(deftest not-a-test)",
+                "(ns app (:require [helper :refer [#?(:clj deftest)]]))\n(deftest not-a-test)",
+                "(ns app (:use [clojure.test :exclude [deftest]]))\n(deftest not-a-test)",
+                "(ns app)\n(clojure.test/deftest foreign/not-a-test)"
+        }) {
+            var index = ClojureReader.parse(text);
+            assertThrows(IllegalArgumentException.class,
+                    () -> ClojureSourceSelection.testVar(index, text.indexOf("not-a-test")), text);
+        }
+    }
+
     // Conjure's current form, with vim's cursor on a character.
     @Test
     void currentFormIsTheInnermostCollectionUnderTheCaret() {

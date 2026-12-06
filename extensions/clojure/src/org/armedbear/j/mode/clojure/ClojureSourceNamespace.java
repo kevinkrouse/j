@@ -31,8 +31,13 @@ public final class ClojureSourceNamespace {
      */
     public static Optional<Declared> find(ClojureIndex index, int offset) {
         ClojureForms forms = index.logicalForms();
+        ClojureForm governing = governingForm(forms, offset);
+        return governing == null ? Optional.empty() : Optional.of(declared(forms, governing));
+    }
+
+    static ClojureForm governingForm(ClojureForms forms, int offset) {
         // Source evaluation targets the JVM; select its branch of .cljc reader conditionals.
-        var roots = new ClojureNamespaceEnvironment.Expanded(forms, index.root(), "clj");
+        var roots = new ClojureNamespaceEnvironment.Expanded(forms, forms.index().root(), "clj");
         ClojureForm governing = null;
         for (ClojureForm ns; (ns = roots.nextNamespace()) != null;) {
             if (ns.start() > offset) {
@@ -42,7 +47,7 @@ public final class ClojureSourceNamespace {
             }
             governing = ns;
         }
-        return governing == null ? Optional.empty() : Optional.of(declared(forms, governing));
+        return governing;
     }
 
     /** Every top-level ns declaration in source order, as a whole-file load would run them. */

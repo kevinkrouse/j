@@ -37,7 +37,8 @@ class ClojureTestRequestTest {
             }
             server.send(FakeNreplServer.reply(wire, Map.of("status", List.of("namespace-not-found"))));
             server.send(FakeNreplServer.reply(wire, Map.of("status", List.of("done"))));
-            var result = run.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertFalse(run.bare(), "the captured decoder matches the middleware reply");
+            var result = run.request().result().toCompletableFuture().get(5, TimeUnit.SECONDS);
             assertTrue(result.error());
             assertTrue(result.status().contains("namespace-not-found"));
         }
@@ -61,10 +62,10 @@ class ClojureTestRequestTest {
     void neitherMiddlewareNorBareTestsCanSendCljsToTheJvm(String op) throws Exception {
         try (var server = new FakeNreplServer(); var session = connect(server, op)) {
             session.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
-            var run = ClojureTestRequest.send(session, "current", "app", "x", "/p/app.cljs", "/p");
-            assertNull(run.sessionId(), "no request was sent");
+            var run = ClojureTestRequest.send(session, "namespace", "app", null, "/p/app.cljs", "/p");
+            assertNull(run.request().sessionId(), "no request was sent");
             var error = assertThrows(java.util.concurrent.ExecutionException.class,
-                    () -> run.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+                    () -> run.request().result().toCompletableFuture().get(5, TimeUnit.SECONDS));
             assertTrue(error.getCause().getMessage().contains("CLJS"), error.getCause().getMessage());
         }
     }

@@ -30,7 +30,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 5 | 5b — Clojure completion, eldoc, docs and navigation | Accepted — slices 1–5 and phase-level pair complete | Ctrl Space completes qualified members with fuzzy matching and candidate previews, opt-in completion as you type, Vim `K` looks up docs, pausing in a call shows its signature, and Alt `.`/`gd`/Ctrl+click go to a var's definition (jar sources open read-only). Macroexpand-1/Macroexpand show an expansion read-only without evaluating it; Inspect Region and Inspect Last Result open CIDER's inspector on the user session, navigable with Enter, Backspace and `n`/`p`. |
 | Independent | 0 — shared electric pairs | Existing core implementation | Tracked separately in `ELECTRIC-PAIRS.md`; Clojure integration remains 1p. |
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
-| 7 | 4b — jack-in, reload and test runner | In progress — slices 1, 2 and 4 accepted | Clojure evaluation keys in both edit modes (Lisp-mode Ctrl Alt keys, Conjure's local-leader mappings, vim-visible selections, `cljEvalCurrentForm`); `cljJackIn`/`cljRestart`/`cljShowProcess` launch and own a project's nREPL server; `cljReload`/`cljReloadAll`/`cljReloadClear` through cider-nrepl's refresh. The test runner remains. |
+| 7 | 4b — jack-in, reload and test runner | Accepted — slices 1–4 and phase-level review complete | Clojure evaluation keys in both edit modes, owned nREPL launch/restart, CIDER reload, and current-test/namespace/project runs with failure navigation. Scoped JVM, CIDER and Babashka verification and remaining review notes are recorded below. |
 | 8 | 2 — structural editing | Not started | Requires Phase 1. |
 | 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 
@@ -1198,6 +1198,31 @@ merely narrate the code, restate names or duplicate nearby documentation.
   them). Verification: an Xvfb drive against a real Clojure CLI with
   cider-nrepl 0.50.2 reported `reloaded 1 namespace`, then `failed in
   app.core` after a broken form was saved.
+- **4b slice 3 — test runner; accepted:** `cljRunTests` runs the test
+  at point, the source namespace or the project; Vim binds `tc`/`tn`/`ta`
+  under the local leader. The current-test scope runs exactly the named
+  var with its fixtures, even in a namespace with a `test-ns-hook`.
+  Namespace and project runs use CIDER when available, with a
+  `clojure.test` fallback; Babashka uses classpath discovery for project
+  scope because its built-in test operations only see loaded namespaces.
+  The read-only project listing links failures to their reported local
+  source lines. Review repairs covered namespace aliases and reader
+  conditionals, report counts and fixture errors, project source
+  provenance, and lookup of unambiguous failure locations without
+  blocking editor input. Verification: 259 focused tests, 14 live server
+  tests (`bb test RealCiderTest RealNreplTest`), and Xvfb editor drives of
+  the scopes and failure jumps in simple and Vim modes.
+  Remaining limits: the bare backend uses runtime-reported directory
+  classpaths, not manifest-only entries. Printed reports cannot always
+  distinguish multiline assertion text resembling report headings or
+  distinguish an external helper sharing a local test's basename.
+- **4b phase review — accepted:** reviewed launcher ownership and
+  replacement, reload and test ordering, interrupt routing and mode-local
+  mappings. Recorded launcher P3s: restarting with the same plan can let
+  a stale failure reach the status bar, and concurrently completed target
+  saves can remember the older choice. A pending test source jump can
+  still open its target if the caret leaves and then returns to the same
+  row before lookup finishes.
 
 
 ### Phase 1 work slices

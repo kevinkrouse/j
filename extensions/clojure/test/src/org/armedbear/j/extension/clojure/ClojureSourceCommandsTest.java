@@ -162,6 +162,50 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
+    void interruptingAProjectTestReleasesTheWaitingSourceEval(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.add("test-all");
+        server.operations = Set.copyOf(ops);
+        try (Fixture f = new Fixture(directory, "core.clj", APP_SOURCE, null, server)) {
+            f.run(() -> ClojureSourceCommands.runTests("project"));
+            var run = server.next("test-all");
+            evalDefnAt(f, 2);
+            server.assertQuiet(150); // TOOLING may not initialize app.core while USER is testing it.
+            f.run(ClojureReplCommands::interrupt);
+            var interrupt = server.next("interrupt");
+            assertEquals(run.get("id"), interrupt.get("interrupt-id"));
+            assertEquals(FakeNreplServer.USER, interrupt.get("session"));
+            server.send(FakeNreplServer.reply(interrupt, Map.of("status", List.of("done"))));
+            server.send(FakeNreplServer.reply(run, Map.of("status", List.of("interrupted", "done"))));
+            done(server, tooling(server, NS), "nil");
+            done(server, fileEval(server, "(defn f [] 1)"), "#'app.core/f");
+            f.awaitStatus("=> #'app.core/f");
+        }
+    }
+
+    @Test
+    void namespaceTestReportsAnUnloadedNamespaceEvenWhenDoneArrivesSeparately(@TempDir Path directory)
+            throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.add("cider/test-var-query");
+        server.operations = Set.copyOf(ops);
+        String source = "(ns first.example)\n(ns second.example)\n";
+        try (Fixture f = new Fixture(directory, "tests.clj", source, null, server)) {
+            f.caret(1, 4);
+            f.run(() -> ClojureSourceCommands.runTests("namespace"));
+            var run = server.next("cider/test-var-query");
+            var query = (Map<?, ?>) run.get("var-query");
+            assertEquals(List.of("second.example"), ((Map<?, ?>) query.get("ns-query")).get("exactly"));
+            server.send(FakeNreplServer.reply(run, Map.of("status", List.of("namespace-not-found"))));
+            server.send(FakeNreplServer.reply(run, Map.of("status", List.of("done"))));
+            f.awaitStatus("Tests: second.example: namespace not loaded");
+            assertSame(f.buffer(), f.editor().getBuffer(), "a failed run must not open a success listing");
+        }
+    }
+
+    @Test
     void missingInspectorDoesNotBootstrapTheNamespaceOrRunTheSelection(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory, "demo.clj", APP_SOURCE, null)) {
             f.caret(2, 0);

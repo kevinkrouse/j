@@ -129,6 +129,7 @@ public final class NreplSession implements AutoCloseable {
         Pending submittedInput; // A failed stdin can reopen only its own input prompt.
         Dialect dialect = Dialect.UNKNOWN;
         boolean declared; // dialect came from cljSetSessionDialect, not classification
+        boolean babashka;
         Set<String> capabilities = Set.of();
 
         Peer(Role role) { this.role = role; }
@@ -679,6 +680,12 @@ public final class NreplSession implements AutoCloseable {
     String userOperation(String op) {
         synchronized (lock) {
             return state == State.READY ? ciderOperation(peers.get(Role.USER).capabilities, op) : null;
+        }
+    }
+
+    boolean userIsBabashka() {
+        synchronized (lock) {
+            return peers.get(Role.USER).babashka;
         }
     }
 
@@ -1663,7 +1670,7 @@ public final class NreplSession implements AutoCloseable {
                     return;
                 Peer peer = item.peer;
                 item.status = message.status();
-                if (item.operation.scopedTooling())
+                if (item.operation.scopedTooling() || item.operation == Operation.RUNTIME_ACTION)
                     item.missingNamespace |= message.status().contains("namespace-not-found");
                 if (item.stderr != null && fields.get("err") instanceof String err)
                     item.stderr(err);
@@ -1675,6 +1682,8 @@ public final class NreplSession implements AutoCloseable {
                     item.control("ops", fields.get("ops"));
                     item.control("aux", fields.get("aux"));
                     item.control("versions", fields.get("versions"));
+                    if (fields.get("versions") instanceof Map<?, ?> versions && versions.containsKey("babashka"))
+                        peer.babashka = true;
                     if (fields.get("aux") instanceof Map<?, ?> aux && aux.get("current-ns") instanceof String current) {
                         observed = current;
                         persistent = observe(peer, item, current);

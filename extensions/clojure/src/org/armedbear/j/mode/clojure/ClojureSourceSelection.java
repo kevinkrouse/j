@@ -112,6 +112,31 @@ public final class ClojureSourceSelection {
         return new Selection(before.start(), before.end());
     }
 
+    /** The var named by the top-level deftest at the caret, on the JVM branch of .cljc source. */
+    public static Selection testVar(ClojureIndex index, int caret) {
+        checkOffset(index, caret);
+        ClojureForms forms = index.logicalForms();
+        var roots = new ClojureNamespaceEnvironment.Expanded(forms, index.root(), DIALECT);
+        ClojureForms.Value selected = null;
+        for (ClojureForms.Value root; (root = roots.next()) != null && root.start() <= caret;)
+            if (caret < root.end())
+                selected = root;
+        if (selected != null && selected.complete() && selected.hasOnlyMetadataPrefixes()
+                && selected.collection('(') && !selected.form().isAnonymousFunction()) {
+            var header = new ClojureNamespaceEnvironment.Expanded(forms, selected.form(), DIALECT);
+            String head = ClojureNamespaceEnvironment.symbol(header.next());
+            ClojureForms.Value name = header.next();
+            var ns = ClojureNamespaceEnvironment.from(forms, ClojureSourceNamespace.governingForm(forms, caret), DIALECT);
+            String var = ClojureNamespaceEnvironment.symbol(name);
+            if (ns.testMacro(head) && var != null) {
+                int slash = var.equals("/") ? -1 : var.indexOf('/');
+                if (slash < 0 || ns.ownsVar(var.substring(0, slash)))
+                    return new Selection(name.token().start() + slash + 1, name.token().end());
+            }
+        }
+        throw new IllegalArgumentException("Place the caret in a top-level deftest to run the current test");
+    }
+
     /**
      * The innermost complete collection form containing {@code caret}, with
      * its reader prefixes, as Conjure's current form: a caret on an opening

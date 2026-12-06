@@ -3,13 +3,18 @@
 package org.armedbear.j.extension.clojure;
 
 import java.awt.event.KeyEvent;
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import javax.swing.SwingUtilities;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.BufferCommands;
 import org.armedbear.j.Command;
 import org.armedbear.j.Editor;
 import org.armedbear.j.File;
@@ -26,9 +31,11 @@ final class ClojureTestBuffer extends Buffer {
     private final String project;
     private final KeyMap keys;
     private final KeyMap modalKeys = new KeyMap();
-    private String sourcePath;
+    private Thread pendingJump;
     /** The failure each listing line belongs to, by line number; null for other lines. */
     private List<ClojureTestReport.Failure> owners = List.of();
+
+    private record Caret(Editor editor, int line, int column) {}
 
     /**
      * Shows {@code report} in the project's listing, reusing an open one. The
@@ -36,32 +43,41 @@ final class ClojureTestBuffer extends Buffer {
      * {@code parent}; otherwise it is updated where it is, or left in the
      * buffer list for later.
      */
-    static void show(Editor editor, Buffer parent, String project, String sourcePath, ClojureTestReport report) {
+    static void show(Editor editor, Buffer parent, String project, ClojureTestReport report) {
         ClojureTestBuffer listing = null;
-        for (Buffer buffer : Editor.getBufferList())
-            if (buffer instanceof ClojureTestBuffer existing && existing.project.equals(project))
+        List<Caret> visible = null;
+        for (Buffer buffer : Editor.getBufferList()) {
+            if (buffer instanceof ClojureTestBuffer existing && existing.project.equals(project)) {
                 listing = existing;
+                for (Editor other : Editor.getEditorList())
+                    if (other.getBuffer() == listing) {
+                        if (visible == null)
+                            visible = new ArrayList<>();
+                        visible.add(new Caret(other, other.getDotLineNumber(), other.getDot().getOffset()));
+                    }
+                break;
+            }
+        }
         if (listing == null)
-            listing = new ClojureTestBuffer(parent, project);
-        listing.sourcePath = sourcePath;
+            listing = new ClojureTestBuffer(project);
+        listing.setParentBuffer(parent);
+        listing.cancelJump();
         listing.render(report);
+        if (visible != null)
+            for (Caret caret : visible)
+                listing.placeCaret(caret.editor(), Math.min(caret.line(), listing.owners.size() - 1), caret.column());
         if (Editor.currentEditor() == editor && editor.getBuffer() == parent) {
             Editor shown = editor.show(listing);
             listing.placeCaret(shown);
-        } else {
-            for (Editor other : Editor.getEditorList())
-                if (other.getBuffer() == listing)
-                    listing.placeCaret(other);
         }
     }
 
-    private ClojureTestBuffer(Buffer parent, String project) {
+    private ClojureTestBuffer(String project) {
         this.project = project;
         type = TYPE_OUTPUT;
         supportsUndo = false;
         readOnly = true;
         setTransient(true);
-        setParentBuffer(parent);
         setTitle("Clojure Tests");
         setMode(PlainTextMode.getMode());
         setProperty(Property.SHOW_LINE_NUMBERS, false);
@@ -97,11 +113,10 @@ final class ClojureTestBuffer extends Buffer {
             line(text, lines, "", null);
             String where = failure.file() == null ? "" : " (" + failure.file()
                     + (failure.line() > 0 ? ":" + failure.line() : "") + ")";
-            line(text, lines, failure.type().toUpperCase(java.util.Locale.ROOT) + " "
+            line(text, lines, failure.type().toUpperCase(Locale.ROOT) + " "
                     + (failure.namespace() == null ? "" : failure.namespace() + "/") + failure.var() + where, failure);
-            if (!failure.detail().isEmpty())
-                for (String detail : failure.detail().split("\n", -1))
-                    line(text, lines, "  " + detail, failure);
+            for (var details = failure.detail().lines().iterator(); details.hasNext();)
+                line(text, lines, "  " + details.next(), failure);
         }
         owners = lines;
         setText(text.toString());
@@ -117,8 +132,14 @@ final class ClojureTestBuffer extends Buffer {
 
     /** The caret on the first failure, else the summary. */
     private void placeCaret(Editor editor) {
-        int first = owners.indexOf(owners.stream().filter(o -> o != null).findFirst().orElse(null));
-        editor.setDot(first < 0 ? 1 : first, 0);
+        int first = 2;
+        while (first < owners.size() && owners.get(first) == null)
+            first++;
+        placeCaret(editor, first < owners.size() ? first : 1, 0);
+    }
+
+    private void placeCaret(Editor editor, int line, int column) {
+        editor.setDot(line, Math.min(column, getLine(line).length()));
         editor.moveCaretToDotCol();
         editor.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
     }
@@ -127,72 +148,128 @@ final class ClojureTestBuffer extends Buffer {
         Editor editor = Editor.currentEditor();
         if (editor == null || editor.getBuffer() != this || editor.getDotLine() == null)
             return;
+        cancelJump();
         int line = editor.getDotLine().lineNumber();
         var failure = line < owners.size() ? owners.get(line) : null;
         if (failure == null) {
             editor.status("Place the caret on a failure to visit its source");
             return;
         }
-        Path source = resolve(failure);
+        pendingJump = Thread.startVirtualThread(() -> {
+            Path source = resolve(failure);
+            Thread lookup = Thread.currentThread();
+            SwingUtilities.invokeLater(() -> {
+                if (pendingJump != lookup)
+                    return;
+                pendingJump = null;
+                if (Editor.currentEditor() == editor && editor.getBuffer() == this && editor.getDotLineNumber() == line)
+                    visit(editor, failure, source);
+            });
+        });
+    }
+
+    private static void visit(Editor editor, ClojureTestReport.Failure failure, Path source) {
         if (source == null) {
-            editor.status("No source in the project for " + (failure.file() == null ? failure.var() : failure.file()));
+            editor.status("No unambiguous project source for " + (failure.file() == null ? failure.var() : failure.file()));
             return;
         }
         Buffer buffer = Editor.getBuffer(File.getInstance(source.toString()));
         if (buffer == null)
             return;
         Editor shown = editor.show(buffer);
-        shown.jumpToLine(Math.max(0, failure.line() - 1));
+        shown.jumpToLine(failure.line() - 1);
     }
 
     /**
-     * The reported file inside the project: an absolute path as is, a
-     * relative one against the project, and clojure.test's bare file name at
-     * the failing namespace's path under the source file's enclosing
-     * directories or the conventional roots. A fixed handful of checks, never
-     * a directory walk.
+     * A basename must identify one file in the project and agree with the
+     * test namespace. The runtime can omit the package of a helper's file.
      */
     Path resolve(ClojureTestReport.Failure failure) {
-        if (failure.file() == null || failure.file().isBlank())
+        if (failure.file() == null || failure.file().isBlank() || failure.line() < 1)
             return null;
         try {
-            Path root = Path.of(project).toAbsolutePath().normalize();
+            Path root = Path.of(project).toRealPath();
             Path reported = Path.of(failure.file());
             if (reported.isAbsolute())
                 return inside(root, reported);
-            List<Path> candidates = new ArrayList<>();
-            candidates.add(root.resolve(reported));
-            if (reported.getNameCount() == 1 && failure.namespace() != null) {
+            Path relative = reported.normalize();
+            if (relative.startsWith(".."))
+                return null;
+            boolean basename = relative.getNameCount() == 1;
+            if (basename) {
                 String namespace = failure.namespace();
-                int dot = namespace.lastIndexOf('.');
-                Path relative = dot < 0 ? reported
-                        : Path.of(namespace.substring(0, dot).replace('-', '_').replace('.', '/')).resolve(reported);
-                if (sourcePath != null)
-                    for (Path dir = Path.of(sourcePath).toAbsolutePath().normalize().getParent();
-                            dir != null && dir.startsWith(root); dir = dir.getParent())
-                        candidates.add(dir.resolve(relative));
-                for (String conventional : List.of("src", "test", "dev"))
-                    candidates.add(root.resolve(conventional).resolve(relative));
+                if (namespace == null)
+                    return null;
+                String base = namespace.replace('-', '_').replace('.', '/');
+                String leaf = base.substring(base.lastIndexOf('/') + 1);
+                String name = relative.toString();
+                if (!name.equals(leaf + ".clj") && !name.equals(leaf + ".cljc") && !name.equals(leaf + ".bb"))
+                    return null;
+                relative = Path.of(base + name.substring(leaf.length()));
             }
-            for (Path candidate : candidates) {
-                Path found = inside(root, candidate);
-                if (found != null)
-                    return found;
-            }
-        } catch (InvalidPathException ignored) {
-            // A reported location that is no path names no source.
+            return uniqueSource(root, relative, basename);
+        } catch (IOException | InvalidPathException ignored) {
+            // The project or the reported path no longer resolves.
         }
         return null;
     }
 
+    private static Path uniqueSource(Path root, Path relative, boolean basename) throws IOException {
+        class Search extends SimpleFileVisitor<Path> {
+            private final Path matchName = basename ? relative.getFileName() : relative;
+            private Path match;
+
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                if (Thread.currentThread().isInterrupted())
+                    return FileVisitResult.TERMINATE;
+                return !dir.equals(root) && dir.getFileName().toString().equals(".git")
+                        ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                if (Thread.currentThread().isInterrupted())
+                    return FileVisitResult.TERMINATE;
+                if (attrs.isRegularFile() && file.endsWith(matchName)) {
+                    if (match != null) {
+                        match = null;
+                        return FileVisitResult.TERMINATE;
+                    }
+                    match = file;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        }
+        Search search = new Search();
+        Files.walkFileTree(root, search);
+        Path file = search.match;
+        return file != null && file.endsWith(relative) ? inside(root, file) : null;
+    }
+
+    private void cancelJump() {
+        if (pendingJump != null) {
+            pendingJump.interrupt();
+            pendingJump = null;
+        }
+    }
+
     private static Path inside(Path root, Path candidate) {
-        Path normal = candidate.toAbsolutePath().normalize();
-        return normal.startsWith(root) && Files.isRegularFile(normal) ? normal : null;
+        if (!Files.isRegularFile(candidate))
+            return null;
+        try {
+            Path real = candidate.toRealPath();
+            return real.startsWith(root) ? real : null;
+        } catch (IOException gone) {
+            return null;
+        }
     }
 
     private void quit() {
         Editor editor = Editor.currentEditor();
-        if (editor != null && editor.getBuffer() == this)
-            BufferCommands.killBuffer(editor);
+        if (editor != null && editor.getBuffer() == this) {
+            cancelJump();
+            editor.closeTransient();
+        }
     }
 }

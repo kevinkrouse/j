@@ -52,10 +52,11 @@ Run `bb build` to compile the source.
 `bb extensions` fetches Armed Bear Common Lisp from Maven Central for the abcl
 extension.
 
-`bb test` includes a real nREPL integration test. To run it alone, use
-`bb test RealNreplTest`. The first run needs Maven Central and Clojars (or
-cached artifacts) for Clojure 1.11.3 and nREPL 1.3.0. The fixture starts
-its own JVM on an ephemeral loopback port; neither jar is bundled with J.
+`bb test RealNreplTest RealCiderTest` runs the bare nREPL and CIDER
+integration tests, including the Clojure test runner. The first run needs
+Maven Central and Clojars (or cached artifacts) for Clojure 1.11.3, nREPL
+1.3.0 and cider-nrepl 0.50.2. The fixture starts a separate JVM on an
+ephemeral loopback port; these dependencies are not bundled with J.
 
 `bb fuzz-windows` runs J on a private Xvfb display and does random window,
 split and buffer operations, checking the layout after each; a failure prints
