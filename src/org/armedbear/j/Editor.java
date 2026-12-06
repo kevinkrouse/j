@@ -142,6 +142,64 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     private boolean searchHighlightHidden;
     private static boolean sharedSearchHighlightHidden;
 
+    // The caret's word's occurrences: see WordHighlighter.
+    private WordHighlighter wordHighlighter;
+    // A closed window stays closed: commandRan still runs once after the
+    // command that closed it, and must not build a highlighter again.
+    private boolean wordHighlighterDisposed;
+
+    /** The caret's word's matches on a line, as offset pairs, or null. */
+    public final int[] getWordHighlightMatches(Line line) {
+        return wordHighlighter == null ? null : wordHighlighter.matches(line);
+    }
+
+    /** getWordHighlightMatches for every line, for the scroll bar, or null. */
+    public final SearchMatcher getWordHighlightMatcher() {
+        return wordHighlighter == null ? null : wordHighlighter.matcher();
+    }
+
+    private WordHighlighter wordHighlighter() {
+        if (wordHighlighterDisposed)
+            return null;
+        if (wordHighlighter == null)
+            wordHighlighter = new WordHighlighter(this);
+        return wordHighlighter;
+    }
+
+    /** The window is closing: stop the timer and leave the buffer's followers. */
+    void disposeWordHighlighter() {
+        wordHighlighterDisposed = true;
+        if (wordHighlighter != null)
+            wordHighlighter.dispose();
+    }
+
+    /** Now, without the delay: for tests. */
+    void wordHighlightNow() {
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.highlightNow();
+    }
+
+    /** Notes the caret moved, without computing: for tests. */
+    void wordHighlightObserve() {
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.onCommand();
+    }
+
+    /** Whether the debounce is armed: for tests. */
+    boolean wordHighlightPending() {
+        final WordHighlighter wh = wordHighlighter();
+        return wh != null && wh.isPending();
+    }
+
+    /** Stops a pending computation: for tests. */
+    void wordHighlightCancel() {
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.cancelPending();
+    }
+
     /** The shareSearch preference, which vim edit mode's n reads too. */
     public static boolean isSearchShared() {
         return preferences().getBooleanProperty(Property.SHARE_SEARCH);
@@ -693,6 +751,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     public static final void removeEditor(Editor editor) {
         CompletionCommands.cancelAutomatic(editor);
         editor.closeCaretPopup();
+        editor.disposeWordHighlighter();
         editorList.remove(editor);
     }
 
@@ -700,6 +759,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         for (Editor editor : editors) {
             CompletionCommands.cancelAutomatic(editor);
             editor.closeCaretPopup();
+            editor.disposeWordHighlighter();
         }
         editorList.removeAll(editors);
     }
@@ -1367,6 +1427,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             caretPopup.afterCommand(this);
         MarkdownInlineImages.onEdit(this);
         MarkdownFences.onEdit(this);
+        final WordHighlighter wh = wordHighlighter();
+        if (wh != null)
+            wh.onCommand();
         viewChanged(this);
         final Editor current = currentEditor();
         if (current != null && current.getFrame() != null)
@@ -3565,6 +3628,12 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         display.endCommand();
         display.repaintChangedLines();
         updateScrollBars();
+        // A click inside the selection, or a jump to a scroll bar mark,
+        // moves the caret without a command: no commandRan to hear it.
+        // A deferred updateDisplay (a finished search preview, say) can
+        // reach a closed window: the disposed flag says stay closed.
+        if (wordHighlighter != null && !wordHighlighterDisposed)
+            wordHighlighter.onCommand();
         Sidebar sidebar = getSidebar();
         if (sidebar != null)
             sidebar.setUpdateFlag(SIDEBAR_POSITION);

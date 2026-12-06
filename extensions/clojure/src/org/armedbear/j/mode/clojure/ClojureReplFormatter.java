@@ -23,7 +23,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.armedbear.j.FormatTable;
-import org.armedbear.j.Editor;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.LexicalContext;
 import org.armedbear.j.Line;
@@ -102,8 +101,7 @@ public final class ClojureReplFormatter extends Formatter {
      */
     private void addStyled(String fullText, int state, int offset) {
         int tabWidth = buffer.getTabWidth();
-        String display = Editor.tabsAreVisible() ? Utilities.makeTabsVisible(fullText, tabWidth)
-                : Utilities.detab(fullText, tabWidth);
+        String display = Utilities.detab(fullText, tabWidth);
         int start = Math.min(offset, fullText.length());
         String source = fullText.substring(start);
         ClojureLineScanner.Result result = ClojureLineScanner.scan(source, state);

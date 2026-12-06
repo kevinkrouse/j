@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.armedbear.j.Buffer;
-import org.armedbear.j.Editor;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.LexicalContext;
@@ -356,8 +355,7 @@ public final class ClojureFormatter extends Formatter {
             data = scan(text, flags, entering);
         }
         int tabWidth = buffer.getTabWidth();
-        String display = Editor.tabsAreVisible() ? Utilities.makeTabsVisible(text, tabWidth)
-                : Utilities.detab(text, tabWidth);
+        String display = Utilities.detab(text, tabWidth);
         int raw = 0, column = 0;
         for (StyledSpan span : data.spans()) {
             int first = column;

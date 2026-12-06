@@ -304,7 +304,11 @@ public final class ListStyles {
     }
 
     private static String hex(Color color) {
-        return String.format("#%06x", color.getRGB() & 0xffffff);
+        final int alpha = color.getAlpha();
+        // Color packs ARGB; CSS writes the alpha last.
+        return alpha == 255
+                ? String.format("#%06x", color.getRGB() & 0xffffff)
+                : String.format("#%06x%02x", color.getRGB() & 0xffffff, alpha);
     }
 
     /**

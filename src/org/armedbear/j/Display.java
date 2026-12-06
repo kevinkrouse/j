@@ -3671,11 +3671,14 @@ public final class Display extends JComponent implements ActionListener, FocusLi
 
     /**
      * The matches of the last search on the line, and over them the one a
-     * search being typed is on, behind the text. See
-     * {@link Editor#getSearchMatches}.
+     * search being typed is on, behind the text. Under them all, the caret's
+     * word's occurrences, in their own subtler color. See
+     * {@link Editor#getSearchMatches} and {@link Editor#getWordHighlightMatches}.
      */
     private void highlightSearchMatches(Line line, Graphics2D g2d, int y) {
         final Formatter formatter = editor.getFormatter();
+        fillSpans(line, editor.getWordHighlightMatches(line),
+                formatter.getWordHighlightBackgroundColor(), g2d, y);
         fillSpans(line, editor.getSearchMatches(line), formatter.getSearchMatchBackgroundColor(), g2d, y);
         fillSpans(line, editor.getCurrentSearchMatch(line), formatter.getCurrentSearchMatchBackgroundColor(), g2d, y);
     }
@@ -3691,16 +3694,38 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         final int length = line.length();
         final int maxCols = getMaxCols();
         g2d.setColor(color);
+        // One left-to-right walk over the line for every span's columns:
+        // getCol rescans from the line's start, and a line thick with
+        // matches would cost every span the whole line. Spans come in
+        // order; one out of its turn rescans itself.
+        final int tabWidth = buffer.getTabWidth();
+        int col = 0;
+        int walked = 0;
         for (int i = 0; i + 1 < spans.length; i += 2) {
             final int start = Math.min(spans[i], length);
             final int end = spans[i + 1];
-            int beginCol = buffer.getCol(line, start) - shift;
+            int beginCol;
+            if (start < walked)
+                beginCol = Buffer.getCol(line, start, tabWidth);
+            else {
+                while (walked < start)
+                    col = line.charAt(walked++) == '\t' ? col + tabWidth - col % tabWidth : col + 1;
+                beginCol = col;
+            }
+            beginCol -= shift;
             int endCol;
-            if (end > length)
-                endCol = buffer.getCol(line, length) - shift + 1;
-            else if (end > start)
-                endCol = buffer.getCol(line, end) - shift;
-            else
+            if (end > start) {
+                final int at = Math.min(end, length);
+                final int colAtEnd;
+                if (at < walked)
+                    colAtEnd = Buffer.getCol(line, at, tabWidth);
+                else {
+                    while (walked < at)
+                        col = line.charAt(walked++) == '\t' ? col + tabWidth - col % tabWidth : col + 1;
+                    colAtEnd = col;
+                }
+                endCol = colAtEnd - shift + (end > length ? 1 : 0);
+            } else
                 endCol = beginCol + 1;
             beginCol = Math.max(0, beginCol);
             endCol = Math.min(endCol, maxCols);
