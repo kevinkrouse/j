@@ -110,6 +110,22 @@ public final class ClojureMode extends AbstractMode implements Mode {
         return positiveInteger(SLOW_SETUP_SECONDS, 60);
     }
 
+    /** Whether an evaluated form's value is shown after it in the source buffer. */
+    public static final String INLINE_EVAL_RESULTS = "ClojureMode.inlineEvalResults";
+
+    /** Inline eval results; on by default. */
+    public static boolean inlineEvalResults() {
+        return Editor.preferences().getBooleanProperty(INLINE_EVAL_RESULTS, true);
+    }
+
+    /** Whether a source file opens with its top-level (comment ...) forms folded. */
+    public static final String FOLD_COMMENT_FORMS = "ClojureMode.foldCommentForms";
+
+    /** Comment forms folded on open; on by default. */
+    public static boolean foldCommentForms() {
+        return Editor.preferences().getBooleanProperty(FOLD_COMMENT_FORMS, true);
+    }
+
     /** A positive integer preference; a missing, malformed or non-positive value reads as the default. */
     private static int positiveInteger(String key, int defaultValue) {
         String value = Editor.preferences().getStringProperty(key);
@@ -393,5 +409,30 @@ public final class ClojureMode extends AbstractMode implements Mode {
     @Override
     public SyntaxIterator getSyntaxIterator(Position pos) {
         return new ClojureSyntaxIterator(pos);
+    }
+
+    @Override
+    public boolean isFoldStart(Buffer buffer, Line line) {
+        return ClojureFolds.isFoldStart(buffer, line);
+    }
+
+    @Override
+    public Line[] getFoldBelow(Buffer buffer, Line line) {
+        return ClojureFolds.getFoldBelow(buffer, line);
+    }
+
+    @Override
+    public Line[] getFoldRange(Editor editor, Line line) {
+        return ClojureFolds.getFoldRange(editor.getBuffer(), line);
+    }
+
+    @Override
+    public List<Line[]> openFolds(Buffer buffer) {
+        return ClojureFolds.openFolds(buffer);
+    }
+
+    @Override
+    public void foldAll(Editor editor) {
+        ClojureFolds.foldAll(editor);
     }
 }

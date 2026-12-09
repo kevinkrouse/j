@@ -63,21 +63,26 @@ public final class FoldCommands {
 
     /**
      * Closes the folds a file opens with, as the preferences say: its
-     * header comment, its imports, its class's documentation; not one the
-     * caret is in.
+     * header comment, its imports, its class's documentation, and those the
+     * mode opens closed; not one the caret is in.
      */
     public static void foldOnOpen(Editor editor) {
         final Buffer buffer = editor.getBuffer();
         if (ownFolds(editor) || buffer.getType() != Buffer.TYPE_NORMAL || editor.getDot() == null)
             return;
         final Folds folds = buffer.getFolds();
-        final int dot = editor.getDotLineNumber();
-        boolean hid = false;
+        final List<Line[]> closing = new java.util.ArrayList<>();
         for (Folds.Initial kind : Folds.Initial.values()) {
             if (!buffer.getBooleanProperty(kind.property()))
                 continue;
             final Line head = folds.initialFold(buffer, kind);
-            final Line[] below = head == null ? null : folds.getFoldBelow(buffer, head);
+            if (head != null)
+                closing.add(folds.getFoldBelow(buffer, head));
+        }
+        closing.addAll(folds.openFolds(buffer));
+        final int dot = editor.getDotLineNumber();
+        boolean hid = false;
+        for (Line[] below : closing) {
             if (below == null || below.length != 2 || dot >= below[0].lineNumber() && dot <= below[1].lineNumber())
                 continue;
             for (Line l = below[0]; l != below[1].next(); l = l.next())

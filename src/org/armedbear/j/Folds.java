@@ -92,6 +92,15 @@ public interface Folds {
         return null;
     }
 
+    /**
+     * Further folds a file opens with closed, as the mode's own preferences
+     * say, each the first and last lines to hide: those of no Initial kind,
+     * as a mode's many folds of one sort.
+     */
+    public default java.util.List<Line[]> openFolds(Buffer buffer) {
+        return java.util.List.of();
+    }
+
     /** Whether what line heads is folded away. */
     public default boolean isFolded(Line line) {
         return line.next() != null && line.next().isHidden();

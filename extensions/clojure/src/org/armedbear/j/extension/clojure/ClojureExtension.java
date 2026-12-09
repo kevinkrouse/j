@@ -86,6 +86,7 @@ public final class ClojureExtension implements Extension {
         ClojureRuntime instance = ownRuntime;
         if (instance != null) {
             ClojureEldoc.remove(instance);
+            ClojureInlineResults.shutdown();
             instance.close();
             Log.debug("clojure extension shut down");
         }

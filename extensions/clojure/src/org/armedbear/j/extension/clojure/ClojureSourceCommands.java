@@ -617,9 +617,11 @@ public final class ClojureSourceCommands {
             if (inspecting)
                 return inspect(editor, t, source.buffer(), eval);
             var request = session.evalInteractiveSource(eval);
-            if (request.sessionId() != null)
+            if (request.sessionId() != null) {
                 flashEvaluatedRegion(editor, source);
-            return report(editor, t, request, label);
+                ClojureInlineResults.retract(source.buffer());
+            }
+            return report(editor, t, request, label, source);
         });
     }
 
@@ -772,13 +774,19 @@ public final class ClojureSourceCommands {
         return runtime != null && runtime.isCurrent(target.key(), target.session());
     }
 
+    private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label) {
+        return report(editor, target, request, label, null);
+    }
+
     /**
      * The quick-eval status: the dialect captured at dispatch, then the
      * terminal outcome. A request refused at dispatch never reached the server
      * and its message is the status. A superseded session's outcome is not
-     * reported over the newer connection's state.
+     * reported over the newer connection's state. A value of an evaluated
+     * {@code source} also goes inline after it.
      */
-    private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label) {
+    private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label,
+            ClojureSourceCapture.Captured source) {
         String prefix = "[" + request.dialect().label() + "] " + label;
         editor.status(prefix + " ...");
         trackInput(target, request);
@@ -786,6 +794,8 @@ public final class ClojureSourceCommands {
             if (!current(target))
                 return;
             editor.status(outcome(prefix, reply, failure));
+            if (source != null && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null)
+                ClojureInlineResults.publish(source, oneLine(reply.value()));
         }));
         return request;
     }

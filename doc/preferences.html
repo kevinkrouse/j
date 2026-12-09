@@ -423,6 +423,29 @@ The location of the local copy of the Common Lisp Hyperspec.
 <b>See also:</b> <a href="commands.html#hyperspec">hyperspec</a>
 </dl>
 
+<code><a name="ClojureMode.foldCommentForms">ClojureMode.foldCommentForms</a></code>
+<dl>
+<dd>
+If true, a Clojure source file opens with each top-level
+<code>(comment ...)</code> form folded under its first line, except one the
+caret opens in. The folds open and close as any other. See
+<a href="mode-clojure.html#folding">Folding</a>.
+<p>
+<b>Default value:</b> true
+</dl>
+
+<code><a name="ClojureMode.inlineEvalResults">ClojureMode.inlineEvalResults</a></code>
+<dl>
+<dd>
+If true, the value of a form or region evaluated from a Clojure source
+buffer is shown after the form's last line, as <code>=&gt; 42</code>, as
+well as on the status line. The next evaluation from the buffer, and any
+edit, undo or reload of it, takes the value away. See
+<a href="mode-clojure.html#evaluation">Evaluating Source</a>.
+<p>
+<b>Default value:</b> true
+</dl>
+
 <code><a name="color.background">color.background</a></code>
 <dl>
 <dd>

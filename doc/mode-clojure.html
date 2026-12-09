@@ -248,6 +248,22 @@ comment marker or extent. Within one string/docstring, parentheses are literal
 content and selection endpoints must not split an escape. Wrapping preserves
 selection direction and is undone in one step.
 
+<h3><a name="folding">Folding</a></h3>
+<p>
+A top-level <code>(comment ...)</code> form, the usual place for scratch
+expressions, heads a fold of its body, and a file opens with these folded;
+set <a href="preferences.html#ClojureMode.foldCommentForms">ClojureMode.foldCommentForms</a>
+to false to open them unfolded. The reader decides what is a comment form,
+so <code>(comment</code> in a string, a line comment, a quoted or a
+<code>#_</code>-discarded form is not one. Other lines fold by indentation.
+<a href="commands.html#foldAll">foldAll</a> folds every top-level form under
+its first line.
+<p>
+Folding hides lines only. <code>cljLoadFile</code> still sends the whole
+file, comment forms included, and <code>clojure.core/comment</code> leaves
+their bodies unevaluated; selecting an expression inside one and running
+<code>cljEvalRegion</code>, or <code>cljEvalDefn</code> on it, evaluates it.
+
 
 <h2><a name="sidebar">Sidebar and Delimiters</a></h2>
 <p>
@@ -437,6 +453,15 @@ in the order they were made.
 <p>
 When j sends a form or region for evaluation, it briefly highlights the
 text it sent. Loading a whole file does not flash the buffer.
+<p>
+A value from <code>cljEvalRegion</code>, <code>cljEvalDefn</code>,
+<code>cljEvalCurrentForm</code> or <code>cljEvalLastExpression</code> is
+also shown, on one line, after the last line of what was evaluated:
+<code>=&gt; 42</code>. It is display only and never part of the text. The
+next evaluation from the buffer replaces it, and any edit, undo or reload
+takes it away; a value that arrives after the buffer was changed is shown
+only on the status line. Set <code>ClojureMode.inlineEvalResults</code> to
+<code>false</code> to show values on the status line alone.
 <p>
 A file's <code>ns</code> form decides where its forms are evaluated. Before
 the first evaluation, j sets the namespace up by running that complete
