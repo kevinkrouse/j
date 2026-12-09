@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.armedbear.j.mode.html.HtmlMode;
 import org.armedbear.j.mode.java.JavaMode;
+import org.armedbear.j.mode.lisp.LispMode;
 import org.armedbear.j.mode.python.PythonMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -56,5 +57,26 @@ public class CommentRegionTest {
         MotionCommands.selectAll(h.editor());
         IndentCommands.commentRegion(h.editor());
         assertEquals("#a = 1\n#b = 2", h.value());
+    }
+
+    @Test
+    public void visualCommentAndUncommentTakeTheLineOfAColumnZeroEndpoint() {
+        String original = "(progn\n)\n(after)\n";
+        h = EditorHarness.create(original).mode(LispMode.getMode()).vim();
+        h.keys("v%");
+        IndentCommands.commentRegion(h.editor());
+        h.assertText(";; (progn\n;; )\n(after)\n");
+        h.cursor(0, 0).keys("Vj");
+        IndentCommands.uncommentRegion(h.editor());
+        h.assertText(original);
+    }
+
+    @Test
+    public void ordinaryCommentExcludesTheLineAfterAWholeLineSelection() {
+        h = EditorHarness.create("(progn\n)\n(after)\n").mode(LispMode.getMode());
+        h.editor().setMarkAtDot();
+        h.cursor(1, 0);
+        IndentCommands.commentRegion(h.editor());
+        h.assertText(";; (progn\n)\n(after)\n");
     }
 }

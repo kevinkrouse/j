@@ -20,8 +20,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import org.armedbear.j.util.ProcessRunner;
 
 /**
  * One way to start a project's nREPL server: the exact argv, the directory it
@@ -69,9 +71,10 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
         private final String key;
         private final String kind;
         private final String given; // a command given with this jack-in, saved only once confirmed
+        private final BiPredicate<String, Path> executableOnPath;
 
         private Choices(Path directory, Map<String, String> candidates, Function<String, String> preferences,
-                LaunchTargetStore store, String kind, String given) {
+                LaunchTargetStore store, String kind, String given, BiPredicate<String, Path> executableOnPath) {
             this.directory = directory;
             this.candidates = candidates;
             this.preferences = preferences;
@@ -79,6 +82,7 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
             this.key = ProjectDiscovery.key(directory);
             this.kind = kind;
             this.given = given;
+            this.executableOnPath = executableOnPath;
         }
 
         /** Every target this project can launch, the explicit command first when one is set. */
@@ -188,8 +192,18 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
                 deps.append(" \"--middleware\" \"[cider.nrepl/cider-middleware]\"");
             deps.append("]}}}");
             // Only the last alias's main options apply: the reserved one goes last.
-            List<String> argv = List.of(executable(CLOJURE_PREFERENCE, "clojure"), "-Sdeps", deps.toString(),
-                    "-M" + aliases + reserved);
+            String configured = preference(CLOJURE_PREFERENCE, null);
+            String clojure = configured == null ? defaultExecutable(CLOJURE_PREFERENCE, "clojure") : configured;
+            List<String> argv = List.of(clojure, "-Sdeps", deps.toString(), "-M" + aliases + reserved);
+            if (configured == null && Files.isRegularFile(directory.resolve("flake.nix"))
+                    && !executableOnPath.test(clojure, directory) && executableOnPath.test("nix", directory)) {
+                List<String> wrapped = new ArrayList<>(3 + argv.size());
+                wrapped.add("nix");
+                wrapped.add("develop");
+                wrapped.add("--command");
+                wrapped.addAll(argv);
+                argv = wrapped;
+            }
             return new ClojureLaunchPlan("clj", argv, directory, directory.resolve(".nrepl-port"), EndpointSource.GENERIC,
                     "Target: clj (Clojure CLI, deps.edn), dialect clj, profile " + (cider ? "cider" : "bare")
                             + (aliases.isEmpty() ? "" : ", aliases " + aliases)
@@ -266,8 +280,10 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
          */
         private String executable(String key, String name) {
             String configured = preference(key, null);
-            if (configured != null)
-                return configured;
+            return configured != null ? configured : defaultExecutable(key, name);
+        }
+
+        private static String defaultExecutable(String key, String name) {
             if (!WINDOWS)
                 return name;
             return switch (name) {
@@ -301,6 +317,11 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
      */
     static Choices discover(Path directory, Function<String, String> preferences, LaunchTargetStore store,
             String kind, String given) throws IOException {
+        return discover(directory, preferences, store, kind, given, ProcessRunner::existsOnPath);
+    }
+
+    static Choices discover(Path directory, Function<String, String> preferences, LaunchTargetStore store,
+            String kind, String given, BiPredicate<String, Path> executableOnPath) throws IOException {
         if (given != null)
             split(given);
         Path root = ProjectDiscovery.canonical(directory);
@@ -318,7 +339,7 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
         // A bb.edn beside a JVM project is its task runner, never its runtime.
         if (bb && !deps && !lein && !shadow)
             candidates.put("bb", "Babashka (bb.edn)");
-        Choices choices = new Choices(root, candidates, preferences, store, kind, given);
+        Choices choices = new Choices(root, candidates, preferences, store, kind, given, executableOnPath);
         if (candidates.isEmpty() && choices.command().isEmpty())
             throw new IOException("No deps.edn, project.clj, shadow-cljs.edn or bb.edn at " + root
                     + "; set " + COMMAND_PREFERENCE + " or use cljJackIn command ...");

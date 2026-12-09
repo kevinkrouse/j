@@ -44,7 +44,11 @@ Nested <code>#| ... |#</code> comments retain their depth across lines.
 Highlighting, lexical context, delimiter matching and electric-pair decisions
 agree on the outer comment's extent. A delimiter inside a character literal,
 such as <code>#\(</code>, is not a structural opener: Enter after it splits
-normally rather than expanding an empty pair. Reader-aware motion does not make
-ordinary Scheme deletion structurally strict.
+normally rather than expanding an empty pair.
+<p>
+See <a href="structural-editing.html">Structural Editing</a> for form
+transformations, Vim form motions, and strict Backspace and Delete.
+Brackets are list delimiters; braces are not, even when typed pairing
+inserts a matching brace.
 </body>
 </html>

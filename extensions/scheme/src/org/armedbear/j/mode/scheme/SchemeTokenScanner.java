@@ -4,10 +4,27 @@ package org.armedbear.j.mode.scheme;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.armedbear.j.DelimitedSexpEditing.Lexeme;
+import org.armedbear.j.DelimitedSexpEditing.Role;
 
 final class SchemeTokenScanner {
     enum Kind { SPACE, COMMENT, OPEN, CLOSE, PAIR_DELIMITER, ATOM, STRING, CHARACTER, PREFIX, DISCARD, UNSUPPORTED_PREFIX, INVALID }
-    record Token(Kind kind, int start, int end, char delimiter, boolean complete) {}
+    record Token(Kind kind, int start, int end, char delimiter, boolean complete) implements Lexeme {
+        @Override
+        public Role role() {
+            return switch (kind) {
+                case SPACE -> Role.SPACE;
+                case COMMENT -> Role.COMMENT;
+                case OPEN -> Role.OPEN;
+                case CLOSE -> Role.CLOSE;
+                case ATOM -> Role.ATOM;
+                case STRING -> Role.STRING;
+                case CHARACTER -> Role.CHARACTER;
+                case PREFIX, DISCARD, UNSUPPORTED_PREFIX -> Role.PREFIX;
+                case PAIR_DELIMITER, INVALID -> Role.OTHER;
+            };
+        }
+    }
 
     private SchemeTokenScanner() {}
 

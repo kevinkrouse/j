@@ -26,7 +26,19 @@ final class ClojureWrapping {
             Result result = opener == '"' && closer == '"'
                     ? new Result("\\\"" + selected + "\\\"", 2, selected.length())
                     : literal(selected, opener, closer);
-            return sameLiteralExtent(index, first, begin, end, result) ? result : null;
+            if (!sameLiteralExtent(index, first, begin, end, result))
+                return null;
+            // The wrapped string is a new value: an enclosing map or set can gain a duplicate.
+            ClojureForm scope = outermostMapAncestor(index.formAt(first.start()));
+            if (scope != null) {
+                int scopeBegin = scope.start();
+                ClojureIndex candidate = ClojureReader.parse(
+                        candidate(index, scopeBegin, scope.end(), begin, end, result.text()));
+                if (!ClojureStructuralValidation.distinctEntries(index, candidate, scopeBegin, begin, end,
+                        result.text().length()))
+                    return null;
+            }
+            return result;
         }
         if (!boundary(index, begin) || !boundary(index, end) || last.role() == ClojureTokenRole.COMMENT)
             return null;
@@ -74,6 +86,13 @@ final class ClojureWrapping {
             if (prefix.role() == ClojureTokenRole.READER_CONDITION_SPLICE
                     && parent.parent() != null && parent.parent().open() != null)
                 scope = parent.parent();
+        // The wrap changes the identity of every collection containing it, so an enclosing
+        // map or set can gain a duplicate entry even when the wrapped value sits in a nested
+        // collection. Reparse through the outermost live complete map/set ancestor so the
+        // entry check below sees every collection whose entries the wrap can collide.
+        ClojureForm widened = outermostMapAncestor(parent.isDiscarded() ? null : scope.parent());
+        if (widened != null)
+            scope = widened;
         int scopeBegin = scope.open() == null ? begin : scope.start();
         int scopeEnd = scope.open() == null ? end : scope.end();
         if (scope.open() == null && preceding != null)
@@ -83,6 +102,8 @@ final class ClojureWrapping {
         // Discards owned outside the reparsed scope are invisible there; compare with the reparsed parent.
         ClojureForm reparsed = parent.open() == null ? null : candidate.formAt(parent.open().start() - scopeBegin);
         if (!ownsWrapper(candidate, begin - scopeBegin, opener, reparsed != null && reparsed.isDiscarded()))
+            return null;
+        if (!ClojureStructuralValidation.distinctEntries(index, candidate, scopeBegin, begin, end, result.text().length()))
             return null;
         if (candidate.isInputComplete() && !candidate.hasErrors())
             return result;
@@ -105,6 +126,17 @@ final class ClojureWrapping {
         ClojureForm form = candidate.formAt(at);
         return form != null && form.start() == at && form.open() != null && form.open().start() == at
                 && form.prefixes().isEmpty() && form.isDiscarded() == discarded;
+    }
+
+    /** The outermost live complete map or set ancestor of {@code from}, or null. */
+    private static ClojureForm outermostMapAncestor(ClojureForm from) {
+        ClojureForm outermost = null;
+        for (ClojureForm ancestor = from;
+                ancestor != null && ancestor.open() != null && ancestor.isComplete() && !ancestor.isDiscarded();
+                ancestor = ancestor.parent())
+            if (ancestor.delimiter() == '{')
+                outermost = ancestor;
+        return outermost;
     }
 
     /**
@@ -142,7 +174,7 @@ final class ClojureWrapping {
         return true;
     }
 
-    private static boolean containsSplice(ClojureForms forms, ClojureForm form) {
+    static boolean containsSplice(ClojureForms forms, ClojureForm form) {
         ClojureForms.Cursor values = forms.cursor(form);
         for (ClojureForms.Value value; (value = values.nextRaw()) != null;)
             if (value.hasPrefix(ClojureTokenRole.READER_CONDITION_SPLICE))
@@ -150,7 +182,7 @@ final class ClojureWrapping {
         return false;
     }
 
-    private static boolean conditional(ClojureForm form) {
+    static boolean conditional(ClojureForm form) {
         for (ClojureToken prefix : form.prefixes())
             if (prefix.role() == ClojureTokenRole.READER_CONDITION
                     || prefix.role() == ClojureTokenRole.READER_CONDITION_SPLICE)

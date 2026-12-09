@@ -170,6 +170,9 @@ public final class IndentCommands {
             if (r.getBeginLine() == r.getEndLine())
                 indentLine(editor);
             else {
+                final boolean visual = Region.isVisual(editor);
+                final Line last = !visual && r.getEndOffset() == 0
+                        ? r.getEndLine().previous() : r.getEndLine();
                 if (!editor.checkReadOnly())
                     return;
                 editor.setWaitCursor();
@@ -190,17 +193,17 @@ public final class IndentCommands {
                                 indentLineInternal(editor, scope);
                                 int delta = line.length() - oldLength;
                                 if (delta != 0) {
-                                    if (savedDot.getLine() == line && savedDot.getOffset() > 0)
+                                    if (savedDot.getLine() == line && (visual || savedDot.getOffset() > 0))
                                         savedDot.setOffset(Math.max(0, savedDot.getOffset() + delta));
                                     Position mark = editor.getMark();
-                                    if (mark.getLine() == line && mark.getOffset() > 0)
+                                    if (mark.getLine() == line && (visual || mark.getOffset() > 0))
                                         mark.setOffset(Math.max(0, mark.getOffset() + delta));
                                 }
                             }
-                            if (editor.getDotLine() == r.getEndLine())
+                            if (line == last)
                                 break;
                             Line next = editor.getDot().getNextLine();
-                            if (next == null || next == r.getEndLine() && r.getEndOffset() == 0)
+                            if (next == null)
                                 break;
                             editor.getDot().moveTo(next, 0);
                         }
@@ -262,8 +265,8 @@ public final class IndentCommands {
             Region r = new Region(editor.getBuffer(), editor.getDot(), editor.getMark());
             beginLine = r.getBeginLine();
             endLine = r.getEndLine();
-            // A region ending inside a line takes that line too.
-            if (r.getEndOffset() > 0)
+            // Visual selects the last touched line even when its endpoint is at column zero.
+            if (r.getEndOffset() > 0 || Region.isVisual(editor))
                 endLine = endLine.next();
         } else {
             beginLine = editor.getDotLine();
@@ -284,7 +287,7 @@ public final class IndentCommands {
 
         if (editor.getMark() != null) {
             editor.addUndo(SimpleEdit.MOVE);
-            editor.setMark(null);
+            Region.restore(editor, null, editor.getDot());
             editor.setUpdateFlag(REPAINT);
         }
 

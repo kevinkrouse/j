@@ -2,12 +2,13 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.mode.clojure;
 
-import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.Buffer;
+import org.armedbear.j.DelimitedSexpEditing;
 import org.armedbear.j.Editor;
 import org.armedbear.j.Line;
 import org.armedbear.j.Position;
-import org.armedbear.j.SimpleEdit;
+import org.armedbear.j.Property;
+import org.armedbear.j.Region;
 import org.armedbear.j.StructuralEditing;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 
@@ -19,9 +20,17 @@ final class ClojureStructuralEditing implements StructuralEditing {
     public boolean supports(Operation operation) {
         return switch (operation) {
             case FORWARD_SEXP, BACKWARD_SEXP, MARK_SEXP, DOWN_LIST, BACKWARD_UP_LIST,
-                    CONTAINING_FORM, DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION -> true;
+                    CONTAINING_FORM, DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION,
+                    SLURP_FORWARD, SLURP_BACKWARD, BARF_FORWARD, BARF_BACKWARD, RAISE_SEXP,
+                    SPLICE_SEXP, SPLICE_KILLING_FORWARD, SPLICE_KILLING_BACKWARD, SPLIT_SEXP,
+                    JOIN_SEXP, WRAP_PARENS, WRAP_BRACKETS, WRAP_BRACES, WRAP_QUOTES -> true;
             default -> false;
         };
+    }
+
+    @Override
+    public boolean sexpSentenceMotions() {
+        return true;
     }
 
     private static ClojureIndexProvider.Snapshot snapshot(Buffer buffer) {
@@ -76,65 +85,110 @@ final class ClojureStructuralEditing implements StructuralEditing {
 
     @Override
     public Position move(Buffer buffer, Position position, Operation operation) {
-        ClojureIndexProvider.Snapshot snapshot = snapshot(buffer);
-        if (snapshot == null)
+        Source source = Source.capture(buffer);
+        int caret = source == null ? -1 : source.offset(position);
+        if (caret < 0)
             return null;
-        int target = snapshot.index().logicalForms().move(buffer.getAbsoluteOffset(position), operation);
-        return target < 0 || !snapshot.isCurrent() ? null : buffer.getPosition(target);
+        int target = source.index().logicalForms().move(caret, operation);
+        return target < 0 || !source.isCurrent() ? null : source.position(target);
     }
 
     @Override
-    public boolean delete(Editor editor, boolean backward) {
-        Buffer buffer = editor.getBuffer();
-        Position mark = editor.getMark();
-        if (mark != null && mark.equals(editor.getDot()))
-            return false;
-        if (mark != null && editor.isColumnSelection())
-            return refuse(editor, "Character-safe deletion does not support column selections");
-        Source snapshot = Source.capture(buffer);
-        if (snapshot == null)
-            return refuse(editor, "Reader context is unavailable; deletion refused");
-        ClojureIndex index = snapshot.index();
-        int caret = snapshot.offset(editor.getDot());
-        // Outside the REPL's live input: the core path applies the edit policy.
-        if (caret < 0)
-            return false;
-        int begin, end;
-        if (mark != null) {
-            int anchor = snapshot.offset(mark);
-            if (anchor < 0)
-                return false;
-            begin = Math.min(anchor, caret);
-            end = Math.max(anchor, caret);
-            ClojureToken first = index.tokenAt(begin), last = index.tokenAt(end);
-            int extendedBegin = characterInterior(first, begin) ? first.start() : begin;
-            int extendedEnd = characterInterior(last, end) ? last.end() : end;
-            if (extendedBegin == begin && extendedEnd == end)
-                return false;
-            begin = extendedBegin;
-            end = extendedEnd;
-        } else {
-            int target = backward ? caret - 1 : caret;
-            ClojureToken token = target < 0 ? null : index.tokenAt(target);
-            if (token == null || token.role() != ClojureTokenRole.CHARACTER
-                    || target != token.start() && token.end() - token.start() != 2)
-                return false;
-            begin = token.start();
-            end = token.end();
+    public void edit(Editor editor, Operation operation) {
+        Source source = Source.capture(editor.getBuffer());
+        int caret = source == null ? -1 : source.offset(editor.getDot());
+        if (caret < 0) {
+            refuse(editor, "Structural editing needs a Clojure form in editable code");
+            return;
         }
-        if (!snapshot.isCurrent())
-            return refuse(editor, "Reader context changed; deletion refused");
-        CompoundEdit compound = editor.beginCompoundEdit();
-        try {
-            editor.addUndo(SimpleEdit.MOVE);
-            editor.deleteRegion(snapshot.position(begin), snapshot.position(end));
+        switch (operation) {
+            case WRAP_PARENS -> wrapForm(editor, source, caret, '(', ')');
+            case WRAP_BRACKETS -> wrapForm(editor, source, caret, '[', ']');
+            case WRAP_BRACES -> wrapForm(editor, source, caret, '{', '}');
+            case WRAP_QUOTES -> wrapForm(editor, source, caret, '"', '"');
+            default -> {
+                if (editor.getMark() != null) {
+                    refuse(editor, "Clear the selection before changing the enclosing form");
+                    return;
+                }
+                ClojureStructuralEdit change = operation == Operation.SPLIT_SEXP || operation == Operation.JOIN_SEXP
+                        ? ClojureSplitJoin.plan(source.index(), caret, operation)
+                        : ClojureCollectionEdits.plan(source.index(), caret, operation);
+                if (change == null || !ClojureStructuralValidation.accepts(source.index(), change)) {
+                    refuse(editor, operation + " needs complete, compatible forms and reader boundaries");
+                    return;
+                }
+                apply(editor, source, change.begin(), change.end(), change.replacement(), change.caret(), -1);
+            }
         }
-        finally { editor.endCompoundEdit(compound); }
-        return true;
     }
 
-    private static boolean characterInterior(ClojureToken token, int offset) {
-        return token != null && token.role() == ClojureTokenRole.CHARACTER && token.containsOffset(offset);
+    private static void wrapForm(Editor editor, Source source, int caret, char opener, char closer) {
+        if (editor.getMark() != null) {
+            Region selection = Region.ofSelection(editor);
+            if (selection == null) {
+                refuse(editor, "Wrapping requires a contiguous selection of complete forms or literal text");
+                return;
+            }
+            wrap(editor, source, source.offset(selection.getBegin()), source.offset(selection.getEnd()),
+                    opener, closer, true, source.offset(editor.getMark()) <= caret);
+            return;
+        }
+
+        ClojureToken token = source.index().tokenAt(caret);
+        if (token != null && (token.role() == ClojureTokenRole.COMMENT || token.isDiscarded())) {
+            refuse(editor, "Select the text to wrap it within a comment or discarded form");
+            return;
+        }
+        ClojureForms forms = source.index().logicalForms();
+        ClojureForm parent = forms.containingCollection(caret);
+        ClojureForms.Value value = null;
+        for (var candidate : forms.values(parent)) {
+            if (candidate.end() > caret) {
+                if (value == null || candidate.start() <= caret)
+                    value = candidate;
+                break;
+            }
+            if (candidate.end() == caret)
+                value = candidate;
+        }
+        if (value == null && parent.open() != null)
+            value = forms.valueForForm(parent);
+        if (value == null || !value.complete()) {
+            refuse(editor, "No complete form to wrap");
+            return;
+        }
+        wrap(editor, source, value.start(), value.end(), opener, closer, false, true);
+    }
+
+    @Override
+    public boolean delete(Editor editor, boolean backward, boolean protectStructure) {
+        Buffer buffer = editor.getBuffer();
+        Region selection = Region.ofSelection(editor);
+        if (editor.getMark() != null && selection == null)
+            return refuse(editor, "Structural deletion requires a contiguous selection");
+        Source source = Source.capture(buffer);
+        if (source == null)
+            return refuse(editor, "Reader context is unavailable; deletion refused");
+        int caret = source.offset(selection == null ? editor.getDot() : selection.getEnd());
+        int anchor = selection == null ? -1 : source.offset(selection.getBegin());
+        if (caret < 0 || selection != null && anchor < 0)
+            return refuse(editor, "Cannot edit protected transcript");
+        if (anchor == caret)
+            return false;
+        var decision = ClojureStructuralDeletion.decide(source.index(), caret, anchor, backward,
+                protectStructure && buffer.getBooleanProperty(Property.STRICT_STRUCTURAL_EDITING),
+                backward && selection == null && buffer.isAfterProvisionalDelimiter(editor.getDot()));
+        if (decision == null) {
+            if (selection == null)
+                return false;
+            apply(editor, source, anchor, caret, "", anchor, -1);
+            return true;
+        }
+        if (decision.refusal() != null)
+            return refuse(editor, decision.refusal());
+        apply(editor, source, decision.begin(), decision.end(), "", decision.begin(), -1);
+        return true;
     }
 
     @Override
@@ -148,25 +202,31 @@ final class ClojureStructuralEditing implements StructuralEditing {
         if (snapshot == null)
             return refuse(editor, "Reader context is unavailable; wrapping refused");
         int caret = snapshot.offset(editor.getDot()), anchor = snapshot.offset(editor.getMark());
-        int begin = Math.min(caret, anchor), end = Math.max(caret, anchor);
-        ClojureWrapping.Result result = ClojureWrapping.prepare(snapshot.index(), begin, end, opener, closer);
-        if (result == null || !snapshot.isCurrent())
-            return refuse(editor, "Selection is not a complete reader or literal boundary");
-        boolean forward = anchor < caret;
-        CompoundEdit compound = editor.beginCompoundEdit();
-        try {
-            editor.addUndo(SimpleEdit.MOVE);
-            editor.deleteRegion(snapshot.position(begin), snapshot.position(end));
-            editor.insertString(result.text());
-            int contentBegin = begin + result.prefixLength(), contentEnd = contentBegin + result.contentLength();
-            editor.getDot().moveTo(snapshot.position(forward ? contentEnd : contentBegin));
-            editor.setMarkAtDot();
-            editor.getMark().moveTo(snapshot.position(forward ? contentBegin : contentEnd));
-            editor.moveCaretToDotCol();
-            editor.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
-        }
-        finally { editor.endCompoundEdit(compound); }
+        wrap(editor, snapshot, Math.min(caret, anchor), Math.max(caret, anchor), opener, closer, true, anchor < caret);
         return true;
+    }
+
+    private static void wrap(Editor editor, Source source, int begin, int end, char opener, char closer,
+            boolean selected, boolean forward) {
+        ClojureWrapping.Result result = ClojureWrapping.prepare(source.index(), begin, end, opener, closer);
+        if (result == null) {
+            refuse(editor, "Selection is not a complete reader or literal boundary");
+            return;
+        }
+        int innerStart = begin + result.prefixLength(), innerEnd = innerStart + result.contentLength();
+        int caret = selected && forward ? innerEnd : innerStart;
+        int anchor = !selected ? -1 : forward ? innerStart : innerEnd;
+        apply(editor, source, begin, end, result.text(), caret, anchor);
+    }
+
+    private static void apply(Editor editor, Source source, int begin, int end, String replacement,
+            int caret, int anchor) {
+        if (!source.isCurrent()) {
+            refuse(editor, "Reader context changed; edit refused");
+            return;
+        }
+        DelimitedSexpEditing.apply(editor, source.position(begin), source.position(end), replacement,
+                source::position, caret, anchor);
     }
 
     static boolean delimiter(Buffer buffer, Line line, int offset, char delimiter) {

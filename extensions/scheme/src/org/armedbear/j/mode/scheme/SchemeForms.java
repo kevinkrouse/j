@@ -5,12 +5,14 @@ package org.armedbear.j.mode.scheme;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import org.armedbear.j.DelimitedSexpEditing.Datum;
+import org.armedbear.j.DelimitedSexpEditing.Reader;
 import org.armedbear.j.StructuralEditing.Operation;
 
-final class SchemeForms {
+final class SchemeForms implements Reader {
     record Span(int start, int end) {}
     record Form(int start, int end, int open, int close, boolean vector, boolean dot,
-            boolean complete, List<Form> children) {
+            boolean complete, List<Form> children) implements Datum {
         boolean collection() { return open >= 0; }
         Form prefixed(int start, boolean complete) {
             return new Form(start, end, open, close, vector, dot, complete, children);
@@ -103,6 +105,34 @@ final class SchemeForms {
         visible = List.copyOf(nodes);
         discarded = List.copyOf(discards);
         errors = List.copyOf(rejected);
+    }
+
+    @Override
+    public String source() { return source; }
+
+    @Override
+    public List<Form> roots() { return roots; }
+
+    @Override
+    public List<SchemeTokenScanner.Token> tokens() { return tokens; }
+
+    @Override
+    public boolean hasError(int begin, int end) { return crossesError(begin, end); }
+
+    @Override
+    public boolean isDiscarded(int offset) {
+        for (Span span : discarded)
+            if (span.start() < offset && offset < span.end())
+                return true;
+        return false;
+    }
+
+    @Override
+    public boolean cutsDiscardedDatum(int begin, int end) {
+        for (Span span : discarded)
+            if (begin < span.end() && span.start() < end && (begin > span.start() || end < span.end()))
+                return true;
+        return false;
     }
 
     private static boolean dotted(List<Form> children, boolean vector) {

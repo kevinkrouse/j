@@ -194,7 +194,8 @@ forms are not treated as complete targets.
 <li>Ctrl Alt D: <a href="commands.html#downList">downList</a></li>
 <li>Ctrl Alt U: <a href="commands.html#backwardUpList">backwardUpList</a></li>
 </ul>
-<p>
+For explicit form edits and Vim motion examples, see
+<a href="structural-editing.html">Structural Editing</a>.
 
 <h3><a name="character-deletion">Character-Literal Deletion</a></h3>
 <p>
@@ -212,8 +213,8 @@ is refused rather than guessing.
 <h3><a name="pairs">Typed Pairs</a></h3>
 <p>
 Typing <code>(</code>, <code>[</code>, <code>{</code> or <code>"</code> inserts
-its closer, typing a closer already under the caret steps over it, and
-Backspace in an empty pair removes both. As in paredit and smartparens, an
+its closer, and typing a closer already under the caret steps over it.
+As in paredit and smartparens, an
 opener or quote pairs wherever code can start a form, including right after a
 reader prefix (<code>#(</code>, <code>#"</code>, <code>#?(</code>,
 <code>#inst"</code>) or a symbol (<code>ready?(</code> becomes
@@ -228,7 +229,8 @@ Enter between an empty pair is an ordinary split. Set
 <code>ClojureMode.electricPairs.openLine=true</code> to open an indented line
 between them instead, with the closer at the opener's column. The other
 <a href="preferences.html#electricPairs">electricPairs</a> preferences apply as
-in other modes.
+in other modes, except that <a href="structural-editing.html#deletion">structural deletion</a>
+handles empty forms before the typed-pair settings.
 
 <h3><a name="wrapping">Selection Wrapping</a></h3>
 <p>
@@ -266,6 +268,10 @@ confined to the live input below it. Commands that would reach the transcript
 (comment, wrap, replace, renumber, sort, kill across the boundary) are refused
 rather than corrupting the session.
 <p>
+Submitted Clojure forms and returned values are syntax-highlighted in the
+REPL transcript. Compatible nREPL servers also pretty-print return values.
+Standard output, standard error and raw stdin remain plain text.
+<p>
 Keys in the live input:
 <ul>
 <li>Ctrl A / Ctrl E: move to the start / end of the current line; Ctrl A
@@ -290,9 +296,9 @@ The corresponding shared commands are <code>replEnter</code>,
 <code>replNextInput</code>, <code>replEof</code> and <code>replInterrupt</code>.
 Their behavior is selected by the active interpreter buffer.
 <p>
-<a href="#pairs">Typed pairs</a>, character literals, selection wrapping and
-empty-pair deletion work in the live input as in a Clojure file; the transcript
-and the prompt never pair. Enter between an empty pair splits it unless
+<a href="#pairs">Typed pairs</a> and <a href="structural-editing.html">structural editing</a>
+work in live code input as in a Clojure file. They do not apply to raw stdin,
+the transcript or the prompt. Enter between an empty pair splits it unless
 <code>ClojureReplMode.electricPairs.openLine=true</code>, a setting separate
 from Clojure mode's.
 <p>
@@ -378,11 +384,18 @@ from the <code>PATH</code>, or <code>ClojureMode.clojureExecutable</code>,
 PowerShell module, so set <code>ClojureMode.clojureExecutable</code> or use
 <code>cljJackIn command</code>.
 <p>
+For the default Clojure CLI launcher, j checks its <code>PATH</code> from the
+project root. If <code>clojure</code> is missing, the project has a
+<code>flake.nix</code>, and <code>nix</code> is available, j runs the normal
+command through <code>nix develop --command</code>. The nREPL profile and aliases still
+apply, and the confirmation shows the wrapped command. A configured
+executable or explicit jack-in command is not wrapped.
+<p>
 j owns the server it starts, and every process the server starts; on Linux,
 where the server runs in its own process group, that includes a server a
 wrapper script starts and leaves behind, elsewhere only the processes seen
 while the launcher runs. Its output
-is kept, bounded, in a console that <code>cljShowProcess</code> opens; a
+is kept as plain text in a bounded console that <code>cljShowProcess</code> opens; a
 launch that fails or does not report its port within two minutes shows why,
 with the output's last lines. <code>cljDisconnect</code> and leaving j stop the
 server: politely first, then forcibly, and the port file it wrote is removed.
@@ -421,6 +434,9 @@ unsaved edits, when the server supports <code>load-file</code>.</li>
 Form evaluation refuses discarded or incomplete forms. Region evaluation and
 file loading preserve discard syntax as written. Submissions reach the server
 in the order they were made.
+<p>
+When j sends a form or region for evaluation, it briefly highlights the
+text it sent. Loading a whole file does not flash the buffer.
 <p>
 A file's <code>ns</code> form decides where its forms are evaluated. Before
 the first evaluation, j sets the namespace up by running that complete
@@ -484,7 +500,8 @@ reconnecting, and is remembered for the project and endpoint;
 <code>cljConnect</code> also accepts the profile. A
 <code>.shadow-cljs/nrepl.port</code> endpoint counts as switch-capable. The REPL
 prompt and each evaluation's status show the session's classified dialect, for
-example <code>user [clj]=&gt;</code>; results also appear in the project's REPL.
+example <code>user [clj]=&gt;</code>. Printed output and results appear in the
+project's REPL as they arrive, even while you stay in the source buffer.
 
 <h3><a name="reload">Reloading Namespaces</a></h3>
 <p>

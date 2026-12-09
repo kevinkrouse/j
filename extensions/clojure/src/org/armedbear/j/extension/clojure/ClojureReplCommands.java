@@ -328,7 +328,7 @@ public final class ClojureReplCommands {
         // ignore the server's reply and keep sending the old ns.
         NreplSession.Evaluation evaluation = new NreplSession.Evaluation(source,
                 null, null, 1, 0);
-        NreplSession.Request request = session.get().eval(NreplSession.Role.USER, evaluation);
+        NreplSession.Request request = session.get().evalInteractive(evaluation);
         repl.setPendingEvalId(request.id());
         // A rejected request (closed session, missing capability) fails its
         // future and never emits a DONE; recover the prompt on the EDT so the

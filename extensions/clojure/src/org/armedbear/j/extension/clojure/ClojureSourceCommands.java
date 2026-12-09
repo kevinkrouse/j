@@ -55,7 +55,7 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
  * the namespaces it declares.
  *
  * <p>The dialect gate is atomic at dispatch: the requests go through
- * {@link NreplSession#evalSource} and {@link NreplSession#loadFileSource},
+ * {@link NreplSession#evalInteractiveSource} and {@link NreplSession#loadFileInteractive},
  * which, under the session lock and before writing anything, refuse a
  * {@code .cljs} file (no CLJS session selection exists before Phase 6) and a
  * session whose dialect is not CLJ; namespace setup applies the same dialect
@@ -197,8 +197,8 @@ public final class ClojureSourceCommands {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
             }
-            NreplSession.Request request = report(editor, t, session.loadFileSource(NreplSession.Role.USER,
-                    source.source(), source.path(), source.filename()), label);
+            NreplSession.Request request = report(editor, t,
+                    session.loadFileInteractive(source.source(), source.path(), source.filename()), label);
             setup.get().loadDispatched(request);
             return request;
         });
@@ -481,12 +481,12 @@ public final class ClojureSourceCommands {
     public static void inspectRegion() {
         Editor editor = Editor.currentEditor();
         if (editor.getBuffer() instanceof ClojureReplBuffer repl) {
-            if (!repl.hasLiveInput() || repl.inputMode() != ClojureReplBuffer.InputMode.CODE
-                    || editor.getMark() == null || editor.isColumnSelection() || editor.getMark().equals(editor.getDot())) {
+            Region region = repl.hasLiveInput() && repl.inputMode() == ClojureReplBuffer.InputMode.CODE
+                    ? Region.ofSelection(editor) : null;
+            if (region == null || region.getBegin().equals(region.getEnd())) {
                 editor.status("Select a region of live REPL code to inspect");
                 return;
             }
-            Region region = new Region(editor);
             if (region.getBegin().isBefore(new Position(repl.promptLine(), repl.promptOrigin()))) {
                 editor.status("Only live REPL input can be inspected as code");
                 return;
@@ -614,8 +614,26 @@ public final class ClojureSourceCommands {
                 return null;
             }
             var eval = new NreplSession.Evaluation(source.source(), namespace, source.path(), source.line(), source.column());
-            return inspecting ? inspect(editor, t, source.buffer(), eval)
-                    : report(editor, t, session.evalSource(NreplSession.Role.USER, eval), label);
+            if (inspecting)
+                return inspect(editor, t, source.buffer(), eval);
+            var request = session.evalInteractiveSource(eval);
+            if (request.sessionId() != null)
+                flashEvaluatedRegion(editor, source);
+            return report(editor, t, request, label);
+        });
+    }
+
+    /** A queued evaluation can outlive the source view or the text it captured. */
+    private static void flashEvaluatedRegion(Editor editor, ClojureSourceCapture.Captured source) {
+        Buffer buffer = source.buffer();
+        if (Editor.currentEditor() != editor || editor.getBuffer() != buffer)
+            return;
+        buffer.withReadLock(() -> {
+            if (buffer.getTextRevision() != source.textRevision())
+                return;
+            Position begin = buffer.getPosition(source.start());
+            Position end = buffer.getPosition(source.start() + source.source().length());
+            editor.getDisplay().flashRegion(begin, end);
         });
     }
 

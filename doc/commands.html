@@ -32,6 +32,8 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#backspace">backspace</a></li>
     <li><a href="commands.html#backwardSexp">backwardSexp</a></li>
     <li><a href="commands.html#backwardUpList">backwardUpList</a></li>
+    <li><a href="commands.html#barfBackward">barfBackward</a></li>
+    <li><a href="commands.html#barfForward">barfForward</a></li>
     <li><a href="commands.html#binaryMode">binaryMode</a></li>
     <li><a href="commands.html#bob">bob</a></li>
     <li><a href="commands.html#bol">bol</a></li>
@@ -197,6 +199,8 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#foldRegion">foldRegion</a></li>
     <li><a href="commands.html#followLink">followLink</a></li>
     <li><a href="commands.html#followLinkOrTask">followLinkOrTask</a></li>
+    <li><a href="commands.html#forceBackspace">forceBackspace</a></li>
+    <li><a href="commands.html#forceDelete">forceDelete</a></li>
     <li><a href="commands.html#forwardSexp">forwardSexp</a></li>
     <li><a href="commands.html#generateJdkDocs">generateJdkDocs</a></li>
     <li><a href="commands.html#git">git</a></li>
@@ -237,6 +241,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#jdb">jdb</a></li>
     <li><a href="commands.html#jdkHelp">jdkHelp</a></li>
     <li><a href="commands.html#jlisp">jlisp</a></li>
+    <li><a href="commands.html#joinSexp">joinSexp</a></li>
     <li><a href="commands.html#jumpBack">jumpBack</a></li>
     <li><a href="commands.html#jumps">jumps</a></li>
     <li><a href="commands.html#jumpToColumn">jumpToColumn</a></li>
@@ -372,6 +377,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#quickDoc">quickDoc</a></li>
     <li><a href="commands.html#quit">quit</a></li>
     <li><a href="commands.html#recentFiles">recentFiles</a></li>
+    <li><a href="commands.html#raiseSexp">raiseSexp</a></li>
     <li><a href="commands.html#recompile">recompile</a></li>
     <li><a href="commands.html#recordMacro">recordMacro</a></li>
     <li><a href="commands.html#redo">redo</a></li>
@@ -460,11 +466,19 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#joinLines">joinLines</a></li>
     <li><a href="commands.html#moveLinesDown">moveLinesDown</a></li>
     <li><a href="commands.html#moveLinesUp">moveLinesUp</a></li>
+    <li><a href="commands.html#slurpBackward">slurpBackward</a></li>
+    <li><a href="commands.html#slurpForward">slurpForward</a></li>
     <li><a href="commands.html#sortLines">sortLines</a></li>
     <li><a href="commands.html#source">source</a></li>
+    <li><a href="commands.html#spliceKillingBackward">spliceKillingBackward</a></li>
+    <li><a href="commands.html#spliceKillingForward">spliceKillingForward</a></li>
+    <li><a href="commands.html#spliceSexp">spliceSexp</a></li>
+    <li><a href="commands.html#splitSexp">splitSexp</a></li>
     <li><a href="commands.html#splitWindow">splitWindow</a></li>
     <li><a href="commands.html#stamp">stamp</a></li>
     <li><a href="commands.html#startMacro">startMacro</a></li>
+    <li><a href="commands.html#structuralBackspace">structuralBackspace</a></li>
+    <li><a href="commands.html#structuralDelete">structuralDelete</a></li>
     <li><a href="commands.html#svn">svn</a></li>
     <li><a href="commands.html#svnAdd">svnAdd</a></li>
     <li><a href="commands.html#svnChangeList">svnChangeList</a></li>
@@ -625,9 +639,13 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#windowUp">windowUp</a></li>
     <li><a href="commands.html#wordLeft">wordLeft</a></li>
     <li><a href="commands.html#wordRight">wordRight</a></li>
+    <li><a href="commands.html#wrapBraces">wrapBraces</a></li>
+    <li><a href="commands.html#wrapBrackets">wrapBrackets</a></li>
     <li><a href="commands.html#wrapComment">wrapComment</a></li>
     <li><a href="commands.html#wrapParagraph">wrapParagraph</a></li>
     <li><a href="commands.html#wrapParagraphsInRegion">wrapParagraphsInRegion</a></li>
+    <li><a href="commands.html#wrapParens">wrapParens</a></li>
+    <li><a href="commands.html#wrapQuotes">wrapQuotes</a></li>
     <li><a href="commands.html#wrapRegion">wrapRegion</a></li>
     <li><a href="commands.html#writeGlobalKeyMap">writeGlobalKeyMap</a></li>
     <li><a href="commands.html#writeLocalKeyMap">writeLocalKeyMap</a></li>
@@ -721,6 +739,7 @@ left of the caret.
 <br><br>
 <b>Default key mapping:</b> Backspace, Shift Backspace
 <br><br>
+In reader-aware modes, see <a href="structural-editing.html#deletion">Structural Deletion</a>.
 </dl><!--<hr>-->
 
 <a name="backwardSexp">backwardSexp</a><dl><dd>
@@ -744,6 +763,20 @@ Moves the caret backward out of one level of the current language's collection.
 <a href="#forwardSexp">forwardSexp</a>,
 <a href="#backwardSexp">backwardSexp</a>
 <br><br>
+</dl><!--<hr>-->
+
+<a name="barfBackward">barfBackward</a><dl><dd>
+Moves the first form out of the enclosing collection, to just before it.
+<p>
+<b>See also:</b> <a href="#slurpBackward">slurpBackward</a>,
+<a href="structural-editing.html">Structural Editing</a>
+</dl><!--<hr>-->
+
+<a name="barfForward">barfForward</a><dl><dd>
+Moves the last form out of the enclosing collection, to just after it.
+<p>
+<b>See also:</b> <a href="#slurpForward">slurpForward</a>,
+<a href="structural-editing.html">Structural Editing</a>
 </dl><!--<hr>-->
 
 <a name="binaryMode">binaryMode</a><dl><dd>
@@ -1478,6 +1511,7 @@ location of the caret.
 <p>
 <b>Default key mapping:</b> Delete
 <br><br>
+In reader-aware modes, see <a href="structural-editing.html#deletion">Structural Deletion</a>.
 </dl><!--<hr>-->
 
 <a name="detabRegion">detabRegion</a><dl><dd>
@@ -2829,6 +2863,19 @@ it does nothing, where task would make the line a task.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="forceBackspace">forceBackspace</a><dl><dd>
+Deletes the selection or the character before the caret without structural protection.
+Read-only and protected input boundaries still apply.
+<p>
+<b>See also:</b> <a href="#forceDelete">forceDelete</a>
+</dl><!--<hr>-->
+
+<a name="forceDelete">forceDelete</a><dl><dd>
+Deletes the selection or the character after the caret without structural protection.
+<p>
+<b>See also:</b> <a href="#forceBackspace">forceBackspace</a>
+</dl><!--<hr>-->
+
 <a name="forwardSexp">forwardSexp</a><dl><dd>
 <p>
 Moves forward across one balanced syntactic expression, if possible.
@@ -3459,6 +3506,11 @@ editor session.
 <p>
 <b>See also:</b> <a href="#lisp">lisp</a>
 <br><br>
+</dl><!--<hr>-->
+
+<a name="joinSexp">joinSexp</a><dl><dd>
+Joins two adjacent compatible collections, strings or atoms across the caret.
+Does not join across a comment or create an invalid reader form.
 </dl><!--<hr>-->
 
 <a name="jumpBack">jumpBack</a>, <a name="jumpForward">jumpForward</a><dl><dd>
@@ -5111,6 +5163,10 @@ nothing typed, the most recent come first. Enter opens it where you left it.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="raiseSexp">raiseSexp</a><dl><dd>
+Replaces the enclosing collection with the complete form at the caret.
+</dl><!--<hr>-->
+
 <a name="recompile">recompile</a><dl><dd>
 <p>
 Compiles the source file in the current buffer, using the last specified
@@ -5914,6 +5970,18 @@ modified in the Properties dialog (see <a href="#properties">properties</a>).
 <br><br>
 </dl><!--<hr>-->
 
+<a name="slurpBackward">slurpBackward</a><dl><dd>
+Moves the preceding form into the enclosing collection.
+<p>
+<b>See also:</b> <a href="#barfBackward">barfBackward</a>
+</dl><!--<hr>-->
+
+<a name="slurpForward">slurpForward</a><dl><dd>
+Moves the following form into the enclosing collection.
+<p>
+<b>See also:</b> <a href="#barfForward">barfForward</a>
+</dl><!--<hr>-->
+
 <a name="sortLines">sortLines</a><dl><dd>
 <p>
 Sorts the selected lines by their characters' Unicode values.
@@ -6021,7 +6089,9 @@ section, ends one too.
 <b>Default key mapping:</b> None
 <br><br>
 <b>See also:</b> <code>)</code> and <code>(</code> in
-<a href="editmodes.html">vim edit mode</a>.
+<a href="editmodes.html">Vim edit mode</a>. In
+<a href="structural-editing.html#motions">structural editing modes</a>,
+these Vim keys move by reader form instead.
 <br><br>
 </dl><!--<hr>-->
 
@@ -6215,6 +6285,29 @@ the JDK's <code>lib/src.zip</code>, unzipped:
 <br><br>
 </dl><!--<hr>-->
 
+<a name="spliceKillingBackward">spliceKillingBackward</a><dl><dd>
+Removes the enclosing collection's delimiters and discards all forms before the caret.
+The caret must be at a form boundary.
+<p>
+<b>See also:</b> <a href="#spliceSexp">spliceSexp</a>
+</dl><!--<hr>-->
+
+<a name="spliceKillingForward">spliceKillingForward</a><dl><dd>
+Removes the enclosing collection's delimiters and discards all forms after the caret.
+The caret must be at a form boundary.
+<p>
+<b>See also:</b> <a href="#spliceSexp">spliceSexp</a>
+</dl><!--<hr>-->
+
+<a name="spliceSexp">spliceSexp</a><dl><dd>
+Replaces the enclosing collection with its contents.
+</dl><!--<hr>-->
+
+<a name="splitSexp">splitSexp</a><dl><dd>
+Splits a collection at a form boundary or a string at a character boundary,
+without splitting an escape.
+</dl><!--<hr>-->
+
 <a name="splitWindow">splitWindow</a><dl><dd>
 <p>
 Splits the current window horizontally and moves focus to the new window.
@@ -6253,6 +6346,24 @@ column number).
 <p>
 <b>See also:</b> <a href="#endMacro">endMacro</a>, <a href="#recordMacro">recordMacro</a>, <a href="#playbackMacro">playbackMacro</a>
 <br><br>
+</dl><!--<hr>-->
+
+<a name="structuralBackspace">structuralBackspace</a><dl><dd>
+Deletes like Backspace in modes that support structural deletion.
+In Lisp, Scheme, Clojure, EDN and live Clojure REPL code, this protects matched
+delimiters, handles character literals and deletes empty forms as a unit by default. Ordinary
+Backspace and Delete use the same policy; other editing commands such as
+Vim's <code>x</code>, <code>d</code> and <code>c</code> are unchanged.
+<p>
+<b>See also:</b> <a href="#forceBackspace">forceBackspace</a>,
+<a href="preferences.html#strictStructuralEditing">strictStructuralEditing</a>
+</dl><!--<hr>-->
+
+<a name="structuralDelete">structuralDelete</a><dl><dd>
+Deletes like Delete in modes that support structural deletion.
+<p>
+<b>See also:</b> <a href="#structuralBackspace">structuralBackspace</a>,
+<a href="#forceDelete">forceDelete</a>
 </dl><!--<hr>-->
 
 <a name="svn">svn</a><dl><dd>
@@ -8096,6 +8207,18 @@ works on <a href="#wordLeft">wordLeft</a>,
 <br><br>
 </dl><!--<hr>-->
 
+<a name="wrapBraces">wrapBraces</a><dl><dd>
+Wraps the current form or selection in braces. See
+<a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
+rules inside comments and strings.
+</dl><!--<hr>-->
+
+<a name="wrapBrackets">wrapBrackets</a><dl><dd>
+Wraps the current form or selection in square brackets. See
+<a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
+rules inside comments and strings.
+</dl><!--<hr>-->
+
 <a name="wrapComment">wrapComment</a><dl><dd>
 <p>
 Wraps the comment's lines at the wrap column, by default 80. The wrap column is controlled by the property
@@ -8149,6 +8272,19 @@ Wraps every paragraph in the selection, or in the buffer. It calls
 <b>See also:</b> <a href="#wrapParagraph">wrapParagraph</a>,
 <a href="#wrapRegion">wrapRegion</a>
 <br><br>
+</dl><!--<hr>-->
+
+<a name="wrapParens">wrapParens</a><dl><dd>
+Wraps the current form or selection in parentheses. See
+<a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
+rules inside comments and strings.
+</dl><!--<hr>-->
+
+<a name="wrapQuotes">wrapQuotes</a><dl><dd>
+Wraps the current form or selection in double quotes, preserving the
+selected source as the contents of a string. See
+<a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
+rules inside comments and strings.
 </dl><!--<hr>-->
 
 <a name="wrapRegion">wrapRegion</a><dl><dd>

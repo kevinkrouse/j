@@ -23,6 +23,7 @@ import org.armedbear.j.EditorHarness;
 import org.armedbear.j.File;
 import org.armedbear.j.ModeList;
 import org.armedbear.j.Position;
+import org.armedbear.j.Property;
 import org.armedbear.j.mode.clojure.ClojureMode;
 import org.armedbear.j.mode.clojure.ClojureModes;
 import org.armedbear.j.mode.clojure.ClojureReplMode;
@@ -217,6 +218,56 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
+    void inspectRegionSendsOnlyTheVisibleLiveReplSelection(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.addAll(List.of("cider/inspect-push", "cider/inspect-pop"));
+        server.operations = Set.copyOf(ops);
+        try (Fixture f = new Fixture(directory, "demo.clj", DEFN_SOURCE, null, server)) {
+            ClojureReplBuffer repl = f.runtime.replConsole(f.key).orElseThrow();
+            await(repl::hasLiveInput, "live REPL prompt");
+            String form = "(+ 12\n 3)";
+            f.run(() -> {
+                f.harness.vim();
+                repl.setProperty(Property.EDIT_MODE, "vim");
+                f.harness.showBuffer(repl);
+                f.editor().setDot(repl.promptLine(), repl.promptOrigin());
+                f.editor().moveCaretToDotCol();
+                f.editor().insertString(form + "(next)");
+            });
+            for (String keys : List.of("v%", "v)", "v")) {
+                boolean singleCharacter = keys.equals("v");
+                f.run(() -> {
+                    f.editor().setDot(repl.promptLine(), repl.promptOrigin() + (singleCharacter ? 3 : 0));
+                    f.editor().moveCaretToDotCol();
+                    f.harness.keys(keys);
+                    ClojureSourceCommands.inspectRegion();
+                });
+                var inspect = server.next("eval");
+                assertEquals(singleCharacter ? "1" : form, inspect.get("code"), keys);
+                assertEquals("true", inspect.get("inspect"));
+                server.send(FakeNreplServer.reply(inspect, Map.of("status", List.of("done"))));
+                f.awaitStatus("Inspector: The server returned no inspector rendering");
+                f.run(() -> f.harness.keys("<Esc>"));
+            }
+            f.run(() -> {
+                f.editor().setDot(repl.promptLine(), 0);
+                f.harness.keys("v");
+                ClojureSourceCommands.inspectRegion();
+            });
+            f.awaitStatus("Only live REPL input");
+            f.run(() -> {
+                f.harness.keys("<Esc>");
+                f.editor().setDot(repl.promptLine(), repl.promptOrigin());
+                f.harness.keys("<C-v>j");
+                ClojureSourceCommands.inspectRegion();
+            });
+            f.awaitStatus("Select a region of live REPL code");
+            f.assertNoEarlierEval();
+        }
+    }
+
+    @Test
     void inspectLastResultWaitsBehindEarlierSubmissions(@TempDir Path directory) throws Exception {
         FakeNreplServer server = new FakeNreplServer();
         var ops = new HashSet<>(server.operations);
@@ -299,7 +350,8 @@ public class ClojureSourceCommandsTest {
     void vimLocalLeaderBindingsSendTheCurrentFormRootFormAndVisibleSelection(@TempDir Path directory)
             throws Exception {
         registerEvalCommands();
-        try (Fixture f = new Fixture(directory, "src/keys.clj", "(defn f []\n  (+ 1 2))\n", null)) {
+        String defn = "(defn f []\n  (+ 1 2))";
+        try (Fixture f = new Fixture(directory, "src/keys.clj", defn + "\n(inc 3)(dec 4)\n", null)) {
             f.run(() -> f.harness.vim("let mapleader = \";\"\nlet maplocalleader = \"  \"  \" two spaces\n"));
             try {
                 f.caret(1, 3);
@@ -310,6 +362,14 @@ public class ClojureSourceCommandsTest {
                 f.run(() -> f.harness.keys("v4l<Space><Space>E"));
                 assertEquals("+ 1 2", evaluated(f), "the selection with the character under the cursor");
                 assertNull(f.editor().getMark(), "visual mode ends with the eval");
+                for (String motion : List.of("%", ")")) {
+                    f.caret(0, 0);
+                    f.run(() -> f.harness.keys("v" + motion + "<Space><Space>E"));
+                    assertEquals(defn, evaluated(f), "include both closes but not the newline after v" + motion);
+                }
+                f.caret(2, 0);
+                f.run(() -> f.harness.keys("v)<Space><Space>E"));
+                assertEquals("(inc 3)", evaluated(f), "do not take the next form's opener");
                 // The mode's bindings sit beside vim's own keys, not over them.
                 f.caret(1, 3);
                 f.run(() -> f.harness.keys("x"));
@@ -825,14 +885,14 @@ public class ClojureSourceCommandsTest {
                 new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.b", "(ns app.b)", true),
                 new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.a", "(ns app.a (:require x))", true),
                 new org.armedbear.j.mode.clojure.ClojureSourceNamespace.Declared("app.b", "(ns app.b (:require", false));
-        var clj = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.clj", "a.clj", 1, 0, null, declared);
+        var clj = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.clj", "a.clj", 1, 0, 0, 0L, null, declared);
         // app.a's last complete form wins; app.b's last declaration never
         // finished after a complete one ran, so the load credits nothing for
         // it and only names it, distinctly, for invalidation.
         NamespaceSetup.LoadDeclarations load = ClojureSourceCommands.loadDeclarations(clj);
         assertEquals(Map.of("app.a", "(ns app.a (:require x))"), load.forms());
         assertEquals(Set.of("app.b"), load.incomplete());
-        var cljs = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.cljs", "a.cljs", 1, 0, null, declared);
+        var cljs = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.cljs", "a.cljs", 1, 0, 0, 0L, null, declared);
         assertEquals(NamespaceSetup.LoadDeclarations.NONE, ClojureSourceCommands.loadDeclarations(cljs),
                 "a refused .cljs load declares nothing");
         assertThrows(IllegalArgumentException.class, () -> new NamespaceSetup.LoadDeclarations(

@@ -920,6 +920,44 @@ public class Buffer extends SystemBuffer {
         return textRevision.get();
     }
 
+    private record ProvisionalDelimiter(Line line, int offset, long revision) {}
+    private volatile ProvisionalDelimiter provisionalDelimiter;
+
+    final boolean hasProvisionalDelimiter() {
+        return provisionalDelimiter != null;
+    }
+
+    public final long provisionalDelimiterRevision() {
+        ProvisionalDelimiter typed = provisionalDelimiter;
+        return typed == null ? -1 : typed.revision();
+    }
+
+    final void rememberProvisionalDelimiter(Position after) {
+        provisionalDelimiter = new ProvisionalDelimiter(after.getLine(), after.getOffset(), getTextRevision());
+    }
+
+    public final boolean isAfterProvisionalDelimiter(Position position) {
+        ProvisionalDelimiter typed = provisionalDelimiter;
+        return typed != null && position != null && position.getLine() == typed.line()
+                && position.getOffset() == typed.offset() && getTextRevision() == typed.revision();
+    }
+
+    final void clearProvisionalDelimiter() {
+        provisionalDelimiter = null;
+    }
+
+    /** End an input action, without clearing a delimiter inserted by that action. */
+    public final void clearProvisionalDelimiterAtRevision(long revision) {
+        ProvisionalDelimiter typed = provisionalDelimiter;
+        if (typed != null && typed.revision() == revision)
+            clearProvisionalDelimiter();
+    }
+
+    final void clearProvisionalDelimiterIfMoved(Position position) {
+        if (provisionalDelimiter != null && !isAfterProvisionalDelimiter(position))
+            clearProvisionalDelimiter();
+    }
+
     public final synchronized void setModCount(int count) {
         if (count != modCount) {
             modCount = count;
@@ -2301,6 +2339,7 @@ public class Buffer extends SystemBuffer {
 
     private void advanceTextRevision() {
         textRevision.incrementAndGet();
+        clearProvisionalDelimiter();
         srText = null;
     }
 

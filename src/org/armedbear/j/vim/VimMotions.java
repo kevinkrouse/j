@@ -23,6 +23,7 @@ import org.armedbear.j.Paragraphs;
 import org.armedbear.j.Position;
 import org.armedbear.j.SearchCommands;
 import org.armedbear.j.Sentences;
+import org.armedbear.j.SexpCommands;
 import org.armedbear.j.Words;
 
 /**
@@ -100,6 +101,8 @@ public final class VimMotions {
         // dl on the last character of a line deletes it, so the exclusive end
         // has to be able to sit one past where the caret could.
         final int last = forward && ctx.forOperator ? from.getLineLength() : lastOffset(ctx, from.getLine());
+        if (forward && from.getOffset() >= last)
+            return null;
         int offset = from.getOffset();
         for (int i = 0; i < ctx.count; i++)
             offset = forward ? CodePoints.next(from.getLine(), offset) : CodePoints.previous(from.getLine(), offset);
@@ -157,7 +160,12 @@ public final class VimMotions {
                 break;
             line = next;
         }
-        return at(line, lastOffset(ctx, line));
+        final int last = lastOffset(ctx, line);
+        // After ) at the end of a line the caret already stands past the last
+        // character: d$ there takes nothing rather than reaching back over it.
+        if (ctx.forOperator && line == from.getLine() && from.getOffset() > last)
+            return at(line, from.getOffset());
+        return at(line, last);
     }
 
     /**
@@ -332,9 +340,19 @@ public final class VimMotions {
         return at(to.getLine(), firstNonBlank(to.getLine()));
     }
 
-    /** ( and ) -- to the start of a sentence, j's {@link Sentences}. */
+    /** ( and ) traverse forms in modes that opt into sexp motions. */
     private static Position moveBySentence(MotionContext ctx, Position from) {
-        return Sentences.find(from, ctx.arg("forward"), ctx.count);
+        Buffer buffer = ctx.editor.getBuffer();
+        boolean forward = ctx.arg("forward");
+        // A pairing-opaque line (a REPL transcript or raw stdin line) is not code: the reader
+        // has no forms there, so ( and ) traverse sentences as they did before structural editing.
+        if (!buffer.getEditInputPolicy().allowsAssists()
+                || buffer.getFormatter().isPairingOpaqueLine(from.getLine())
+                || !buffer.getMode().getStructuralEditing().sexpSentenceMotions())
+            return Sentences.find(from, forward, ctx.count);
+        ctx.formEndBoundary = forward;
+        return SexpCommands.moveBySexp(
+                buffer, ctx.forOperator ? from : ctx.state.formMotionStart(from), forward, ctx.count);
     }
 
     /**

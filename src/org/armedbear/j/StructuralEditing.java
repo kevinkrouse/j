@@ -4,8 +4,10 @@ package org.armedbear.j;
 
 public interface StructuralEditing {
     enum Operation {
-        FORWARD_SEXP, BACKWARD_SEXP, MARK_SEXP, DOWN_LIST, BACKWARD_UP_LIST,
-        CONTAINING_FORM, DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION
+        FORWARD_SEXP, BACKWARD_SEXP, MARK_SEXP, DOWN_LIST, BACKWARD_UP_LIST, CONTAINING_FORM,
+        DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION, SLURP_FORWARD, SLURP_BACKWARD,
+        BARF_FORWARD, BARF_BACKWARD, RAISE_SEXP, SPLICE_SEXP, SPLICE_KILLING_FORWARD,
+        SPLICE_KILLING_BACKWARD, SPLIT_SEXP, JOIN_SEXP, WRAP_PARENS, WRAP_BRACKETS, WRAP_BRACES, WRAP_QUOTES
     }
 
     StructuralEditing NONE = operation -> false;
@@ -17,8 +19,18 @@ public interface StructuralEditing {
         throw new UnsupportedOperationException(operation.toString());
     }
 
-    /** True means performed or refused; false leaves ordinary deletion to the coordinator. */
-    default boolean delete(Editor editor, boolean backward) {
+    /** Whether Vim's sentence keys should traverse reader forms in this mode. */
+    default boolean sexpSentenceMotions() {
+        return false;
+    }
+
+    /** Runs under the buffer's write lock; the backend owns validation and undo. */
+    default void edit(Editor editor, Operation operation) {
+        throw new UnsupportedOperationException(operation.toString());
+    }
+
+    /** True means performed or refused. Replacements request token safety without delimiter protection. */
+    default boolean delete(Editor editor, boolean backward, boolean protectStructure) {
         throw new UnsupportedOperationException(backward ? "DELETE_BACKWARD" : "DELETE_FORWARD");
     }
 

@@ -42,7 +42,8 @@ public final class Registers {
             MessageDialog.showMessageDialog(editor, "No region selected", "Error");
             return;
         }
-        if (editor.isColumnSelection()) {
+        final Region region = Region.ofSelection(editor);
+        if (region == null) {
             editor.notSupportedForColumnSelections();
             return;
         }
@@ -53,7 +54,7 @@ public final class Registers {
         }
         if (!validateName(name))
             return;
-        if (setText(name, new Region(editor).toString()))
+        if (setText(name, region.toString()))
             editor.status("Region saved to register ".concat(name));
     }
 

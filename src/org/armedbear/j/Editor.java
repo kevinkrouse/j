@@ -1014,8 +1014,11 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             editor.getFrame().setCurrentEditor(editor);
         if (editor != oldCurrentEditor) {
             editor.repaintLocationBar();
-            if (oldCurrentEditor != null)
+            if (oldCurrentEditor != null) {
+                if (oldCurrentEditor.getBuffer() != null)
+                    oldCurrentEditor.getBuffer().clearProvisionalDelimiter();
                 oldCurrentEditor.repaintLocationBar();
+            }
             Extensions.hooks().bufferActivated(editor.getBuffer());
             viewChanged(editor);
         }
@@ -1097,10 +1100,12 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     public final void setDot(Position pos) {
         dot = pos;
+        if (buffer != null)
+            buffer.clearProvisionalDelimiterIfMoved(dot);
     }
 
     public final void setDot(Line line, int offset) {
-        dot = new Position(line, offset);
+        setDot(new Position(line, offset));
     }
 
     public void setDot(int lineNumber, int offset) {
@@ -1702,8 +1707,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
                 currentEventSequence = null;
                 local = false;
                 if (commandString.length() > 0 && commandString.charAt(0) == '(') {
-                    // A Lisp form.
-                    executeCommand(commandString);
+                    runScriptBinding(commandString);
                     return true;
                 }
                 String[] array = parseCommand(commandString);
@@ -1731,7 +1735,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
                 currentEventSequence = null;
                 local = false;
                 try {
-                    scriptFunction.invoke();
+                    runScriptBinding(scriptFunction);
                 }
                 catch (Throwable e) {
                     Log.error(e);
@@ -1740,6 +1744,25 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             }
         }
         return false;
+    }
+
+    private boolean recordingScriptBinding;
+
+    final boolean isRecordingScriptBinding() {
+        return recordingScriptBinding;
+    }
+
+    private void runScriptBinding(Object script) {
+        boolean enclosing = recordingScriptBinding;
+        recordingScriptBinding |= isRecordingMacro();
+        try {
+            if (script instanceof ScriptFunction function)
+                function.invoke();
+            else
+                executeCommand((String) script);
+        } finally {
+            recordingScriptBinding = enclosing;
+        }
     }
 
     /** Whether a key sequence goes on, its next key yet to come, as after a prefix key. */
@@ -2059,6 +2082,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     public final void moveCaretToDotCol() {
+        if (buffer != null)
+            buffer.clearProvisionalDelimiterIfMoved(dot);
         display.moveCaretToDotCol();
     }
 
@@ -2994,11 +3019,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
             return;
         CompoundEdit compoundEdit = beginCompoundEdit();
         try {
-            if (mark != null) {
-                EditCommands.delete(this);
-                if (mark != null)
-                    return;
-            }
+            if (!EditCommands.deleteForReplacement(this))
+                return;
             fillToCaret();
             addUndo(SimpleEdit.INSERT_STRING);
             insertStringInternal(toBeInserted);
@@ -3039,6 +3061,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     // Save information about buffer being deactivated.
     public void deactivate() {
         Debug.bugIfNot(buffer != null && bufferList.contains(buffer));
+        buffer.clearProvisionalDelimiter();
         // Through getInputHandler(), not the raw field: the field is a cache
         // that getInputHandler() only refreshes for a buffer that takes modal
         // input, so reading it directly here would clean up a vim session

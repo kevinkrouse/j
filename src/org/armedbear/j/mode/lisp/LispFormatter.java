@@ -72,8 +72,22 @@ public final class LispFormatter extends Formatter {
 
     private static final Pattern letOrDoRE = Pattern.compile("\\([ \t]*(let|do)\\*?[ \t]*\\(\\(");
 
+    private LispStructuralReader structuralForms;
+    private long structuralRevision;
+
     public LispFormatter(Buffer buffer) {
         this.buffer = buffer;
+    }
+
+    synchronized LispStructuralReader structuralForms() {
+        if (buffer.getFormatter() != this)
+            return null;
+        long revision = buffer.getTextRevision();
+        if (structuralForms == null || structuralRevision != revision) {
+            structuralForms = new LispStructuralReader(buffer.getText());
+            structuralRevision = revision;
+        }
+        return structuralForms;
     }
 
     /**

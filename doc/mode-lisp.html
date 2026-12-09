@@ -28,6 +28,10 @@ Common Lisp retains its own reader algorithms; <a href="mode-scheme.html">Scheme
 and <a href="mode-clojure.html">Clojure</a> supply independent backends.
 Lisp API marks are resolved against the buffer owning their positions, even
 when another language buffer is active.
+<p>
+Lisp files support <a href="structural-editing.html">structural editing</a>
+with Common Lisp reader boundaries. Use parentheses for list wraps and
+double quotes for string wraps; brackets and braces are not Lisp collections.
 <h2>Lisp shell input</h2>
 <p>
 Ctrl A and Ctrl E move to the start and end of the current line; Ctrl A stops

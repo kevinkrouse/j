@@ -50,6 +50,7 @@ import org.armedbear.j.Property;
 import org.armedbear.j.extension.EditorHooks;
 import org.armedbear.j.extension.ExtensionContext;
 import org.armedbear.j.extension.Extensions;
+import org.armedbear.j.extension.FenceHandler;
 import org.armedbear.j.extension.KeyMapProvider;
 import org.armedbear.j.extension.LanguageClient;
 import org.armedbear.j.extension.Opener;
@@ -252,6 +253,11 @@ public class ClojureAbclCoexistenceTest {
             @Override
             public void registerKeyMapProvider(KeyMapProvider provider) {
                 calls.add("keyMaps " + provider);
+            }
+
+            @Override
+            public void registerFenceHandler(FenceHandler handler) {
+                calls.add("fenceHandler " + handler);
             }
 
             @Override

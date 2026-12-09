@@ -34,6 +34,7 @@ import org.armedbear.j.ConfirmDialog;
 import org.armedbear.j.Debug;
 import org.armedbear.j.Editor;
 import org.armedbear.j.File;
+import org.armedbear.j.DelimitedSexpEditing;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Keywords;
@@ -58,12 +59,29 @@ import org.armedbear.j.util.Utilities;
 
 public class LispMode extends AbstractMode implements Mode {
     private static final LispMode mode = new LispMode();
+    private static final StructuralEditing fileStructure = new DelimitedSexpEditing() {
+        @Override
+        protected Reader snapshot(Buffer buffer) {
+            return buffer.getFormatter() instanceof LispFormatter formatter ? formatter.structuralForms() : null;
+        }
+
+        @Override
+        protected Reader parse(String source) {
+            return new LispStructuralReader(source);
+        }
+
+        @Override
+        protected String structuralDeletionChars() {
+            return "()\";'`,|";
+        }
+    };
 
     private LispMode() {
         super(LISP_MODE, LISP_MODE_NAME);
         keywords = new Keywords(this);
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
+        setProperty(Property.STRICT_STRUCTURAL_EDITING, true);
     }
 
     protected LispMode(int id, String displayName) {
@@ -98,7 +116,7 @@ public class LispMode extends AbstractMode implements Mode {
 
     @Override
     public StructuralEditing getStructuralEditing() {
-        return structuralEditing;
+        return this == mode ? fileStructure : structuralEditing;
     }
 
     @Override
@@ -961,7 +979,7 @@ public class LispMode extends AbstractMode implements Mode {
             editor.getDot().moveTo(pos);
             editor.setMarkAtDot();
             editor.updateDotLine();
-            editor.getDot().moveTo(match);
+            Region.restore(editor, editor.getMark(), match);
             editor.updateDotLine();
             editor.moveCaretToDotCol();
             if (editor.getDotLine() != editor.getMarkLine())
@@ -1116,11 +1134,10 @@ public class LispMode extends AbstractMode implements Mode {
 
     public static void evalRegionLisp() {
         final Editor editor = Editor.currentEditor();
-        if (editor.getMode() != mode)
+        if (editor.getMode() != mode || editor.getMark() == null)
             return;
-        if (editor.getMark() == null)
-            return;
-        if (editor.isColumnSelection()) {
+        final Region region = Region.ofSelection(editor);
+        if (region == null) {
             editor.notSupportedForColumnSelections();
             return;
         }
@@ -1133,7 +1150,7 @@ public class LispMode extends AbstractMode implements Mode {
             lisp.renumber();
             MotionCommands.eob(ed);
             ed.getDotLine().setFlags(0);
-            lisp.send(new Region(editor).toString().trim());
+            lisp.send(region.toString().trim());
         }
     }
 

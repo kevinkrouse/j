@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import org.armedbear.j.mode.lisp.LispMode;
 import org.armedbear.j.mode.text.PlainTextMode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class SexpCommandsTest {
     @Test
@@ -28,6 +30,32 @@ public class SexpCommandsTest {
             h.assertText("(alpha beta) tail\n");
         }
         finally { h.close(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"(alpha)", "(alpha\n beta)", "a", "😀"})
+    void markSexpInVisualModeSelectsOnlyTheForm(String form) {
+        String suffix = form.contains("\n") ? "\n(next)" : "(next)";
+        EditorHarness h = EditorHarness.create(form + suffix).mode(LispMode.getMode()).vim().keys("v");
+        try {
+            h.editor().executeCommand("markSexp");
+            assertEquals(form, Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"(alpha)", "  (alpha\n    beta) ; keep\n"})
+    void lispSelectSyntaxInVisualModeDoesNotSelectIntoTheNextForm(String expected) {
+        EditorHarness h = EditorHarness.create(expected + "(next)").mode(LispMode.getMode()).vim();
+        try {
+            h.cursor(0, expected.indexOf('(') + 1).keys("v");
+            h.editor().executeCommand("lispSelectSyntax");
+            assertEquals(expected, Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
     }
 
     @Test

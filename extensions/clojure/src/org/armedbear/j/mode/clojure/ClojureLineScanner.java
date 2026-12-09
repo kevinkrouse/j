@@ -47,6 +47,11 @@ final class ClojureLineScanner {
         return new Result(nextState & 7, List.copyOf(spans));
     }
 
+    /** Carry literal state to the next line without allocating token spans. */
+    static int nextLineState(String text, int flags) {
+        return run(text, flags, text.length(), null, null, null) & 7;
+    }
+
     static LexicalContext[] contexts(String text, int flags, int end) {
         int limit = Math.max(0, Math.min(end, text.length()));
         LexicalContext[] contexts = new LexicalContext[limit + 1];

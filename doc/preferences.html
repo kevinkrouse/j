@@ -1101,6 +1101,8 @@ insert the typed closer.
 <dd>
 If true, Backspace with the caret between an empty pair (<code>(|)</code> or
 <code>"|"</code>) deletes both characters in one step.
+Where <a href="#strictStructuralEditing">strict structural editing</a> is enabled,
+the reader handles empty forms before this setting.
 <p>
 <b>Default value:</b> true
 </dl>
@@ -2217,6 +2219,18 @@ Regular expression to match prompts when using ssh.
 <i>Not documented.</i>
 <p>
 <b>Default value:</b> 250 milliseconds
+</dl>
+
+<code><a name="strictStructuralEditing">strictStructuralEditing</a></code>
+<dl>
+<dd>
+When true in Lisp, Scheme, Clojure, EDN or the Clojure REPL, Backspace and Delete protect
+matched delimiters and remove empty forms as a unit, independently of typed
+pairs. Unbalanced code can still be edited. Setting it to false keeps
+character-literal deletion but turns off delimiter protection. See
+<a href="structural-editing.html#deletion">Structural Deletion</a>.
+<p>
+<b>Default value:</b> true in these modes; false elsewhere
 </dl>
 
 <code><a name="showChangeMarks">showChangeMarks</a></code>

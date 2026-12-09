@@ -98,35 +98,57 @@ public final class EditCommands {
     }
 
     static void deleteNormalChar(Editor editor) {
+        deleteTo(editor, editor.getDotOffset() + 1);
+    }
+
+    /** Deletes from the caret to end, on the caret's line, as one line edit. */
+    private static void deleteTo(Editor editor, int end) {
         editor.addUndo(SimpleEdit.LINE_EDIT);
         final Line dotLine = editor.getDotLine();
         final int dotOffset = editor.getDotOffset();
-        String head = dotLine.substring(0, dotOffset);
-        String tail = "";
-        if (dotOffset < dotLine.length() - 1)
-            tail = dotLine.substring(dotOffset + 1);
-        dotLine.setText(head.concat(tail));
+        final String text = dotLine.getText();
+        if (dotOffset < text.length())
+            dotLine.setText(text.substring(0, dotOffset).concat(text.substring(Math.min(end, text.length()))));
         editor.getBuffer().modified();
         Editor.updateInAllEditors(dotLine);
     }
 
+    /**
+     * The other end of the character beside offset. Ordinary deletion takes
+     * one UTF-16 unit, as surrogates may be typed one key event at a time;
+     * force deletion is literal, so it takes the whole code point.
+     */
+    private static int characterEnd(Line line, int offset, boolean backward, boolean force) {
+        return force ? line.getText().offsetByCodePoints(offset, backward ? -1 : 1) : offset + (backward ? -1 : 1);
+    }
+
     // A deletion, not a kill!
     public static void delete(Editor editor) {
+        delete(editor, false);
+    }
+
+    public static void forceDelete(Editor editor) {
+        forceDelete(editor, false);
+    }
+
+    private static void delete(Editor editor, boolean force) {
+        editor.getBuffer().clearProvisionalDelimiter();
         if (!editor.checkReadOnly())
             return;
         editor.getBuffer().withWriteLock(() -> {
-            if (SexpCommands.delete(editor, false))
+            if (!force && SexpCommands.delete(editor, false, true))
                 return;
             if (editor.getMark() != null) {
-                editor.deleteRegion();
+                deleteSelection(editor, force);
             } else {
                 final Line dotLine = editor.getDotLine();
                 final int dotOffset = editor.getDotOffset();
                 final int length = dotLine.length();
                 if (dotOffset < length) {
-                    if (!editor.checkEditAllowed(dotLine, dotOffset, dotLine, dotOffset + 1))
+                    final int end = characterEnd(dotLine, dotOffset, false, force);
+                    if (!editor.checkEditAllowed(dotLine, dotOffset, dotLine, end))
                         return;
-                    deleteNormalChar(editor);
+                    deleteTo(editor, end);
                 } else if (dotOffset == length) {
                     if (dotLine.next() != null) {
                         if (!editor.checkEditAllowed(dotLine, dotOffset, dotLine.next(), 0))
@@ -146,23 +168,87 @@ public final class EditCommands {
         });
     }
 
+    static boolean deleteForReplacement(Editor editor) {
+        if (editor.getMark() == null)
+            return true;
+        Buffer buffer = editor.getBuffer();
+        buffer.clearProvisionalDelimiter();
+        return editor.checkReadOnly() && buffer.withWriteLock(() -> {
+            if (!SexpCommands.delete(editor, false, false))
+                editor.deleteRegion();
+        }) && editor.getMark() == null;
+    }
+
+    private static void deleteSelection(Editor editor, boolean force) {
+        InputHandler input = force ? editor.getInputHandler() : null;
+        if (input == null || !input.isVisualSelection()) {
+            // A refused force deletion leaves the selection for the user to fix.
+            if (!force || editor.checkEditAllowed())
+                editor.deleteRegion();
+            return;
+        }
+        Region region = Region.ofSelection(editor);
+        if (region == null) {
+            editor.status("Force deletion requires a contiguous selection");
+            return;
+        }
+        if (!editor.checkEditAllowed(region.getBegin(), region.getEnd()))
+            return;
+        Region.consumeVisualSelection(editor);
+        editor.deleteRegion(region.getBegin(), region.getEnd());
+    }
+
     // A deletion, not a kill!
     public static void backspace(Editor editor) {
+        Buffer buffer = editor.getBuffer();
+        try {
+            backspace(editor, false);
+        } finally {
+            buffer.clearProvisionalDelimiter();
+        }
+    }
+
+    public static void forceBackspace(Editor editor) {
+        forceDelete(editor, true);
+    }
+
+    private static void forceDelete(Editor editor, boolean backward) {
+        if (Editor.isRecordingMacro())
+            Macro.recordForceDeletion(editor, backward);
+        Buffer buffer = editor.getBuffer();
+        // A shell keeps its prompt through its Backspace command, not an edit policy.
+        if (backward && editor.getMark() == null && buffer instanceof ShellBuffer shell
+                && !shell.backspaceKeepsPrompt(editor))
+            return;
+        long revision = buffer.getTextRevision();
+        if (backward) {
+            buffer.clearProvisionalDelimiter();
+            backspace(editor, true);
+        } else
+            delete(editor, true);
+        if (editor.getBuffer() == buffer && buffer.getTextRevision() != revision) {
+            InputHandler input = editor.getInputHandler();
+            if (input != null)
+                input.recordForceDeletion(editor, backward);
+        }
+    }
+
+    private static void backspace(Editor editor, boolean force) {
         final Display display = editor.getDisplay();
         if (!editor.checkReadOnly())
             return;
         editor.getBuffer().withWriteLock(() -> {
-            if (editor.getMark() == null && display.getCaretCol() > editor.getBuffer()
+            if (editor.getMark() == null && display.getAbsoluteCaretCol() > editor.getBuffer()
                     .getCol(editor.getDotLine(), editor.getDotLine().length())) {
                 // The caret is beyond the end of the actual text on the current line.
                 editor.addUndo(SimpleEdit.MOVE);
                 display.setCaretCol(display.getCaretCol() - 1);
                 editor.updateDotLine();
-            } else if (SexpCommands.delete(editor, true)) {
+            } else if (!force && SexpCommands.delete(editor, true, true)) {
                 return;
             } else if (editor.getMark() != null) {
-                editor.deleteRegion();
-            } else if (!editor.isPairingSuppressed()
+                deleteSelection(editor, force);
+            } else if (!force && !editor.isPairingSuppressed()
                     && editor.getBuffer().getEditInputPolicy().allowsAssists()
                     && ElectricPairs.deleteBoth(
                         editor.getMode(),
@@ -182,12 +268,14 @@ public final class EditCommands {
                 editor.endCompoundEdit(compoundEdit);
                 editor.moveCaretToDotCol();
             } else if (editor.getDot().getOffset() > 0) {
-                if (!editor.checkEditAllowed(editor.getDotLine(), editor.getDotOffset() - 1,
-                        editor.getDotLine(), editor.getDotOffset()))
+                final Line dotLine = editor.getDotLine();
+                final int dotOffset = editor.getDotOffset();
+                final int start = characterEnd(dotLine, dotOffset, true, force);
+                if (!editor.checkEditAllowed(dotLine, start, dotLine, dotOffset))
                     return;
                 editor.addUndo(SimpleEdit.LINE_EDIT);
-                editor.getDot().moveLeft();
-                deleteNormalChar(editor);
+                editor.getDot().setOffset(start);
+                deleteTo(editor, dotOffset);
                 editor.moveCaretToDotCol();
             } else if (editor.getDotLine().previous() != null) {
                 if (!editor.checkEditAllowed(editor.getDotLine().previous(),
@@ -416,6 +504,7 @@ public final class EditCommands {
             return;
         }
         try {
+            editor.getBuffer().clearProvisionalDelimiter();
             final EditInputPolicy policy = editor.getBuffer().getEditInputPolicy();
             if (!editor.checkEditAllowed())
                 return;
@@ -469,7 +558,7 @@ public final class EditCommands {
                             insertPair(editor, decision.pair().opener(), decision.pair().closer());
                             break;
                         case INSERT_OPENER:
-                            editor.insertChar(c);
+                            insertTypedChar(editor, c, false);
                             break;
                         case TYPE_OVER:
                             typeOverCloser(editor);
@@ -480,7 +569,7 @@ public final class EditCommands {
                         case SUPPRESS:
                             break;
                         default:
-                            plainInsert(editor, c);
+                            insertTypedChar(editor, c, true);
                             break;
                     }
                     // Flash the match for the `)` just inserted or typed
@@ -509,6 +598,25 @@ public final class EditCommands {
             editor.getBuffer().unlockWrite();
         }
         editor.moveCaretToDotCol();
+    }
+
+    private static void insertTypedChar(Editor editor, char c, boolean plain) {
+        Buffer buffer = editor.getBuffer();
+        boolean track = "()[]{}\"".indexOf(c) >= 0 && editor.getMark() == null
+                && !editor.isPairingSuppressed() && buffer.getBooleanProperty(Property.STRICT_STRUCTURAL_EDITING);
+        Line line = track ? editor.getDotLine() : null;
+        int length = track ? line.length() : 0;
+        int offset = track ? editor.getDotOffset() : 0;
+        if (plain)
+            plainInsert(editor, c);
+        else
+            editor.insertChar(c);
+        // A caret past the end of the line pads it before the character goes in.
+        int inserted = editor.getDotOffset() - 1;
+        if (track && editor.getDotLine() == line && inserted >= offset
+                && line.length() - length == inserted - offset + 1 && line.charAt(inserted) == c
+                && line.getText().substring(offset, inserted).isBlank())
+            buffer.rememberProvisionalDelimiter(editor.getDot());
     }
 
     /** The ordinary insertion: a selection is replaced, wrap may reflow. */
@@ -639,13 +747,16 @@ public final class EditCommands {
             if (!editor.checkEditAllowed())
                 return;
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
-            if (editor.getMark() != null)
-                delete(editor);
-            editor.fillToCaret();
-            editor.addUndo(SimpleEdit.INSERT_STRING);
-            editor.insertStringInternal(dateString);
-            editor.getBuffer().modified();
-            editor.endCompoundEdit(compoundEdit);
+            try {
+                if (!deleteForReplacement(editor))
+                    return;
+                editor.fillToCaret();
+                editor.addUndo(SimpleEdit.INSERT_STRING);
+                editor.insertStringInternal(dateString);
+                editor.getBuffer().modified();
+            } finally {
+                editor.endCompoundEdit(compoundEdit);
+            }
             editor.moveCaretToDotCol();
             Editor.updateInAllEditors(editor.getDotLine());
         }
@@ -723,14 +834,17 @@ public final class EditCommands {
                 km = new KeyMapping(keyChar, null);
 
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
-            if (editor.getMark() != null)
-                delete(editor);
-            editor.fillToCaret();
-            editor.addUndo(SimpleEdit.INSERT_STRING);
-            editor.insertStringInternal(km.toString());
-            editor.getBuffer().modified();
-            editor.moveCaretToDotCol();
-            editor.endCompoundEdit(compoundEdit);
+            try {
+                if (!deleteForReplacement(editor))
+                    return;
+                editor.fillToCaret();
+                editor.addUndo(SimpleEdit.INSERT_STRING);
+                editor.insertStringInternal(km.toString());
+                editor.getBuffer().modified();
+                editor.moveCaretToDotCol();
+            } finally {
+                editor.endCompoundEdit(compoundEdit);
+            }
         });
     }
 

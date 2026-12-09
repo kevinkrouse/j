@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import org.armedbear.j.Block;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CommandTable;
@@ -148,6 +149,29 @@ public final class VimInputHandler implements InputHandler {
     }
 
     @Override
+    public void restoreVisualSelection(Editor editor, Position anchor, Position caret) {
+        if (anchor == null) {
+            VimVisual.leave(editor, state);
+            return;
+        }
+        // Wrapping reinserts the selected lines, unnumbered until renumbered.
+        final Buffer buffer = editor.getBuffer();
+        if (buffer.needsRenumbering())
+            buffer.renumber();
+        Position end = anchor.isBefore(caret) ? caret : anchor;
+        Line line = end.getLine();
+        if (end.getOffset() > 0)
+            end.setOffset(CodePoints.previous(line, end.getOffset()));
+        else if (line.previous() != null)
+            end.moveTo(line.previous(), line.previous().length());
+        state.setMode(editor, VimMode.VISUAL);
+        state.setVisualFormEnd(null);
+        state.clearDesiredColumn();
+        editor.setMark(anchor);
+        editor.getDot().moveTo(caret);
+    }
+
+    @Override
     public int[] getBlockSelection(Editor editor, Line line) {
         if (!isBlockSelection() || editor.getMark() == null || editor.getDot() == null)
             return null;
@@ -251,18 +275,18 @@ public final class VimInputHandler implements InputHandler {
                 }
                 return runInInsert(editor, event, recordedTo, insertKeysTo, insertMap);
             }
-            if (!replaying && isNamedKey(keyCode)) {
-                final String name = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
-                if (recordingEdit)
-                    recording.append(name);
-                state.noteInsertKey(name);
-            }
             // A chorded key bound in insert mode -- CTRL-T, CTRL-D -- is the
             // vim command, not j's: j binds Ctrl-D to dir, which would open
             // a directory buffer in the middle of typing.
             if (isChorded(modifiers)
                     && runInsertBinding(editor, KeyNotation.name(keyCode, event.getKeyChar(), modifiers)))
                 return Result.CONSUMED;
+            if (!replaying && isNamedKey(keyCode)) {
+                final String name = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
+                if (recordingEdit)
+                    recording.append(name);
+                state.noteInsertKey(name);
+            }
             // Enter is j's, but the indent it makes is the session's: Escape
             // straight after it takes the indent away again.
             if (keyCode == KeyEvent.VK_ENTER && !isChorded(modifiers) && VimActions.insertNewline(editor, state, event))
@@ -334,8 +358,9 @@ public final class VimInputHandler implements InputHandler {
         final Buffer buffer = editor.getBuffer();
         final Position before = editor.getDot() != null ? new Position(editor.getDot()) : null;
         final int modCount = buffer.getModCount();
-        if (!(insertMap == null ? editor.handleKeyMapEvent(event) : editor.runKeyMap(insertMap, event)))
-            return Result.DEFER; // unbound: the key maps' own false
+        if (!runInsertCommand(recordedTo, insertKeysTo, () -> insertMap == null
+                ? editor.handleKeyMapEvent(event) : editor.runKeyMap(insertMap, event)))
+            return Result.DEFER;
         final Position after = editor.getDot();
         // Not after a binding that left insert mode or the buffer: that has
         // already ended the session.
@@ -357,6 +382,24 @@ public final class VimInputHandler implements InputHandler {
         startSplitRecording();
         state.restartInsert(editor);
         return Result.CONSUMED;
+    }
+
+    /**
+     * Runs an insert-mode binding whose keys were recorded from these
+     * lengths on: a command that records its resolved action, as force
+     * deletion does, replaces them, whatever name the binding gives it.
+     */
+    private boolean runInsertCommand(int recordedTo, int insertKeysTo, BooleanSupplier binding) {
+        final int enclosingRecording = insertCommandRecording;
+        final int enclosingKeys = insertCommandKeys;
+        insertCommandRecording = recordedTo;
+        insertCommandKeys = insertKeysTo;
+        try {
+            return binding.getAsBoolean();
+        } finally {
+            insertCommandRecording = enclosingRecording;
+            insertCommandKeys = enclosingKeys;
+        }
     }
 
     /** After a split, '.' repeats what is typed next as an i. */
@@ -390,6 +433,8 @@ public final class VimInputHandler implements InputHandler {
             return keys.size() > 1 && runInsertBinding(editor, key);
         // Part of the insert session, so '.' replays it with the rest --
         // unless it records what it does itself, as CTRL-R does.
+        final int recordedTo = recording.length();
+        final int insertKeysTo = state.insertKeysLength();
         if (!replaying && !match.value.getBoolean("unrecorded")) {
             for (String k : keys) {
                 if (recordingEdit)
@@ -397,7 +442,10 @@ public final class VimInputHandler implements InputHandler {
                 state.noteInsertKey(k);
             }
         }
-        run(editor, match.value, 1, false, match.character, 1);
+        runInsertCommand(recordedTo, insertKeysTo, () -> {
+            run(editor, match.value, 1, false, match.character, 1);
+            return true;
+        });
         return true;
     }
 
@@ -848,6 +896,17 @@ public final class VimInputHandler implements InputHandler {
      * would: straight into the buffer.
      */
     private void dispatchReplay(Editor editor, String key) {
+        Buffer buffer = editor.getBuffer();
+        long revision = buffer.provisionalDelimiterRevision();
+        try {
+            replayKey(editor, key);
+        } finally {
+            if (revision >= 0)
+                buffer.clearProvisionalDelimiterAtRevision(revision);
+        }
+    }
+
+    private void replayKey(Editor editor, String key) {
         // Text takes a surrogate pair as the two events AWT sends; only a
         // command takes it as one key.
         if ((typedLine != null || state.getMode().isInsert())
@@ -865,6 +924,15 @@ public final class VimInputHandler implements InputHandler {
         }
         if (state.getMode().isInsert()) {
             state.noteInsertStart(editor);
+            if (FORCE_BACKSPACE.equals(key) || FORCE_DELETE.equals(key)) {
+                state.noteInsertKey(key);
+                if (FORCE_BACKSPACE.equals(key))
+                    EditCommands.forceBackspace(editor);
+                else
+                    EditCommands.forceDelete(editor);
+                state.insertDeletedBack(editor);
+                return;
+            }
             if (key.startsWith("<completion:")) {
                 state.noteInsertKey(key);
                 int run = Integer.parseInt(key.substring("<completion:".length(), key.length() - 1));
@@ -929,6 +997,28 @@ public final class VimInputHandler implements InputHandler {
             recording.append(token);
         state.noteInsertKey(token);
         state.forgetAutoIndent();
+    }
+
+    private static final String FORCE_BACKSPACE = "<force-bs>";
+    private static final String FORCE_DELETE = "<force-del>";
+    private int insertCommandRecording = -1;
+    private int insertCommandKeys;
+
+    @Override
+    public void recordForceDeletion(Editor editor, boolean backward) {
+        if (replaying || !state.getMode().isInsert())
+            return;
+        if (insertCommandRecording >= 0) {
+            // Replace the triggering key with its literal action, independent of later key bindings.
+            recording.setLength(insertCommandRecording);
+            state.truncateInsertKeys(insertCommandKeys);
+            insertCommandRecording = -1;
+        }
+        String token = backward ? FORCE_BACKSPACE : FORCE_DELETE;
+        if (recordingEdit)
+            recording.append(token);
+        state.noteInsertKey(token);
+        state.insertDeletedBack(editor);
     }
 
     /**
@@ -1598,6 +1688,7 @@ public final class VimInputHandler implements InputHandler {
         if (!range.linewise && !range.start.equals(last))
             last.prev();
         editor.setDot(last);
+        state.setVisualFormEnd(null);
         editor.moveCaretToDotCol();
         // A linewise object -- ip, or a block alone on its lines -- selects
         // whole lines, which is visual line mode rather than a selection that
@@ -1853,9 +1944,18 @@ public final class VimInputHandler implements InputHandler {
             state.jumped(editor, from);
         final Line was = from.getLine();
         state.clearSelectionUnlessVisual(editor);
-        editor.setDot(to.getLine(), to.getOffset());
+        final Position anchor = state.getMode() == VimMode.VISUAL || state.getMode() == VimMode.VISUAL_BLOCK
+                ? editor.getMark() : null;
+        final boolean visualFormEnd = ctx.formEndBoundary && anchor != null && anchor.isBefore(to);
+        // Visual ranges are inclusive. Keep the exact reader boundary for
+        // a subsequent form motion, but show the caret on the last selected character.
+        final Line line = to.getLine();
+        final int offset = visualFormEnd ? CodePoints.previous(line, to.getOffset()) : to.getOffset();
+        editor.setDot(line, offset);
+        state.setVisualFormEnd(visualFormEnd ? to : null);
         editor.moveCaretToDotCol();
-        state.clampCaret(editor);
+        if (!ctx.formEndBoundary || state.getMode() != VimMode.NORMAL)
+            state.clampCaret(editor);
         rememberColumn(editor, command);
         editor.updateDotLine();
         state.motionChangedSelection(editor, was, editor.getDotLine());

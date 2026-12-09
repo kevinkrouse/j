@@ -54,11 +54,15 @@ public final class ClipboardCommands {
             return;
         String message = null;
         if (editor.getMark() != null) {
-            Region r = new Region(editor);
             if (editor.isColumnSelection()) {
-                killedColumn = r.toString();
+                killedColumn = new Region(editor).toString();
                 message = "Column selection stored";
             } else {
+                final Region r = Region.ofSelection(editor);
+                if (r == null) {
+                    editor.notSupportedForColumnSelections();
+                    return;
+                }
                 Editor.getKillRing().appendNew(r.toString());
                 message = "Region copied to clipboard";
             }
@@ -89,7 +93,11 @@ public final class ClipboardCommands {
         String message = null;
 
         if (editor.getMark() != null) {
-            Region r = new Region(editor.getBuffer(), editor.getMark(), editor.getDot());
+            final Region r = Region.ofSelection(editor);
+            if (r == null) {
+                editor.notSupportedForColumnSelections();
+                return;
+            }
             Editor.getKillRing().appendToCurrent(r.toString());
             message = "Region appended to clipboard";
         } else if (!editor.getDotLine().isBlank()) {
@@ -117,18 +125,38 @@ public final class ClipboardCommands {
         if (editor.getMark() == null)
             editor.setMark(editor.getBuffer().getMark());
         if (editor.getMark() != null) {
-            if (editor.getMarkLine() != editor.getDotLine() || editor.getMarkOffset() != editor.getDotOffset()) {
+            // The contiguous footprint the user sees: vim's characterwise
+            // visual selection includes the character under the caret, so
+            // vl on "abc" cuts "ab" and v alone cuts one character. A block
+            // selection has no single span, so cut refuses it as copy does.
+            Region selection = editor.isColumnSelection() ? null : Region.ofSelection(editor);
+            if (selection == null && !editor.isColumnSelection()) {
+                editor.notSupportedForColumnSelections();
+                return;
+            }
+            boolean empty = selection != null
+                    ? selection.getBegin().equals(selection.getEnd())
+                    : editor.getMarkLine() == editor.getDotLine()
+                            && editor.getMarkOffset() == editor.getDotOffset();
+            if (!empty) {
                 // A hard update is only necessary if the region spans a line
                 // boundary.
-                boolean hard = editor.getDotLine() != editor.getMarkLine();
-                if (!editor.checkEditAllowed())
-                    return;
+                boolean hard = selection != null ? selection.getBeginLine() != selection.getEndLine()
+                        : editor.getDotLine() != editor.getMarkLine();
                 if (editor.isColumnSelection()) {
+                    if (!editor.checkEditAllowed())
+                        return;
                     Region r = new Region(editor);
                     killedColumn = r.toString();
                     editor.deleteColumn(r);
                 } else {
-                    Region r = new Region(editor);
+                    Region r = selection;
+                    if (!editor.checkEditAllowed(r.getBegin(), r.getEnd()))
+                        return;
+                    // The authorized cut consumes a live visual selection:
+                    // remember it for gv and leave visual mode before the
+                    // mutation clears the mark.
+                    Region.consumeVisualSelection(editor);
                     String kill = r.toString();
                     if (editor.getLastCommand() == COMMAND_KILL)
                         Editor.getKillRing().appendToCurrent(kill);
@@ -206,7 +234,8 @@ public final class ClipboardCommands {
     }
 
     public static void killAppend(Editor editor) {
-        if (editor.isColumnSelection()) {
+        if (editor.isColumnSelection()
+                || editor.getMark() != null && Region.ofSelection(editor) == null) {
             editor.notSupportedForColumnSelections();
             return;
         }

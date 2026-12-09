@@ -31,7 +31,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | Independent | 0 — shared electric pairs | Existing core implementation | Tracked separately in `ELECTRIC-PAIRS.md`; Clojure integration remains 1p. |
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
 | 7 | 4b — jack-in, reload and test runner | Accepted — slices 1–4 and phase-level review complete | Clojure evaluation keys in both edit modes, owned nREPL launch/restart, CIDER reload, and current-test/namespace/project runs with failure navigation. Scoped JVM, CIDER and Babashka verification and remaining review notes are recorded below. |
-| 8 | 2 — structural editing | Not started | Requires Phase 1. |
+| 8 | 2 — structural editing | Accepted — two independent reviews complete | Shared form transformations, Vim form motions, strict deletion and literal repair in Clojure, EDN, Lisp and Scheme files and live Clojure REPL code. 1,085 focused tests, 25 guide examples, and editor drives in Clojure, Lisp and Scheme pass. Remaining P3: redoing a wrap restores its text but not its selection. |
 | 9 | 6 — polish | Not started | Requires the preceding feature phases. |
 
 ### Review record
@@ -2330,13 +2330,13 @@ What Clojure users expect on top, from paredit/Cursive/vim-sexp:
   delimiter/token-safe deletion policy below, including incomplete input.
 
 These commands use the Phase 1 shared dispatcher and per-operation
-capability checks. The Clojure backend performs edits over its own reader
-spans and motion primitives, undo-safe as single steps. Lisp and Scheme
-can implement the same operations against their own form models and
-expose them under the same names. Porting every structural operation to
-every mode is not a prerequisite for Clojure's implementation; unsupported
-operations stay explicit. Add shared registrations in core, never from
-the Clojure extension, and keep undo ownership within each editing backend.
+capability checks. Clojure, EDN and live Clojure REPL code use the Clojure
+reader. Lisp and Scheme expose the same operations against their own datum
+boundaries, including Vim form motions and strict deletion in file buffers.
+Delimiter-specific commands are available only where the delimiters are
+part of the reader syntax. Registrations live in core; each editing backend
+owns validation and single-step undo. See the
+[Structural Editing guide](../doc/structural-editing.html) for worked examples.
 
 `wrapQuotes` encodes the original source text as a Clojure string literal,
 escaping embedded quotes and backslashes while preserving physical

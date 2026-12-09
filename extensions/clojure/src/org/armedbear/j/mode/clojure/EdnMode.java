@@ -30,6 +30,7 @@ public final class EdnMode extends AbstractMode implements Mode {
         setProperty(Property.RAINBOW_DELIMITERS, true);
         // Enter between empty delimiters is an ordinary split unless the user opts in.
         setProperty(Property.ELECTRIC_PAIRS_OPEN_LINE, false);
+        setProperty(Property.STRICT_STRUCTURAL_EDITING, true);
     }
 
     public static EdnMode create(int id) {

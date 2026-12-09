@@ -130,6 +130,7 @@ public final class NreplSession implements AutoCloseable {
         Dialect dialect = Dialect.UNKNOWN;
         boolean declared; // dialect came from cljSetSessionDialect, not classification
         boolean babashka;
+        boolean prettyPrinter;
         Set<String> capabilities = Set.of();
 
         Peer(Role role) { this.role = role; }
@@ -139,6 +140,12 @@ public final class NreplSession implements AutoCloseable {
     private static final Set<String> RUNTIME_ACTION_ENVELOPE =
             Set.of("id", "session", "status", "out", "err", "value", "ns", "ex", "root-ex");
     private static final int LOCATION_TEXT_LIMIT = 4096;
+    private static final Map<String, Object> INTERACTIVE_PRINT = Map.of(
+            "nrepl.middleware.print/print", "nrepl.util.print/pprint",
+            "nrepl.middleware.print/options", Map.of("right-margin", 80L),
+            "nrepl.middleware.print/stream?", List.of(),
+            // The server can count UTF-16 units; leave room for UTF-8 and the bencode envelope.
+            "nrepl.middleware.print/quota", 1L << 20);
 
     private static final List<String> SIGNATURE_FIELDS = List.of("name", "ns", "member", "arglists-str", "forms-str");
     private static final int SIGNATURE_TEXT_LIMIT = 1024;
@@ -607,19 +614,28 @@ public final class NreplSession implements AutoCloseable {
     }
 
     public Request eval(Role role, Evaluation evaluation) {
-        return eval(role, evaluation, false);
+        return eval(role, evaluation, false, false);
     }
 
     public Request evalSource(Role role, Evaluation evaluation) {
-        return eval(role, evaluation, true);
+        return eval(role, evaluation, true, false);
     }
 
-    private Request eval(Role role, Evaluation evaluation, boolean automatic) {
+    Request evalInteractive(Evaluation evaluation) {
+        return eval(Role.USER, evaluation, false, true);
+    }
+
+    Request evalInteractiveSource(Evaluation evaluation) {
+        return eval(Role.USER, evaluation, true, true);
+    }
+
+    private Request eval(Role role, Evaluation evaluation, boolean automatic, boolean prettyPrint) {
         Map<String, Object> message = evalMessage(evaluation);
         // Tooling requests never inherit a namespace left by an earlier query or setup.
         if (role == Role.TOOLING)
             message.putIfAbsent("ns", "user");
-        return send(role, Operation.EVAL, message, false, automatic, cljsSource(evaluation.file()), false);
+        return send(role, Operation.EVAL, message, false, automatic, cljsSource(evaluation.file()), false,
+                null, -1, NOT_INSPECTION, prettyPrint);
     }
 
     private static Map<String, Object> evalMessage(Evaluation evaluation) {
@@ -636,21 +652,26 @@ public final class NreplSession implements AutoCloseable {
     }
 
     public Request loadFile(Role role, String source, String path, String name) {
-        return loadFile(role, source, path, name, false);
+        return loadFile(role, source, path, name, false, false);
     }
 
     public Request loadFileSource(Role role, String source, String path, String name) {
-        return loadFile(role, source, path, name, true);
+        return loadFile(role, source, path, name, true, false);
     }
 
-    private Request loadFile(Role role, String source, String path, String name, boolean automatic) {
+    Request loadFileInteractive(String source, String path, String name) {
+        return loadFile(Role.USER, source, path, name, true, true);
+    }
+
+    private Request loadFile(Role role, String source, String path, String name, boolean automatic, boolean prettyPrint) {
         Map<String, Object> message = message("load-file");
         message.put("file", Objects.requireNonNull(source));
         if (path != null)
             message.put("file-path", path);
         if (name != null)
             message.put("file-name", name);
-        return send(role, Operation.LOAD, message, false, automatic, cljsSource(path) || cljsSource(name), false);
+        return send(role, Operation.LOAD, message, false, automatic, cljsSource(path) || cljsSource(name), false,
+                null, -1, NOT_INSPECTION, prettyPrint);
     }
 
     private static boolean cljsSource(String filename) {
@@ -1372,6 +1393,13 @@ public final class NreplSession implements AutoCloseable {
      */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
             boolean automatic, boolean cljsSource, boolean setup, Peer target, long describeSeq, long inspection) {
+        return send(role, operation, message, internal, automatic, cljsSource, setup, target, describeSeq,
+                inspection, false);
+    }
+
+    private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
+            boolean automatic, boolean cljsSource, boolean setup, Peer target, long describeSeq, long inspection,
+            boolean prettyPrint) {
         Objects.requireNonNull(role);
         Pending item = new Pending(role, operation, message.containsKey("ns"), setup);
         item.inspector = inspection != NOT_INSPECTION;
@@ -1419,6 +1447,8 @@ public final class NreplSession implements AutoCloseable {
             if (failure == null) {
                 if (operation != Operation.CLONE)
                     message.put("session", peer.id);
+                if (prettyPrint && peer.dialect == Dialect.CLJ && peer.prettyPrinter && !peer.babashka)
+                    message.putAll(INTERACTIVE_PRINT);
                 raw = connection.request(message, response -> response(item, response));
                 if (raw.accepted()) {
                     sessionId = (String) message.get("session");
@@ -1682,8 +1712,13 @@ public final class NreplSession implements AutoCloseable {
                     item.control("ops", fields.get("ops"));
                     item.control("aux", fields.get("aux"));
                     item.control("versions", fields.get("versions"));
-                    if (fields.get("versions") instanceof Map<?, ?> versions && versions.containsKey("babashka"))
-                        peer.babashka = true;
+                    if (fields.get("versions") instanceof Map<?, ?> versions) {
+                        peer.babashka |= versions.containsKey("babashka");
+                        // nrepl.util.print/pprint is part of JVM nREPL starting at 0.8.
+                        if (versions.get("nrepl") instanceof Map<?, ?> nrepl
+                                && nrepl.get("major") instanceof Number major && nrepl.get("minor") instanceof Number minor)
+                            peer.prettyPrinter = major.longValue() > 0 || major.longValue() == 0 && minor.longValue() >= 8;
+                    }
                     if (fields.get("aux") instanceof Map<?, ?> aux && aux.get("current-ns") instanceof String current) {
                         observed = current;
                         persistent = observe(peer, item, current);
@@ -1798,6 +1833,9 @@ public final class NreplSession implements AutoCloseable {
             if (!item.internal()) {
                 if (value != null && !item.inspector)
                     emit(message, item.role, Kind.VALUE, value, false);
+                if (item.role == Role.USER && item.operation.runsCode() && !item.inspector
+                        && message.status().contains("nrepl.middleware.print/truncated"))
+                    emit(message, item.role, Kind.ERR, "[nREPL truncated the printed value]\n", false);
                 if (exception != null || message.status().contains("done") && item.error && item.exception == null)
                     emit(message, item.role, Kind.ERROR, exception == null ? "nREPL request failed" : exception, false);
                 if (needInput)

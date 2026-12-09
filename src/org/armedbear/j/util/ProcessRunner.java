@@ -205,27 +205,48 @@ public final class ProcessRunner {
 
     /** The program's path, from the PATH or j's own bin directory, or null. */
     public static String which(String program) {
+        return which(program, null, System.getenv("PATH"), true);
+    }
+
+    /** Whether the inherited PATH can launch a bare program from the given working directory. */
+    public static boolean existsOnPath(String program, Path directory) {
+        return existsOnPath(program, directory, System.getenv("PATH"));
+    }
+
+    static boolean existsOnPath(String program, Path directory, String path) {
+        return which(program, directory, path, false) != null;
+    }
+
+    private static String which(String program, Path directory, String path, boolean includeBundled) {
+        boolean windows = Platform.isPlatformWindows();
         List<Path> dirs = new ArrayList<>();
-        String path = System.getenv("PATH");
         if (path != null) {
-            for (String dir : path.split(java.io.File.pathSeparator)) {
-                dir = dir.strip();
-                if (dir.length() > 1 && dir.startsWith("\"") && dir.endsWith("\""))
-                    dir = dir.substring(1, dir.length() - 1);
+            for (String dir : path.split(java.io.File.pathSeparator, -1)) {
+                if (windows || directory == null) {
+                    dir = dir.strip();
+                    if (dir.length() > 1 && dir.startsWith("\"") && dir.endsWith("\""))
+                        dir = dir.substring(1, dir.length() - 1);
+                }
+                if (dir.isEmpty()) {
+                    if (directory != null && !windows)
+                        dirs.add(directory);
+                    continue;
+                }
                 try {
-                    if (!dir.isEmpty())
-                        dirs.add(Path.of(dir));
+                    Path entry = Path.of(dir);
+                    dirs.add(directory == null ? entry : directory.resolve(entry));
                 }
                 catch (InvalidPathException e) {
                     Log.debug(e);
                 }
             }
         }
-        for (File dir : Utilities.binDirectories())
-            dirs.add(Path.of(dir.canonicalPath()));
+        if (includeBundled)
+            for (File dir : Utilities.binDirectories())
+                dirs.add(Path.of(dir.canonicalPath()));
         // On Windows, program.exe before an extensionless shim beside it.
         List<String> names = new ArrayList<>();
-        if (Platform.isPlatformWindows()) {
+        if (windows) {
             String ext = System.getenv("PATHEXT");
             for (String e : (ext != null ? ext : ".EXE;.BAT;.CMD").split(";"))
                 names.add(program + e.toLowerCase(Locale.ROOT));

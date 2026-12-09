@@ -29,9 +29,8 @@ public final class MotionContext
     /**
      * True when this motion is an operator's argument rather than a move.
      *
-     * It changes how far the motion may reach: the caret cannot rest past the
-     * last character of a line, but an operator can certainly delete it, so
-     * {@code l} stops one place short of where {@code dl} does.
+     * It changes how far the motion may reach: {@code l} stays on the last
+     * character of a line, while {@code dl} can delete it.
      */
     public final boolean forOperator;
     /** The handler running this command, for the few that need it back. */
@@ -44,6 +43,9 @@ public final class MotionContext
      * w-with-operator clip has to tell them apart.
      */
     boolean clampedToBufferEnd;
+
+    /** The motion landed at a reader's half-open end, not on a character. */
+    boolean formEndBoundary;
 
     MotionContext(VimInputHandler handler, Editor editor, VimState state,
                   int count, boolean countGiven, VimCommand command,

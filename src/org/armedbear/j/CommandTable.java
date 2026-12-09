@@ -163,6 +163,7 @@ public class CommandTable {
 
             add("adjacentWindow", null, (e, s) -> WindowCommands.adjacentWindow(e, s));
             add("backspace", EditCommands::backspace);
+            add("forceBackspace", EditCommands::forceBackspace);
             add("backwardParagraph", e -> Paragraphs.backwardParagraph());
             add("backwardSection", e -> Paragraphs.backwardSection(), (e, s) -> Paragraphs.backwardSection(s));
             add("backwardSentence", e -> Sentences.backwardSentence());
@@ -191,6 +192,7 @@ public class CommandTable {
             add("cycleTabWidth", IndentCommands::cycleTabWidth);
             add("defaultMode", Editor::defaultMode);
             add("delete", EditCommands::delete);
+            add("forceDelete", EditCommands::forceDelete);
             add("deleteWordLeft", ClipboardCommands::deleteWordLeft);
             add("deleteWordRight", ClipboardCommands::deleteWordRight);
             add("dirBrowseFile", BufferCommands::dirBrowseFile);
@@ -535,6 +537,22 @@ public class CommandTable {
             add("archiveOpenFile", e -> ArchiveMode.archiveOpenFile());
             add("backwardSexp", SexpCommands::backwardSexp);
             add("backwardUpList", SexpCommands::backwardUpList);
+            add("slurpForward", SexpCommands::slurpForward);
+            add("slurpBackward", SexpCommands::slurpBackward);
+            add("barfForward", SexpCommands::barfForward);
+            add("barfBackward", SexpCommands::barfBackward);
+            add("raiseSexp", SexpCommands::raiseSexp);
+            add("spliceSexp", SexpCommands::spliceSexp);
+            add("spliceKillingForward", SexpCommands::spliceKillingForward);
+            add("spliceKillingBackward", SexpCommands::spliceKillingBackward);
+            add("splitSexp", SexpCommands::splitSexp);
+            add("joinSexp", SexpCommands::joinSexp);
+            add("wrapParens", SexpCommands::wrapParens);
+            add("wrapBrackets", SexpCommands::wrapBrackets);
+            add("wrapBraces", SexpCommands::wrapBraces);
+            add("wrapQuotes", SexpCommands::wrapQuotes);
+            add("structuralBackspace", SexpCommands::structuralBackspace);
+            add("structuralDelete", SexpCommands::structuralDelete);
             add("binaryMode", e -> BinaryMode.binaryMode());
             add("browseFileAtDot", e -> BrowseFile.browseFileAtDot());
             add("centerTag", e -> TagCommands.centerTag());

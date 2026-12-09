@@ -142,6 +142,10 @@ public interface InputHandler {
         return null;
     }
 
+    /** Set a selection from half-open endpoints in the handler's visual mode, or leave visual mode when anchor is null. */
+    default void restoreVisualSelection(Editor editor, Position anchor, Position caret) {
+    }
+
     /**
      * The spans of a line to paint as search matches, as offsets in pairs --
      * start, end, start, end -- or null for none. An empty span is painted
@@ -181,6 +185,9 @@ public interface InputHandler {
 
     /** Record an already-applied completion for the current insert session's replay. */
     default void recordCompletion(CompletionCommands.PrefixReplacement replacement) {}
+
+    /** Record an already-applied force deletion as a literal delete, not as a Backspace key. */
+    default void recordForceDeletion(Editor editor, boolean backward) {}
 
     /**
      * Called when the editor stops showing the buffer this handler has state

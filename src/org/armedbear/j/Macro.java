@@ -24,6 +24,7 @@ package org.armedbear.j;
 import static org.armedbear.j.Constants.*;
 
 import java.util.ArrayList;
+import java.util.Set;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.extension.ScriptFunction;
 
@@ -101,21 +102,77 @@ public final class Macro {
         return list.isEmpty();
     }
 
+    // These commands record the resolved action, not the key or prompt that invoked it.
+    private static final Set<String> SELF_RECORDING = Set.of("completeAtPoint", "forceBackspace", "forceDelete");
+
+    /** The Alt-X prompt entry awaiting the force deletion it runs, or null. */
+    private String promptEntry;
+
     public static synchronized void record(Editor editor, Object command) {
-        // Completion acceptance records the resolved edit; replay must not
-        // start another asynchronous query, including one later dismissed.
-        if (command instanceof String name && name.equalsIgnoreCase("completeAtPoint")
-                || command instanceof Command c && c.getName().equalsIgnoreCase("completeAtPoint"))
+        String name = commandName(command);
+        if (name != null && SELF_RECORDING.contains(name)) {
+            if (macro != null && macro.getEditor() == editor)
+                macro.promptEntry = null;
             return;
+        }
         if (command == "recordMacro" || command == "playbackMacro" || command == "startMacro" || command == "endMacro")
             return;
-        if (macro != null && macro.getEditor() == editor)
+        if (macro != null && macro.getEditor() == editor) {
             macro.record(command);
+            // An Alt-X prompt with no argument is still open: the command it runs is not
+            // recorded, so a force deletion it runs folds the prompt into itself.
+            macro.promptEntry = "executeCommand".equals(name) && argument(command) == null ? "executeCommand" : null;
+        }
+    }
+
+    static synchronized void recordForceDeletion(Editor editor, boolean backward) {
+        if (macro == null || macro.getEditor() != editor || editor.isRecordingScriptBinding())
+            return;
+        // Fold the prompt into the deletion only when it is the one running it: an open
+        // Alt-X prompt (nothing recorded since) or a binding that spells the command as an
+        // argument. An earlier, unrelated Alt-X step stays in the macro.
+        if (macro.promptEntry != null || macro.runsForceDeletion()) {
+            macro.list.removeLast();
+            macro.promptEntry = null;
+        }
+        macro.record(backward ? "forceBackspace" : "forceDelete");
+    }
+
+    /** Whether the last entry is an Alt-X binding that runs a force deletion. */
+    private boolean runsForceDeletion() {
+        if (list.isEmpty() || !(list.getLast() instanceof String binding))
+            return false;
+        String argument = argument(binding);
+        if (!"executeCommand".equals(commandName(binding)) || argument == null)
+            return false;
+        String runs = commandName(argument);
+        return "forceBackspace".equals(runs) || "forceDelete".equals(runs);
+    }
+
+    /** The argument a recorded binding carries, or null. */
+    private static String argument(Object command) {
+        if (!(command instanceof String string))
+            return null;
+        String[] parsed = Editor.parseCommand(string);
+        return parsed == null ? null : parsed[1];
+    }
+
+    /** The command a recorded binding runs, resolved as the editor resolves it, or null. */
+    private static String commandName(Object command) {
+        if (command instanceof Command c)
+            return c.getName();
+        if (!(command instanceof String string))
+            return null;
+        String[] parsed = Editor.parseCommand(string);
+        Command resolved = parsed == null ? null : CommandTable.getCommand(parsed[0]);
+        return resolved == null ? null : resolved.getName();
     }
 
     public static synchronized void record(Editor editor, char c) {
-        if (macro != null && macro.getEditor() == editor)
+        if (macro != null && macro.getEditor() == editor) {
             macro.record(c);
+            macro.promptEntry = null;
+        }
     }
 
     private synchronized void record(Object command) {
@@ -132,6 +189,8 @@ public final class Macro {
         buffer.withWriteLock(() -> {
             CompoundEdit compoundEdit = buffer.beginCompoundEdit();
             for (Object object : list) {
+                // As after each handled event, a delimiter an earlier action typed stops being provisional.
+                final long provisional = buffer.provisionalDelimiterRevision();
                 editor.setCurrentCommand(COMMAND_NOTHING);
                 if (object instanceof String string) {
                     editor.executeCommand(string);
@@ -143,6 +202,8 @@ public final class Macro {
                     replacement.apply(editor);
                 }
                 editor.setLastCommand(editor.getCurrentCommand());
+                if (provisional >= 0)
+                    buffer.clearProvisionalDelimiterAtRevision(provisional);
             }
             buffer.endCompoundEdit(compoundEdit);
         });

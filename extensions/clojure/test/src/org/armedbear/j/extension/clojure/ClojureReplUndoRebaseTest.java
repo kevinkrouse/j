@@ -105,8 +105,10 @@ public class ClojureReplUndoRebaseTest {
             Editor editor = h.editor();
             editor.setDot(repl.promptLine(), repl.promptOrigin());
             editor.insertString("(+ 1 2)");
+            editor.setDot(repl.promptLine(), repl.promptOrigin() + 6);
+            editor.moveCaretToDotCol();
             EditCommands.backspace(editor);
-            assertEquals("(+ 1 2", repl.currentInputSource());
+            assertEquals("(+ 1 )", repl.currentInputSource());
             repl.transcriptWrite("out\n");
             repl.undo();
             assertEquals("(+ 1 2)", repl.currentInputSource(),

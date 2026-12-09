@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>J User's Guide - Structural Editing</title>
+<LINK REL="stylesheet" HREF="j.css" TYPE="text/css">
+</head>
+<body>
+<a href="contents.html">Top</a>
+<hr>
+<h1>Structural Editing</h1>
+<hr>
+<p>
+Structural editing works in <a href="mode-clojure.html">Clojure</a>,
+<a href="mode-edn.html">EDN</a>, <a href="mode-lisp.html">Lisp</a>,
+<a href="mode-scheme.html">Scheme</a>, and the
+<a href="mode-clojure.html#repl">live code input of the Clojure REPL</a>.
+The REPL transcript, prompt and raw stdin are not editable code. Run a named
+command with <a href="commands.html#executeCommand">Alt X</a>, or
+<a href="keys.html">bind it to a key</a>.
+<p>
+In the examples, <code>|</code> marks the caret, not a character in the buffer.
+
+<h2><a name="motions">Moving by Form</a></h2>
+<p>
+A form can be a symbol, literal or collection. Reader prefixes move with
+what they modify. Datum comments are skipped in Clojure, EDN and Scheme.
+Commas are whitespace only in Clojure and EDN; in Lisp and Scheme they are
+unquote prefixes.
+<table cellpadding="4">
+<thead><tr><th>Before</th><th>Key</th><th>After</th></tr></thead>
+<tbody>
+<tr><td><code>|(f a) [b] :end</code></td><td>Ctrl Alt F or Vim <code>)</code></td><td><code>(f a)| [b] :end</code></td></tr>
+<tr><td><code>|(f a) [b] :end</code></td><td>Vim <code>2)</code></td><td><code>(f a) [b]| :end</code></td></tr>
+<tr><td><code>'(a b)| :end</code></td><td>Ctrl Alt B or Vim <code>(</code></td><td><code>|'(a b) :end</code></td></tr>
+<tr><td><code>(f |[a b])</code></td><td>Ctrl Alt D</td><td><code>(f [|a b])</code></td></tr>
+<tr><td><code>(f [a |b])</code></td><td>Ctrl Alt U</td><td><code>(f |[a b])</code></td></tr>
+</tbody>
+</table>
+<p>
+Ctrl Alt Space (<a href="commands.html#markSexp">markSexp</a>) selects through
+the end of the next form, including when Vim Visual mode is already active.
+In Vim Normal mode, <code>)</code> goes just past the form, even at the end
+of a line; <code>(</code> from there goes back to its start. In Visual mode, use
+<code>v)</code> from the start of a form or <code>v%</code> from its opening
+delimiter to select the whole form for a command such as
+<a href="commands.html#evalRegionLisp">evalRegionLisp</a>. Vim <code>%</code>
+still jumps to the matching delimiter, and bracket text objects such as
+<code>i[</code> still select within delimiters rather than moving by form.
+
+<h2><a name="edits">Changing Forms</a></h2>
+<p>
+Slurp pulls a sibling into a collection; barf pushes an edge form out.
+Raise keeps just the current form from its enclosing collection. Splice
+removes the enclosing delimiters. Its killing variants also drop the forms
+on one side of the caret and require a boundary between forms.
+<p>
+The commands use the current language's delimiters. In Lisp, use parentheses
+where the examples use brackets. Scheme also accepts bracketed lists.
+Maps and sets in the examples are Clojure and EDN forms.
+<table cellpadding="4">
+<thead><tr><th>Command</th><th>Before</th><th>Resulting text</th></tr></thead>
+<tbody>
+<tr><td><a href="commands.html#slurpForward">slurpForward</a></td><td><code>([a |b] c d)</code></td><td><code>([a b c] d)</code></td></tr>
+<tr><td><a href="commands.html#slurpBackward">slurpBackward</a></td><td><code>(a [b |c] d)</code></td><td><code>([a b c] d)</code></td></tr>
+<tr><td><a href="commands.html#barfForward">barfForward</a></td><td><code>([a |b c] d)</code></td><td><code>([a b] c d)</code></td></tr>
+<tr><td><a href="commands.html#barfBackward">barfBackward</a></td><td><code>(a [b c |d])</code></td><td><code>(a b [c d])</code></td></tr>
+<tr><td><a href="commands.html#raiseSexp">raiseSexp</a></td><td><code>([|a b] c)</code></td><td><code>(a c)</code></td></tr>
+<tr><td><a href="commands.html#spliceSexp">spliceSexp</a></td><td><code>(f [a |b c] d)</code></td><td><code>(f a b c d)</code></td></tr>
+<tr><td><a href="commands.html#spliceKillingForward">spliceKillingForward</a></td><td><code>(f [a| b c] d)</code></td><td><code>(f a d)</code></td></tr>
+<tr><td><a href="commands.html#spliceKillingBackward">spliceKillingBackward</a></td><td><code>(f [a |b c] d)</code></td><td><code>(f b c d)</code></td></tr>
+<tr><td><a href="commands.html#splitSexp">splitSexp</a></td><td><code>[a |b]</code></td><td><code>[a] [b]</code></td></tr>
+<tr><td><a href="commands.html#joinSexp">joinSexp</a></td><td><code>[a] |[b]</code></td><td><code>[a b]</code></td></tr>
+<tr><td><a href="commands.html#splitSexp">splitSexp</a></td><td><code>"left|right"</code></td><td><code>"left" "right"</code></td></tr>
+<tr><td><a href="commands.html#joinSexp">joinSexp</a></td><td><code>"left" |"right"</code></td><td><code>"leftright"</code></td></tr>
+<tr><td><a href="commands.html#wrapParens">wrapParens</a></td><td><code>[|a b]</code></td><td><code>[(a) b]</code></td></tr>
+<tr><td><a href="commands.html#wrapBrackets">wrapBrackets</a></td><td><code>(|a b)</code></td><td><code>([a] b)</code></td></tr>
+<tr><td><a href="commands.html#wrapBraces">wrapBraces</a></td><td>Select <code>:a 1</code></td><td><code>{:a 1}</code></td></tr>
+<tr><td><a href="commands.html#wrapQuotes">wrapQuotes</a></td><td>Select <code>(f "hi")</code></td><td><code>"(f \"hi\")"</code></td></tr>
+</tbody>
+</table>
+<p>
+Wrapping quotes around code preserves the source text as the contents of a
+string, including line breaks. For literal selections in Clojure, see
+<a href="mode-clojure.html#wrapping">Selection Wrapping</a>. Lisp supports
+parenthesis and quote wraps; Scheme adds bracket wraps. Neither treats
+braces as collections.
+<p>
+Split cannot cut an escape; join requires compatible forms and does not
+cross a comment. A transformation cannot strand a reader prefix, break a
+dotted list in Lisp or Scheme, or leave a Clojure or EDN map with an unpaired
+key. For example, <code>slurpForward</code> at <code>({:a |1} 2)</code> leaves
+the text alone. Each successful transformation undoes in one step.
+
+<h2><a name="deletion">Backspace, Delete, and Repairs</a></h2>
+<p>
+Backspace and Delete protect matched delimiters in balanced forms, including
+when a selection crosses one delimiter but not its partner. With the caret
+between the delimiters of an empty form, either key removes the whole form
+and its prefix, even with typed pairs off. In unbalanced code, the targeted
+delimiter can be removed alone. Backspace can also take back a just-typed
+single delimiter before the next command or caret move.
+<table cellpadding="4">
+<thead><tr><th>Before</th><th>Command</th><th>After</th></tr></thead>
+<tbody>
+<tr><td><code>[a|]</code></td><td>Delete</td><td><code>[a|]</code> (refused)</td></tr>
+<tr><td><code>(f #{|})</code></td><td>Backspace</td><td><code>(f |)</code></td></tr>
+<tr><td><code>(f (|)</code></td><td>Backspace</td><td><code>(f |)</code></td></tr>
+<tr><td><code>[a|]</code></td><td><a href="commands.html#forceDelete">forceDelete</a></td><td><code>[a|</code></td></tr>
+</tbody>
+</table>
+<p>
+<a href="commands.html#structuralBackspace">structuralBackspace</a> and
+<a href="commands.html#structuralDelete">structuralDelete</a> use the same
+policy as the ordinary keys. Vim normal/visual commands such as <code>x</code>,
+<code>d</code> and <code>c</code>, as well as cut, paste, kill commands and
+ordinary selection replacement, still edit text as before.
+<a href="commands.html#forceBackspace">forceBackspace</a> and
+<a href="commands.html#forceDelete">forceDelete</a> bypass delimiter and
+<a href="mode-clojure.html#character-deletion">character-literal</a> protection
+without bypassing read-only or protected input boundaries.
+<p>
+To turn off delimiter protection while keeping character-literal deletion,
+set <a href="preferences.html#strictStructuralEditing"><code>strictStructuralEditing</code></a>
+to false for the mode, for example <code>ClojureMode.strictStructuralEditing=false</code>.
+The other mode names are <code>EdnMode</code>, <code>LispMode</code>,
+<code>SchemeMode</code> and <code>ClojureReplMode</code>.
+</body>
+</html>

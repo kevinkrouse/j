@@ -126,6 +126,7 @@ public final class Property implements Comparable<Property> {
     public static final Property ELECTRIC_PAIRS_BALANCE = createProperty("electricPairs.balance", true);
     public static final Property ELECTRIC_PAIRS_DELETE_PAIRS = createProperty("electricPairs.deletePairs", true);
     public static final Property ELECTRIC_PAIRS_OPEN_LINE = createProperty("electricPairs.openLine", true);
+    public static final Property STRICT_STRUCTURAL_EDITING = createProperty("strictStructuralEditing", false);
     public static final Property EMULATE_BOLD = createProperty("emulateBold", false);
     public static final Property ENABLE_CACHE = createProperty("enableCache", false);
     public static final Property ENABLE_DRAG_TEXT = createProperty("enableDragText", true);

@@ -159,7 +159,7 @@ public final class Edn {
         return cache[form.formIndex()];
     }
 
-    private static Object atom(ClojureForms.Value value) {
+    static Object atom(ClojureForms.Value value) {
         ClojureToken token = value.token();
         if (token == null)
             throw reject(value, "empty value");
@@ -220,17 +220,25 @@ public final class Edn {
                     "namespaced-map prefix '" + namespace + "' over a non-map");
         Map<Object, Object> qualified = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : map.entrySet()) {
-            Object key = entry.getKey();
-            if (key instanceof Symbol symbol)
-                key = new Symbol(qualify(symbol.name(), namespace));
-            else if (key instanceof Keyword keyword)
-                key = new Keyword(qualify(keyword.name(), namespace));
+            Object key = qualifyMapKey(entry.getKey(), namespace);
             if (qualified.containsKey(key))
                 throw reject(prefix.start(), prefix.end(),
                         "namespaced-map key collision for '" + key + "'");
             qualified.put(key, entry.getValue());
         }
         return Collections.unmodifiableMap(qualified);
+    }
+
+    static Object qualifyMapKey(Object key, String namespace) {
+        if (key instanceof Symbol symbol) {
+            String name = qualify(symbol.name(), namespace);
+            return name == symbol.name() ? key : new Symbol(name);
+        }
+        if (key instanceof Keyword keyword) {
+            String name = qualify(keyword.name(), namespace);
+            return name == keyword.name() ? key : new Keyword(name);
+        }
+        return key;
     }
 
     private static String qualify(String name, String namespace) {

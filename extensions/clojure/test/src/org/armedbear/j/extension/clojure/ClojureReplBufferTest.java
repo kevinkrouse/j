@@ -522,6 +522,44 @@ public class ClojureReplBufferTest {
     }
 
     @Test
+    void forceDeleteAcrossTranscriptBoundaryRefused() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            Editor editor = h.editor();
+            editor.setDot(repl.promptLine(), 7);
+            editor.insertString("(+ 1 2)");
+            repl.transcriptWrite("out\n");
+            repl.renumber();
+            Line transcript = repl.getFirstLine();
+            Line input = repl.promptLine();
+            // A plain (non-Vim) selection from the protected transcript
+            // across the live prompt: force deletion refuses the whole span
+            // and must leave the selection itself intact for the user to fix.
+            editor.setMark(new Position(transcript, 0));
+            editor.setDot(input, input.length());
+            String before = text(repl);
+            editor.executeCommand("forceDelete");
+            assertEquals(before, text(repl), "crossing selection not deleted");
+            assertEquals(transcript, editor.getMarkLine(), "mark stays on the transcript");
+            assertEquals(0, editor.getMarkOffset());
+            assertEquals(input, editor.getDotLine(), "dot stays at the input end");
+            assertEquals(input.length(), editor.getDotOffset());
+            // Repeated invocation stays refused: the intact selection hits
+            // the same boundary check, so nothing is deleted a second time.
+            editor.executeCommand("forceDelete");
+            assertEquals(before, text(repl), "repeated force deletion still refused");
+            assertEquals(transcript, editor.getMarkLine(), "mark still intact after repeat");
+            assertEquals(0, editor.getMarkOffset());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
     void historyRecallWalksBackAndForth() {
         ClojureReplBuffer repl = newRepl();
         try {

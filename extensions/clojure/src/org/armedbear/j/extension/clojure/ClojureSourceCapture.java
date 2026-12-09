@@ -28,6 +28,7 @@ final class ClojureSourceCapture {
      * capture, in order, and is empty for other kinds.
      */
     record Captured(Buffer buffer, String source, String path, String filename, int line, int column,
+            int start, long textRevision,
             ClojureSourceNamespace.Declared namespace, List<ClojureSourceNamespace.Declared> declarations) {}
 
     record TestTarget(Buffer buffer, String path, String namespace, String var) {}
@@ -70,6 +71,7 @@ final class ClojureSourceCapture {
         String text;
         int caret;
         int anchor;
+        long textRevision;
         try {
             buffer.lockRead();
         } catch (InterruptedException interrupted) {
@@ -86,6 +88,7 @@ final class ClojureSourceCapture {
             if (kind == Kind.REGION && region == null)
                 throw new IllegalArgumentException("Select a contiguous source region first");
             text = buffer.getText();
+            textRevision = buffer.getTextRevision();
             caret = region == null ? buffer.getAbsoluteOffset(dot) : buffer.getAbsoluteOffset(region.getEnd());
             anchor = region == null ? caret : buffer.getAbsoluteOffset(region.getBegin());
         } finally {
@@ -123,7 +126,8 @@ final class ClojureSourceCapture {
             }
         }
         return new Captured(buffer, text.substring(start, end), file.canonicalPath(), file.getName(), line,
-                start - lineStart, ClojureSourceNamespace.find(index, kind == Kind.NAMESPACE ? caret : start).orElse(null),
+                start - lineStart, start, textRevision,
+                ClojureSourceNamespace.find(index, kind == Kind.NAMESPACE ? caret : start).orElse(null),
                 kind == Kind.FILE ? ClojureSourceNamespace.declarations(index) : List.of());
     }
 }

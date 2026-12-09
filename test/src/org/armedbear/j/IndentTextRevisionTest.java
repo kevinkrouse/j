@@ -12,7 +12,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.armedbear.j.mode.java.JavaMode;
+import org.armedbear.j.mode.lisp.LispMode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class IndentTextRevisionTest {
     @Test
@@ -55,6 +58,25 @@ public class IndentTextRevisionTest {
             finally {
                 h.close();
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"v%", "v%o"})
+    public void visualIndentIncludesAndKeepsTheClosingDelimiterSelected(String selection) {
+        String original = "(foo bar\n)\n(next)\n";
+        String indented = "(foo bar\n     )";
+        EditorHarness h = EditorHarness.create(original).mode(LispMode.getMode()).vim();
+        try {
+            h.buffer().setProperty(Property.USE_TABS, false);
+            h.keys(selection);
+            IndentCommands.indentRegion(h.editor());
+            h.assertText(indented + "\n(next)\n");
+            assertEquals(indented, Region.ofSelection(h.editor()).toString());
+            h.keys("<Esc>u");
+            h.assertText(original);
+        } finally {
+            h.close();
         }
     }
 }

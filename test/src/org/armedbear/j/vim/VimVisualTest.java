@@ -16,8 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import org.armedbear.j.ClipboardCommands;
+import org.armedbear.j.Editor;
 import org.armedbear.j.EditCommands;
 import org.armedbear.j.EditorHarness;
+import org.armedbear.j.Registers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +67,41 @@ public class VimVisualTest {
         assertNull(org.armedbear.j.Region.ofSelection(h.editor()), "a block is no one span of text");
         h.keys("<Esc>");
         assertNull(org.armedbear.j.Region.ofSelection(h.editor()));
+    }
+
+    // A named selection command gets exactly what visual shows, so a form
+    // ending at EOL copies whole: the caret's closing paren is in, the
+    // newline after it is not.
+    @Test
+    public void copyTakesTheVisibleSelection() {
+        vim("(defun f () 1)\n(next)\n(tail)\n").cursor(0, 0).keys("v%");
+        ClipboardCommands.copyRegion(h.editor());
+        assertEquals("(defun f () 1)", Editor.getKillRing().peek(),
+                "the copy ends on the caret's closing paren, not before it");
+        h.keys("<Esc>").cursor(1, 0).keys("V");
+        ClipboardCommands.copyAppend(h.editor());
+        assertEquals("(defun f () 1)(next)\n", Editor.getKillRing().peek(),
+                "append adds the whole visible line");
+    }
+
+    @Test
+    public void cutTakesTheVisibleSelectionAndGvRestoresIt() {
+        vim("abc\n").cursor(0, 0).keys("vl");
+        ClipboardCommands.killRegion(h.editor());
+        h.assertText("c\n");
+        assertEquals("ab", Editor.getKillRing().peek());
+        assertSame(VimMode.NORMAL, h.vimState().getMode());
+        h.keys("ugv");
+        h.assertText("abc\n");
+        assertEquals("ab", org.armedbear.j.Region.ofSelection(h.editor()).toString());
+    }
+
+    @Test
+    public void saveToRegisterTakesAReverseVisualMatch() {
+        String form = "(+ 1\n 2)";
+        vim(form + "\n(next)\n").cursor(1, 2).keys("v%");
+        Registers.saveToRegister("matched-form");
+        assertEquals(form, Registers.getText("matched-form"));
     }
 
     @Test

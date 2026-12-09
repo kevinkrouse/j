@@ -234,6 +234,17 @@ public class VimSectionMotionTest {
     }
 
     @Test
+    public void sentenceMotionKeepsWorkingOnAPairingOpaqueLine() {
+        // A disabled C block has no forms for the reader, so ( and ) traverse sentences.
+        tearDown();
+        h = EditorHarness.create().vim();
+        h.value("#if 0\nFoo bar. Baz qux.\n#endif").mode(org.armedbear.j.mode.c.CMode.getMode());
+        h.buffer().getFormatter().parseBuffer();
+        h.cursor(1, 0).keys(")");
+        h.assertCursorAt(1, 9);
+    }
+
+    @Test
     public void emptyLinesAndSectionsAreSentenceBoundaries() {
         assertEquals("1,0", caret("\n.a a \t!  ", 1, 2, "("));
         final String text = "One.\n\n\ntwo";

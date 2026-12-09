@@ -50,6 +50,7 @@ public final class SchemeMode extends AbstractMode implements Mode {
         keywords = new Keywords(this);
         setProperty(Property.INDENT_SIZE, 2);
         setProperty(Property.HIGHLIGHT_BRACKETS, true);
+        setProperty(Property.STRICT_STRUCTURAL_EDITING, true);
     }
 
     /** Made once, by the mode list, which assigns its id. */

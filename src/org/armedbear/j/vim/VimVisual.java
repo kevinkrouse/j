@@ -70,7 +70,7 @@ final class VimVisual
             return;
         state.rememberSelection(anchor.lineNumber(), anchor.getOffset(),
                                 head.lineNumber(), head.getOffset(),
-                                state.getMode());
+                                state.getMode(), state.formMotionStart(head) != head);
         final Position start = anchor.isBefore(head) ? anchor : head;
         final Position end = anchor.isBefore(head) ? head : anchor;
         state.getMarks().set('<', editor.getBuffer(), start);
@@ -124,6 +124,10 @@ final class VimVisual
         editor.setDot(headLine, Math.min(last.headOffset, headLine.length()));
         editor.moveCaretToDotCol();
         state.setMode(editor, last.mode);
+        final int head = editor.getDotOffset();
+        state.setVisualFormEnd(last.formEnd && head == last.headOffset && head < headLine.length()
+                               ? new Position(headLine, CodePoints.next(headLine, head))
+                               : null);
         state.selectionCrossedLines(editor, anchorLine, headLine);
     }
 

@@ -20,25 +20,23 @@
 package org.armedbear.j.mode.clojure;
 
 import java.util.Arrays;
-import java.util.List;
 import java.util.Optional;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
 import org.armedbear.j.LexicalContext;
 import org.armedbear.j.Line;
-import org.armedbear.j.LineSegment;
 import org.armedbear.j.LineSegmentList;
+import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 import org.armedbear.j.util.Utilities;
 
 /**
- * The REPL transcript formatter. It colors the live input with the Clojure
- * lexer and leaves the transcript as plain text.
+ * Colors live and submitted Clojure input and returned values, never
+ * arbitrary transcript text such as stdout, stderr, or raw stdin.
  *
  * <p>It never writes the physical {@link Line#flags()}: the command
  * interpreter owns those flags for its INPUT/OUTPUT/PROMPT contract. The
- * lexical state for a live input line comes from the buffer's source view,
- * which carries it across lines so a string or comment that spans lines is
- * recognized on every line it covers.
+ * buffer's live source view or the transcript's per-line style supplies
+ * the lexical state entering the line.
  */
 public final class ClojureReplFormatter extends Formatter {
     /** Format codes for the REPL's own format table. */
@@ -46,17 +44,22 @@ public final class ClojureReplFormatter extends Formatter {
             NUMBER = 5, CONSTANT = 6, DEFINITION = 7, ERROR = 8, READER = 9, CHARACTER = 10,
             PROMPT = 11, OUTPUT = 12;
 
-    private final org.armedbear.j.extension.clojure.ClojureReplBuffer repl;
+    private final ClojureReplBuffer repl;
 
-    public ClojureReplFormatter(org.armedbear.j.extension.clojure.ClojureReplBuffer buffer) {
+    public ClojureReplFormatter(ClojureReplBuffer buffer) {
         this.buffer = buffer;
         this.repl = buffer;
     }
 
+    /** The lexical state entering the line after this source or value line. */
+    public static int nextLineState(String source, int state) {
+        return ClojureLineScanner.nextLineState(source, state);
+    }
+
     @Override
     public boolean parseBuffer() {
-        // The source view is rebuilt by the buffer on every input change; the
-        // formatter never rewrites physical flags.
+        // The buffer retains the lexical state of known code and value lines;
+        // rendering never needs to rescan earlier transcript lines.
         return false;
     }
 
@@ -68,28 +71,29 @@ public final class ClojureReplFormatter extends Formatter {
             return segmentList;
         }
         String text = line.getText();
-        int sourceLine = repl.sourceLineIndexOf(line);
+        int sourceLine = editableCodeLine(line);
         if (sourceLine < 0) {
-            // Transcript: plain output.
-            addSegment(text, OUTPUT);
-            return segmentList;
+            var style = repl.transcriptStyle(line);
+            if (style == null)
+                addSegment(Utilities.detab(text, buffer.getTabWidth()), OUTPUT);
+            else
+                addCodeLine(text, style.state(), style.offset());
+        } else {
+            ClojureReplSourceView view = sourceLine == 0 ? null : repl.sourceView();
+            addCodeLine(text, view == null ? 0 : view.lineState(sourceLine),
+                    sourceLine == 0 ? repl.promptOrigin() : 0);
         }
-        if (sourceLine == 0) {
-            // The prompt line: the prompt prefix, then the first input line.
-            int origin = repl.promptOrigin();
-            if (origin > 0)
-                addSegment(text.substring(0, Math.min(origin, text.length())), PROMPT);
-            if (origin < text.length())
-                addStyled(text, 0, origin);
-            else if (origin == 0)
-                addSegment("", TEXT);
-            return segmentList;
-        }
-        // A continuation line: the whole line is source, entering with the
-        // state the source view carried to it.
-        int state = repl.sourceView() != null ? repl.sourceView().lineState(sourceLine) : 0;
-        addStyled(text, state, 0);
         return segmentList;
+    }
+
+    private void addCodeLine(String text, int state, int offset) {
+        int start = Math.min(offset, text.length());
+        if (start > 0)
+            addSegment(text, 0, start, PROMPT);
+        if (start < text.length())
+            addStyled(text, state, start);
+        else if (start == 0)
+            addSegment("", TEXT);
     }
 
     /**
@@ -135,16 +139,19 @@ public final class ClojureReplFormatter extends Formatter {
         };
     }
 
+    private int editableCodeLine(Line line) {
+        return repl.inputMode() == ClojureReplBuffer.InputMode.CODE ? repl.sourceLineIndexOf(line) : -1;
+    }
+
     /** Transcript lines and raw stdin are never code, for pairing and its balance scans alike. */
     @Override
     public boolean isPairingOpaqueLine(Line line) {
-        return repl.inputMode() != org.armedbear.j.extension.clojure.ClojureReplBuffer.InputMode.CODE
-                || repl.sourceLineIndexOf(line) < 0;
+        return editableCodeLine(line) < 0;
     }
 
     @Override
     public Optional<LexicalContext> lexicalContextAt(Line line, int offset) {
-        int sourceLine = repl.sourceLineIndexOf(line);
+        int sourceLine = editableCodeLine(line);
         if (sourceLine < 0)
             return Optional.of(LexicalContext.OPAQUE);
         String text = line.getText();
@@ -159,7 +166,7 @@ public final class ClojureReplFormatter extends Formatter {
     /** Indexed by physical offset, as the core's scans read it, with the prompt prefix OPAQUE. */
     @Override
     public Optional<LexicalContext[]> lexicalContexts(Line line, int end) {
-        int sourceLine = repl.sourceLineIndexOf(line);
+        int sourceLine = editableCodeLine(line);
         if (sourceLine < 0)
             return Optional.empty();
         String text = line.getText();

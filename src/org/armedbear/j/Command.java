@@ -83,15 +83,16 @@ public final class Command {
 
     /** Runs the command, with argument if it isn't null. False if it takes no such argument. */
     public boolean run(Editor editor, String argument) {
-        if (argument == null) {
-            if (run == null)
-                return false;
+        if (argument == null ? run == null : runWithArgument == null)
+            return false;
+        Buffer buffer = editor == null ? null : editor.getBuffer();
+        if (buffer != null && buffer.hasProvisionalDelimiter()
+                && !name.equals("backspace") && !name.equals("structuralBackspace"))
+            buffer.clearProvisionalDelimiter();
+        if (argument == null)
             run.accept(editor);
-        } else {
-            if (runWithArgument == null)
-                return false;
+        else
             runWithArgument.accept(editor, argument);
-        }
         return true;
     }
 

@@ -88,6 +88,24 @@ public final class Region {
                 : new Region(editor.getBuffer(), mark, editor.getDot());
     }
 
+    /** Set a selection from half-open endpoints, translating to Vim's inclusive caret if needed. */
+    public static void restore(Editor editor, Position anchor, Position caret) {
+        InputHandler input = editor.getInputHandler();
+        if (input != null && input.isVisualSelection())
+            input.restoreVisualSelection(editor, anchor, caret);
+        else {
+            editor.setMark(anchor);
+            editor.getDot().moveTo(caret);
+        }
+    }
+
+    /** Leave Visual mode and remember its selection before an authorized edit consumes it. */
+    public static void consumeVisualSelection(Editor editor) {
+        InputHandler input = editor.getInputHandler();
+        if (editor.getMark() != null && input != null && input.isVisualSelection())
+            input.restoreVisualSelection(editor, null, editor.getDot());
+    }
+
     /**
      * Whether editor has a selection that takes a line, as selectedLines:
      * a mark apart from the caret, not just over the break after a line's
@@ -136,8 +154,9 @@ public final class Region {
         return line.length() > 0 && offset == line.length();
     }
 
-    private static boolean isVisual(Editor editor) {
-        return editor.getInputHandler() != null && editor.getInputHandler().isVisualSelection();
+    static boolean isVisual(Editor editor) {
+        final InputHandler handler = editor.getInputHandler();
+        return handler != null && handler.isVisualSelection();
     }
 
     public final Buffer getBuffer() {

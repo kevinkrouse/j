@@ -281,26 +281,28 @@ public class CommandInterpreterBuffer extends Buffer {
     }
 
     protected void backspace() {
-        Position endOfOutput = getEndOfOutput();
-        if (endOfOutput == null)
-            return;
-        boolean ok = true;
         final Editor editor = Editor.currentEditor();
-        if (editor.getDotLine() == endOfOutput.getLine()) {
-            if (editor.getDotOffset() <= endOfOutput.getOffset())
-                ok = false;
-        } else {
-            String text = editor.getDotLine().getText();
-            if (promptRE != null) {
-                Matcher matcher = promptRE.matcher(text);
-                if (matcher.find()) {
-                    if (editor.getDotOffset() <= matcher.end())
-                        ok = false;
-                }
-            }
-        }
-        if (ok)
+        if (backspaceKeepsPrompt(editor))
             EditCommands.backspace(editor);
+    }
+
+    /**
+     * Whether Backspace at the caret leaves the prompt before the live input, and any in the
+     * transcript, intact. False with no end of output yet: there is no prompt to keep, and the
+     * shell's own Backspace refuses there too.
+     */
+    final boolean backspaceKeepsPrompt(Editor editor) {
+        final Position endOfOutput = getEndOfOutput();
+        if (endOfOutput == null)
+            return false;
+        if (editor.getDotLine() == endOfOutput.getLine())
+            return editor.getDotOffset() > endOfOutput.getOffset();
+        if (promptRE != null) {
+            final Matcher matcher = promptRE.matcher(editor.getDotLine().getText());
+            if (matcher.find() && editor.getDotOffset() <= matcher.end())
+                return false;
+        }
+        return true;
     }
 
     protected void previousInput() {

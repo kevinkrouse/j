@@ -67,8 +67,9 @@ public final class SystemSelection implements ClipboardOwner {
         try {
             if (clipboard != null) {
                 StringSelection ss = null;
-                if (editor.getMark() != null && !editor.isColumnSelection()) {
-                    primarySelection = new Region(editor).toString();
+                final Region region = Region.ofSelection(editor);
+                if (region != null) {
+                    primarySelection = region.toString();
                     ss = new StringSelection(primarySelection);
                 } else if (primarySelection != null) {
                     // We own the primary selection.

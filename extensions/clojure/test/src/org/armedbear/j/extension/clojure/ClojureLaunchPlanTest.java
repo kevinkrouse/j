@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class ClojureLaunchPlanTest {
@@ -114,6 +116,44 @@ class ClojureLaunchPlanTest {
         assertTrue(bare.contains("\"1.8.0\""), bare);
         preferences.put(ClojureLaunchPlan.PROFILE_PREFERENCE, "fancy");
         assertThrows(IllegalArgumentException.class, () -> choices(directory, null).plan("clj"));
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void nixFallbackPreservesCliArgumentsAndRespectsOverrides(@TempDir Path directory) throws Exception {
+        Files.writeString(directory.resolve("deps.edn"), "{}");
+        preferences.put(ClojureLaunchPlan.ALIASES_PREFERENCE, "dev test");
+        var nixOnly = ClojureLaunchPlan.discover(directory, preferences::get, null, "clj", null,
+                (program, cwd) -> program.equals("nix"));
+        List<String> direct = nixOnly.plan("clj").argv();
+        assertEquals("clojure", direct.getFirst(), "without a flake, Nix is not used");
+
+        Files.writeString(directory.resolve("flake.nix"), "{}");
+        var wrapped = nixOnly.plan("clj");
+        assertEquals(List.of("nix", "develop", "--command"), wrapped.argv().subList(0, 3));
+        assertEquals(direct, wrapped.argv().subList(3, wrapped.argv().size()), "keep the CIDER profile and aliases");
+        assertTrue(wrapped.display().contains("Command: nix develop --command clojure "), wrapped.display());
+        assertEquals(directory.toRealPath().resolve(".nrepl-port"), wrapped.portFile());
+
+        Path bin = Files.createDirectory(directory.resolve("bin"));
+        java.util.function.BiPredicate<String, Path> onProjectPath =
+                (program, cwd) -> Files.isRegularFile(cwd.resolve("bin").resolve(program));
+        Files.createFile(bin.resolve("nix"));
+        var nixOnPath = ClojureLaunchPlan.discover(directory, preferences::get, null, "clj", null, onProjectPath);
+        assertEquals(List.of("nix", "develop", "--command"), nixOnPath.plan("clj").argv().subList(0, 3),
+                "Nix on the project's relative PATH must wrap");
+        Files.createFile(bin.resolve("clojure"));
+        var installed = ClojureLaunchPlan.discover(directory, preferences::get, null, "clj", null, onProjectPath);
+        assertEquals(direct, installed.plan("clj").argv(), "keep a Clojure CLI on the project's relative PATH");
+        var neither = ClojureLaunchPlan.discover(directory, preferences::get, null, "clj", null,
+                (program, cwd) -> false);
+        assertEquals(direct, neither.plan("clj").argv(), "Nix must be available");
+
+        preferences.put(ClojureLaunchPlan.CLOJURE_PREFERENCE, "/custom/clojure");
+        assertEquals("/custom/clojure", nixOnly.plan("clj").argv().getFirst(), "keep the configured executable");
+        var command = ClojureLaunchPlan.discover(directory, preferences::get, null, "clj", "bin/start-repl",
+                (program, cwd) -> program.equals("nix"));
+        assertEquals(List.of("bin/start-repl"), command.plan(command.preferred()).argv(), "keep the project's own command");
     }
 
     @Test

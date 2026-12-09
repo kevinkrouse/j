@@ -105,6 +105,7 @@ public final class VimState {
         if (mode.isInsert() && !newMode.isInsert())
             endInsert(editor);
         mode = newMode;
+        visualFormEnd = null;
         caretShapeChanged(editor);
     }
 
@@ -583,13 +584,16 @@ public final class VimState {
         public final int headLine;
         public final int headOffset;
         public final VimMode mode;
+        /** Whether a form motion left the head standing for the reader position after its character. */
+        public final boolean formEnd;
 
-        Selection(int anchorLine, int anchorOffset, int headLine, int headOffset, VimMode mode) {
+        Selection(int anchorLine, int anchorOffset, int headLine, int headOffset, VimMode mode, boolean formEnd) {
             this.anchorLine = anchorLine;
             this.anchorOffset = anchorOffset;
             this.headLine = headLine;
             this.headOffset = headOffset;
             this.mode = mode;
+            this.formEnd = formEnd;
         }
     }
 
@@ -599,8 +603,9 @@ public final class VimState {
         return lastSelection;
     }
 
-    public void rememberSelection(int anchorLine, int anchorOffset, int headLine, int headOffset, VimMode mode) {
-        lastSelection = new Selection(anchorLine, anchorOffset, headLine, headOffset, mode);
+    public void rememberSelection(int anchorLine, int anchorOffset, int headLine, int headOffset, VimMode mode,
+                                  boolean formEnd) {
+        lastSelection = new Selection(anchorLine, anchorOffset, headLine, headOffset, mode, formEnd);
     }
 
     // ----------------------------------------------------------- marks
@@ -847,6 +852,22 @@ public final class VimState {
         desiredColumn = -1;
     }
 
+    // Visual ) shows its last included character. For ( and ) the reader
+    // still needs the position after that character.
+    private Position visualFormEnd;
+
+    void setVisualFormEnd(Position end) {
+        visualFormEnd = end;
+    }
+
+    Position formMotionStart(Position dot) {
+        if (visualFormEnd != null && dot.getLine() == visualFormEnd.getLine()
+                && dot.getOffset() < visualFormEnd.getOffset()
+                && CodePoints.next(dot.getLine(), dot.getOffset()) == visualFormEnd.getOffset())
+            return visualFormEnd;
+        return dot;
+    }
+
     // Where the caret was after the last key. Lines are a buffer's own, so
     // another buffer's caret never equals it.
     private Position caretLeft;
@@ -854,6 +875,8 @@ public final class VimState {
     /** Notes where the caret is after a key. */
     void caretLeft(Editor editor) {
         final Position dot = editor.getDot();
+        if (visualFormEnd != null && (dot == null || formMotionStart(dot) == dot))
+            visualFormEnd = null;
         caretLeft = dot == null ? null : new Position(dot);
     }
 
@@ -863,8 +886,10 @@ public final class VimState {
      */
     void forgetColumnIfMoved(Editor editor) {
         final Position dot = editor.getDot();
-        if (dot != null && !dot.equals(caretLeft))
+        if (dot != null && !dot.equals(caretLeft)) {
             clearDesiredColumn();
+            visualFormEnd = null;
+        }
     }
 
     /**
@@ -969,11 +994,9 @@ public final class VimState {
     /**
      * Puts the caret where normal mode allows it to be.
      *
-     * In normal mode the caret sits <em>on</em> a character, so it cannot rest
-     * past the last one; in insert mode it sits <em>between</em> characters, so
-     * it can. j's own {@code restrictCaret} already stops the caret going past
-     * the end of the line, which is the insert-mode rule -- normal mode needs
-     * one column less than that, and nothing in j expresses it.
+     * In normal mode the caret usually sits <em>on</em> a character, so it
+     * cannot rest past the last one. In insert mode the caret sits
+     * <em>between</em> characters, so it can always sit at the line end.
      */
     public void clampCaret(Editor editor) {
         if (!mode.isCommandMode())

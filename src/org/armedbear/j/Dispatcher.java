@@ -153,6 +153,8 @@ public final class Dispatcher implements KeyListener, MouseListener, MouseMotion
 
     private void dispatch(AWTEvent e) {
         lastEvent = e;
+        final Buffer beforeBuffer = editor.getBuffer();
+        final long revision = beforeBuffer == null ? -1 : beforeBuffer.provisionalDelimiterRevision();
 
         boolean handled = false;
 
@@ -178,9 +180,11 @@ public final class Dispatcher implements KeyListener, MouseListener, MouseMotion
                 break;
         }
 
-        if (handled)
+        if (handled) {
+            if (revision >= 0)
+                beforeBuffer.clearProvisionalDelimiterAtRevision(revision);
             eventHandled();
-        else
+        } else
             setLastEventMillis(System.currentTimeMillis());
         display.forgetCommand();
     }

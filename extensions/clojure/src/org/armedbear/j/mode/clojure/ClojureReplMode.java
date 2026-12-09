@@ -77,6 +77,7 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         // Enter between empty delimiters is an ordinary split unless the
         // REPL opts in on its own; the file mode's property does not apply.
         setProperty(Property.ELECTRIC_PAIRS_OPEN_LINE, false);
+        setProperty(Property.STRICT_STRUCTURAL_EDITING, true);
     }
 
     public static ClojureReplMode create(int id) {
@@ -116,20 +117,27 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         return true;
     }
 
-    // The REPL's code is Clojure source: it follows ClojureMode's settings.
+    // The REPL's code is Clojure source: it follows ClojureMode's settings, or the
+    // shared defaults when that mode is not registered (a bare test harness).
     @Override
     public boolean completesAsYouType() {
-        return ClojureMode.getMode().completesAsYouType();
+        ClojureMode mode = ClojureMode.getMode();
+        return mode == null ? supportsCompletions() && getBooleanProperty(Property.COMPLETE_AS_YOU_TYPE)
+                : mode.completesAsYouType();
     }
 
     @Override
     public int completeAsYouTypeDelay() {
-        return ClojureMode.getMode().completeAsYouTypeDelay();
+        ClojureMode mode = ClojureMode.getMode();
+        return mode == null ? Math.max(0, getIntegerProperty(Property.COMPLETE_AS_YOU_TYPE_DELAY))
+                : mode.completeAsYouTypeDelay();
     }
 
     @Override
     public boolean showsCompletionDocumentation() {
-        return ClojureMode.getMode().showsCompletionDocumentation();
+        ClojureMode mode = ClojureMode.getMode();
+        return mode == null ? getBooleanProperty(Property.COMPLETION_DOCUMENTATION)
+                : mode.showsCompletionDocumentation();
     }
 
     @Override
@@ -197,6 +205,16 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
         km.mapKey(java.awt.event.KeyEvent.VK_P, java.awt.event.KeyEvent.CTRL_MASK, "replPreviousInput");
         km.mapKey(java.awt.event.KeyEvent.VK_N, java.awt.event.KeyEvent.CTRL_MASK, "replNextInput");
         km.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK, "replEof");
+        km.mapKey(java.awt.event.KeyEvent.VK_F, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
+                "forwardSexp");
+        km.mapKey(java.awt.event.KeyEvent.VK_B, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
+                "backwardSexp");
+        km.mapKey(java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
+                "markSexp");
+        km.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
+                "downList");
+        km.mapKey(java.awt.event.KeyEvent.VK_U, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
+                "backwardUpList");
         km.mapKey(java.awt.event.KeyEvent.VK_C, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
                 "replInterrupt");
         km.mapKey(java.awt.event.KeyEvent.VK_ESCAPE, 0, "shellEscape");
@@ -315,29 +333,8 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
 
     @Override
     public StructuralEditing getStructuralEditing() {
-        return REPL_EDITING;
+        return ClojureStructuralEditing.INSTANCE;
     }
-
-    /** Character-safe deletion and wrapping on the live input; sexp motions stay file-only until Phase 2. */
-    private static final StructuralEditing REPL_EDITING = new StructuralEditing() {
-        @Override
-        public boolean supports(Operation operation) {
-            return switch (operation) {
-                case DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION -> true;
-                default -> false;
-            };
-        }
-
-        @Override
-        public boolean delete(Editor editor, boolean backward) {
-            return ClojureStructuralEditing.INSTANCE.delete(editor, backward);
-        }
-
-        @Override
-        public boolean wrapSelection(Editor editor, char opener, char closer) {
-            return ClojureStructuralEditing.INSTANCE.wrapSelection(editor, opener, closer);
-        }
-    };
 
     @Override
     public String getCommentStart() {

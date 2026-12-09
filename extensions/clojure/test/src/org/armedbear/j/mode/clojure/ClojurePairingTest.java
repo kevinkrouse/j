@@ -72,7 +72,7 @@ public class ClojurePairingTest {
         EditorHarness h = clojure("(f #{})").cursor(0, 5);
         try {
             h.keys("<BS>");
-            h.assertText("(f #)\n");
+            h.assertText("(f )\n");
             h.editor().executeCommand("undo");
             h.assertText("(f #{})\n");
         }

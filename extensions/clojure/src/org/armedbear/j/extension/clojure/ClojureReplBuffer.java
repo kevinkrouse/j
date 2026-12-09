@@ -20,6 +20,7 @@
 package org.armedbear.j.extension.clojure;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CommandInterpreterBuffer;
@@ -30,6 +31,7 @@ import org.armedbear.j.Line;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
 import org.armedbear.j.Region;
+import org.armedbear.j.mode.clojure.ClojureReplFormatter;
 import org.armedbear.j.mode.clojure.ClojureReplSourceView;
 
 /**
@@ -62,6 +64,12 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     private final String projectKey;
     /** Transcript line cap; output above the live input is trimmed past it. */
     private final int lineCap;
+    /** Lexical state for protected transcript lines that contain known Clojure. */
+    public record TranscriptStyle(int offset, int state) {}
+
+    private static final TranscriptStyle CODE_START = new TranscriptStyle(0, 0);
+    private final IdentityHashMap<Line, TranscriptStyle> transcriptStyles = new IdentityHashMap<>();
+
     private volatile InputMode inputMode = InputMode.CODE;
     private volatile boolean evaluating;
     /** The request id of the in-flight eval; DONE only finishes on a match. */
@@ -156,7 +164,7 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 org.armedbear.j.mode.clojure.ClojureReplMode.getMode();
         if (replMode != null)
             mode = replMode;
-        setFormatterFactory(() -> new org.armedbear.j.mode.clojure.ClojureReplFormatter(this));
+        setFormatterFactory(() -> new ClojureReplFormatter(this));
         // The mode and formatter are set here, not by Buffer.initialize(): a
         // fileless buffer would default to Plain Text there, clobbering the
         // REPL mode and its keymap (Enter would insert a newline instead of
@@ -307,6 +315,11 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         return promptOrigin;
     }
 
+    /** The style of a committed code or value line, or null for plain output. */
+    public TranscriptStyle transcriptStyle(Line line) {
+        return transcriptStyles.get(line);
+    }
+
     /**
      * The source line index (0-based) for a physical buffer line, or -1 when
      * the line is transcript (output, or above the live input). The prompt
@@ -418,7 +431,7 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 transcriptWrite(event.text());
                 break;
             case VALUE:
-                transcriptWrite(event.text() + "\n");
+                transcriptWrite(event.text(), true);
                 break;
             case ERROR:
                 transcriptWrite("ERROR: " + event.text() + "\n");
@@ -492,12 +505,12 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                     if (event.requestId().equals(sourceEvalId))
                         sourceEvalId = null;
                     evaluating = false;
-                    inputMode = InputMode.CODE;
                     // A raw-stdin prompt left open (interrupt or EOF during a
                     // read) must be retired before the code prompt shows, or
                     // it becomes the code prompt.
                     if (hasLiveInput())
                         commitInputAsTranscript();
+                    inputMode = InputMode.CODE;
                     showPrompt(currentNamespace);
                 }
                 break;
@@ -642,18 +655,17 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     public void sessionReplaced() {
         if (killed)
             return;
-        boolean rawPrompt = inputMode == InputMode.RAW_STDIN && hasLiveInput();
         pendingEvalId = null;
         sourceEvalId = null;
         evaluating = false;
+        if (inputMode == InputMode.RAW_STDIN && hasLiveInput())
+            commitInputAsTranscript();
         inputMode = InputMode.CODE;
         // The new session reports its own classification and namespace;
         // never carry the old session's dialect (or declaration) or
         // namespace across a reconnect.
         sessionDialect = null;
         currentNamespace = null;
-        if (rawPrompt)
-            commitInputAsTranscript();
         transcriptWrite("(reconnected)\n");
     }
 
@@ -844,10 +856,15 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
      * stay bounded however much an evaluation prints.
      */
     public void transcriptWrite(String text) {
+        transcriptWrite(text, false);
+    }
+
+    private void transcriptWrite(String text, boolean code) {
         if (text == null || text.isEmpty() || killed)
             return;
         withWriteLock(() -> {
-            if (promptLine == null) {
+            boolean live = promptLine != null;
+            if (!live && !code) {
                 appendTranscript(text);
                 if (needsRenumbering())
                     renumber();
@@ -863,25 +880,52 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             // compare against it, not the post-splice number. Renumber
             // first so the number is current, not a stale -1 from a line
             // created earlier in this event.
-            if (needsRenumbering())
+            if (live && needsRenumbering())
                 renumber();
-            int boundary = promptLine.lineNumber();
-            // Splice whole lines above the prompt. The prompt line's own text
-            // is never touched, so the promptLine reference keeps naming the
-            // prompt and the live input stays intact below it.
-            spliceLinesBefore(promptLine, lines);
+            int boundary = live ? promptLine.lineNumber() : 0;
+            // Insert before the live prompt or the empty transcript tail;
+            // neither the anchor's text nor its identity changes.
+            Line anchor = live ? promptLine : transcriptTail();
+            Line first = spliceLinesBefore(anchor, lines);
+            if (code)
+                styleTranscriptLines(first, anchor, 0);
             if (needsRenumbering())
                 renumber();
             // The splice moved the prompt (and the input) down by the number
             // of lines added; the records still name the pre-splice index,
             // so shift those at or below `boundary`.
-            rebaseUndoOrDiscard(boundary, lines.size());
+            if (live)
+                rebaseUndoOrDiscard(boundary, lines.size());
             trimTranscriptToCap();
             // The input text did not change, so the source view is rebuilt
             // only to refresh its revision stamp.
-            rebuildSourceView();
+            if (live)
+                rebuildSourceView();
             scrollToEnd();
         });
+    }
+
+    /** A returned value starts on its own line, even after a partial stdout write. */
+    private Line transcriptTail() {
+        if (getFirstLine() == null)
+            appendLine("");
+        if (transcriptEnd == null)
+            transcriptEnd = getEnd();
+        if (transcriptEnd.getOffset() != 0)
+            insertLineSeparator(transcriptEnd);
+        return transcriptEnd.getLine();
+    }
+
+    private void styleTranscriptLines(Line first, Line after, int offset) {
+        int state = 0;
+        for (Line line = first; line != after; line = line.next()) {
+            transcriptStyles.put(line, offset == 0 && state == 0 ? CODE_START : new TranscriptStyle(offset, state));
+            if (line.next() != after) {
+                String text = line.getText();
+                state = ClojureReplFormatter.nextLineState(offset == 0 ? text : text.substring(offset), state);
+            }
+            offset = 0;
+        }
     }
 
     /**
@@ -902,12 +946,11 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             if (display.getHeight() == 0)
                 continue; // Not realized yet.
             Line top = display.topFor(last);
-            if (top != display.getTopLine()) {
+            if (top != display.getTopLine())
                 display.setTopLine(top);
-                ed.setUpdateFlag(org.armedbear.j.Constants.REPAINT);
-                ed.repaintDisplay();
-                ed.updateScrollBars();
-            }
+            // An unfocused view needs the new text painted even if it already fits.
+            ed.repaintDisplay();
+            ed.updateScrollBars();
         }
     }
 
@@ -977,6 +1020,14 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             if (region.adjustMarker(current.getMark()))
                 current.setMark(null);
         }
+        if (!transcriptStyles.isEmpty()) {
+            // deleteLines keeps the physical first line but gives it endLine's text.
+            TranscriptStyle kept = transcriptStyles.remove(endLine);
+            for (Line line = getFirstLine(); line != endLine; line = line.next())
+                transcriptStyles.remove(line);
+            if (kept != null)
+                transcriptStyles.put(getFirstLine(), kept);
+        }
         region.deleteLines();
     }
 
@@ -1005,7 +1056,7 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
     }
 
     /** Insert whole new lines immediately before {@code anchor}, leaving it untouched. */
-    private void spliceLinesBefore(Line anchor, List<String> lines) {
+    private Line spliceLinesBefore(Line anchor, List<String> lines) {
         Line prev = anchor.previous();
         Line first = null;
         Line last = null;
@@ -1020,8 +1071,6 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             }
             last = l;
         }
-        if (first == null)
-            return;
         first.setPrevious(prev);
         if (prev != null)
             prev.setNext(first);
@@ -1031,6 +1080,7 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
         anchor.setPrevious(last);
         needsRenumbering(true);
         modified();
+        return first;
     }
 
     /** Append text at the end of the buffer as transcript (no live input). */
@@ -1068,6 +1118,12 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
             promptLine.setFlags(org.armedbear.j.Constants.STATE_INPUT);
             for (Line line = promptLine.next(); line != null; line = line.next())
                 line.setFlags(org.armedbear.j.Constants.STATE_INPUT);
+            if (inputMode == InputMode.CODE) {
+                // An empty trailing line remains the append target, not a code line.
+                Line last = lastLine();
+                styleTranscriptLines(promptLine, last.length() == 0 ? last : null,
+                        Math.min(promptOrigin, promptText.length()));
+            }
             // Terminate the last input line so output appended while there is
             // no live input starts on its own line, not glued to the input.
             ensureNewLineAtEnd();

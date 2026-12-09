@@ -857,6 +857,32 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         repaintChangedLines();
     }
 
+    private record RegionFlash(Buffer buffer, long revision, int firstLine, int firstOffset,
+            int lastLine, int lastOffset) {}
+
+    private RegionFlash regionFlash;
+    private Timer regionFlashTimer;
+    private int[] regionFlashSpan;
+
+    /** On the EDT, briefly color the half-open range in this view without selecting it. */
+    public void flashRegion(Position begin, Position end) {
+        Buffer buffer = editor.getBuffer();
+        if (buffer.needsRenumbering())
+            buffer.renumber();
+        regionFlash = new RegionFlash(buffer, buffer.getTextRevision(), begin.getLine().lineNumber(),
+                begin.getOffset(), end.getLine().lineNumber(), end.getOffset());
+        if (regionFlashTimer == null) {
+            regionFlashSpan = new int[2];
+            regionFlashTimer = new Timer(300, event -> {
+                regionFlash = null;
+                editor.repaintDisplay();
+            });
+            regionFlashTimer.setRepeats(false);
+        }
+        regionFlashTimer.restart();
+        editor.repaintDisplay();
+    }
+
     /** The delimiter highlightMatchingBracket highlights, or null. */
     Position getMatchingBracketPosition() {
         return posMatch != null ? posMatch.pos() : null;
@@ -3529,14 +3555,7 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         return null;
     }
 
-    /**
-     * The selection to paint, or null when there is none.
-     *
-     * Ordinarily that is mark to dot. A linewise selection is painted from the
-     * start of its first line to the start of the line after its last, so that
-     * the whole of both end lines is covered however far along them the caret
-     * is.
-     */
+    /** Whether the selection paints whole lines, even at the end of the buffer. */
     private boolean isLinewiseSelection() {
         final InputHandler handler = editor.getInputHandler();
         return handler != null && handler.isLinewiseSelection();
@@ -3544,11 +3563,14 @@ public final class Display extends JComponent implements ActionListener, FocusLi
 
     private Region selectionRegion() {
         final Position mark = editor.getMark();
-        if (mark == null)
-            return null;
         final Position dot = editor.getDot();
-        if (dot == null || !isLinewiseSelection())
-            return new Region(editor);
+        if (mark == null || dot == null)
+            return null;
+        if (!isLinewiseSelection()) {
+            final Region selection = Region.ofSelection(editor);
+            // Rectangular selections are painted separately by handleSelection.
+            return selection != null ? selection : new Region(editor);
+        }
         final boolean markFirst = mark.isBefore(dot);
         final Line first = markFirst ? mark.getLine() : dot.getLine();
         final Line last = markFirst ? dot.getLine() : mark.getLine();
@@ -3667,6 +3689,20 @@ public final class Display extends JComponent implements ActionListener, FocusLi
         final int[] spans = formatter.getSpans(line);
         if (spans != null && spans.length > 0)
             fillSpans(line, spans, formatter.getSpanColor(line), g2d, y);
+        RegionFlash flash = regionFlash;
+        if (flash == null || flash.buffer() != editor.getBuffer()
+                || flash.revision() != flash.buffer().getTextRevision())
+            return;
+        int row = line.lineNumber();
+        if (row < flash.firstLine() || row > flash.lastLine())
+            return;
+        int start = row == flash.firstLine() ? flash.firstOffset() : 0;
+        int end = row == flash.lastLine() ? flash.lastOffset() : line.length() + 1;
+        if (start < end) {
+            regionFlashSpan[0] = start;
+            regionFlashSpan[1] = end;
+            fillSpans(line, regionFlashSpan, formatter.getCurrentSearchMatchBackgroundColor(), g2d, y);
+        }
     }
 
     /**

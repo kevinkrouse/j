@@ -123,6 +123,7 @@ public class ClojureReplPairingTest {
             // Raw text is no reader input: insertParentheses wraps it plainly, never refused.
             h.editor().setMark(new Position(repl.promptLine(), repl.promptOrigin()));
             h.editor().executeCommand("insertParentheses");
+            h.editor().executeCommand("wrapParens");
             assertEquals("((\"[)", repl.promptLine().getText().substring(repl.promptOrigin()));
         } finally {
             h.close();
@@ -155,9 +156,63 @@ public class ClojureReplPairingTest {
             h.keys("(#{");
             assertEquals("(#{})", repl.currentInputSource());
             h.keys("<BS>");
-            assertEquals("(#)", repl.currentInputSource());
+            assertEquals("()", repl.currentInputSource());
             h.keys("<C-z>");
             assertEquals("(#{})", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void structuralEditsUndoInsideThePromptAndNeverTouchProtectedText() {
+        EditorHarness h = EditorHarness.create();
+        ClojureReplBuffer repl = show(h);
+        try {
+            repl.transcriptWrite("opaque [transcript)\n");
+            Editor editor = h.editor();
+            input(editor, repl, "[a] b", 1);
+            editor.executeCommand("slurpForward");
+            assertEquals("[a b]", repl.currentInputSource());
+            editor.executeCommand("undo");
+            assertEquals("[a] b", repl.currentInputSource());
+            int origin = repl.promptOrigin();
+            editor.setMark(new Position(repl.getFirstLine(), 0));
+            editor.executeCommand("wrapParens");
+            editor.executeCommand("structuralBackspace");
+            editor.executeCommand("forceDelete");
+            assertEquals("[a] b", repl.currentInputSource());
+            editor.setMark(null);
+            editor.setDot(repl.promptLine(), origin);
+            editor.moveCaretToDotCol();
+            editor.executeCommand("forceBackspace");
+            assertEquals("opaque [transcript)", repl.getFirstLine().getText());
+            assertEquals("[a] b", repl.currentInputSource());
+            h.keys("<Del>");
+            assertEquals("[a] b", repl.currentInputSource());
+            editor.executeCommand("forceDelete");
+            assertEquals("a] b", repl.currentInputSource());
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
+    void vimLinewiseStructuralDeletionDoesNotFallBackToTheRawPromptSelection() {
+        EditorHarness h = EditorHarness.create();
+        ClojureReplBuffer repl = show(h, "user", true);
+        try {
+            Editor editor = h.editor();
+            input(editor, repl, "[a] b", 1);
+            h.keys("V");
+            editor.setDot(repl.promptLine(), repl.promptOrigin() + 2);
+            editor.moveCaretToDotCol();
+            editor.executeCommand("structuralBackspace");
+            editor.executeCommand("structuralDelete");
+            assertEquals("[a] b", repl.currentInputSource());
+            assertTrue(editor.getMark() != null, "the refused linewise selection remains active");
         } finally {
             h.close();
             repl.dispose();
