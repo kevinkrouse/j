@@ -3518,10 +3518,13 @@ features.
     pairs and comments its line-comment syntax. Strings and block comments
     are never changed.
 - **Wrapping**: `wrapParens`, `wrapBrackets` and `wrapBraces` take an
-  optional argument list. `form` wraps the enclosing form instead of the
-  element or selection, `tail` leaves the caret before the new closer
-  instead of after the opener, and `insert` enters insert mode. At the head,
-  a space follows the opener when an element follows.
+  optional argument of space-separated words. `form` wraps the enclosing
+  form instead of the element or selection, and `tail` leaves the caret
+  before the new closer instead of after the opener. `insert` readies the
+  caret for typing: at the head, a space follows the opener when an element
+  follows. A Vim row's `thenInsert` flag, a new core row argument, enters
+  insert mode after its command succeeds and makes `.` repeat the command
+  with the typed text.
   - `<LocalLeader>i` and `<LocalLeader>I` wrap the enclosing form in `()`
     with the caret at the head or tail: on `b` in `(a b c)`, `\i` gives
     `(| (a b c))` and `\I` gives `((a b c)|)`.
@@ -3532,8 +3535,8 @@ features.
     gives `(a (b|) c)`.
   - `<LocalLeader>e[`, `<LocalLeader>e]`, `<LocalLeader>e{` and
     `<LocalLeader>e}` wrap the element in `[]` or `{}`.
-  - All of them enter insert mode. A mode whose reader lacks the
-    delimiters refuses them, as the commands do.
+  - All of them pass `insert` and enter insert mode. A mode whose reader
+    lacks the delimiters refuses them, as the commands do.
 - **Text objects**:
   - `if` and `af` take the enclosing form without or with its delimiters,
     never its surrounding whitespace: `if` on `c` of `(a (b c) d)` selects

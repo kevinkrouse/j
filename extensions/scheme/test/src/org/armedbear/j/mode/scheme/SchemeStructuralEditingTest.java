@@ -139,7 +139,7 @@ public class SchemeStructuralEditingTest {
             h.editor().executeCommand("undo");
             h.assertText("{}\n");
             h.text("(#\\()").cursor(0, 4).keys("<Enter>");
-            h.assertText("(#\\(\n)\n");
+            h.assertText("(#\\(\n )\n");
             h.editor().executeCommand("undo");
             h.assertText("(#\\()\n");
             h.keys("<BS>");

@@ -16,6 +16,7 @@ import java.util.Map;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Editor;
+import org.armedbear.j.IndentCommands;
 import org.armedbear.j.Line;
 import org.armedbear.j.Lines;
 import org.armedbear.j.Position;
@@ -53,6 +54,7 @@ public final class VimOperators {
         register("yank", VimOperators::yank);
         register("changeCase", VimOperators::changeCase);
         register("indent", VimOperators::indent);
+        register("reindent", VimOperators::reindent);
     }
 
     /**
@@ -160,6 +162,62 @@ public final class VimOperators {
         final Line first = range.start.getLine();
         editor.setDot(first, VimMotions.firstNonBlank(first));
         editor.moveCaretToDotCol();
+        ctx.state.clampCaret(editor);
+    }
+
+    /** Vim's default 'report': more lines changed than this get a message. */
+    private static final int REPORT = 2;
+
+    /**
+     * =: reindents the lines through the mode's formatter, as j's indentRegion
+     * does, with its whitespace and comment preferences. From a selection in a
+     * mode with reader forms, the elements it takes part of are taken whole
+     * first, as vim-sexp's Visual = does.
+     *
+     * Vim leaves the caret on the first non-blank of the first line; == and =-
+     * over forms (keepCaret) leave it on its character, as vim-sexp's do.
+     */
+    private static void reindent(MotionContext ctx, VimRange range) {
+        final Editor editor = ctx.editor;
+        final Buffer buffer = editor.getBuffer();
+        if (!editor.getMode().canIndent())
+            return;
+        VimRange lines = range;
+        if (ctx.state.hasOperatorStart() && range.block == null) {
+            final VimRange whole = VimStructure.wholeElements(editor, range);
+            if (whole != null)
+                lines = whole;
+        }
+        final Line first = lines.start.getLine();
+        final int column = markColumn(editor, range);
+        final Position caret = new Position(editor.getDot());
+        final Line last;
+        final CompoundEdit edit = buffer.beginCompoundEdit();
+        try {
+            recordStart(ctx, operatorStart(ctx, range));
+            last = IndentCommands.indentLines(editor, first, lines.lastLine(), caret, false);
+        }
+        finally {
+            buffer.endCompoundEdit(edit);
+        }
+        if (last == null)
+            return;
+        ctx.state.getMarks()
+            .noteChange(
+                buffer,
+                new Position(first, Math.min(column, first.length())),
+                new Position(last, last.length()),
+                new Position(first, 0)
+            );
+        if (!ctx.arg("keepCaret")) {
+            editor.setDot(first, VimMotions.firstNonBlank(first));
+            editor.moveCaretToDotCol();
+        }
+        int count = 1;
+        for (Line line = first; line != last && line != null; line = line.next())
+            ++count;
+        if (count > REPORT)
+            editor.status(count + " lines indented");
         ctx.state.clampCaret(editor);
     }
 

@@ -109,6 +109,11 @@ public final class VimActions {
             "swapLastSelection",
             ctx -> VimVisual.swapWithLast(ctx.editor, ctx.state)
         );
+        // =- in modes with reader forms: the top-level form, the caret staying put.
+        register(
+            "indentForms",
+            ctx -> ctx.handler.indentForms(ctx.editor, ctx.count, ctx.arg("top"))
+        );
     }
 
     /**

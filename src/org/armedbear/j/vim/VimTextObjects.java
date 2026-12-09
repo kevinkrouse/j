@@ -59,6 +59,11 @@ public final class VimTextObjects {
         register("quote", VimTextObjects::quote);
         register("bracket", VimTextObjects::bracket);
         register("paragraph", VimTextObjects::paragraph);
+        register("form", VimStructure::form);
+        register("topLevelForm", VimStructure::topLevelForm);
+        register("string", VimStructure::string);
+        register("element", VimStructure::element);
+        register("adjacentElement", VimStructure::adjacentElement);
     }
 
     // --------------------------------------------------------------- word

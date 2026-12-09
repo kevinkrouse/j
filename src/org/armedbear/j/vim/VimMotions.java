@@ -86,6 +86,8 @@ public final class VimMotions {
         register("moveToMatchingBracket", VimMotions::moveToMatchingBracket);
         register("repeatSearch", VimMotions::repeatSearch);
         register("searchWordAtDot", VimMotions::searchWordAtDot);
+        register("moveByElements", VimStructure::moveByElements);
+        register("moveByTopLevelForms", VimStructure::moveByTopLevelForms);
     }
 
     // ------------------------------------------------------------ motions
@@ -201,7 +203,7 @@ public final class VimMotions {
     }
 
     /** w W b B e E ge gE -- one implementation, four arguments. */
-    private static Position moveByWords(MotionContext ctx, Position from) {
+    static Position moveByWords(MotionContext ctx, Position from) {
         final Mode mode = ctx.editor.getBuffer().getMode();
         final boolean forward = ctx.arg("forward");
         final boolean wordEnd = ctx.arg("wordEnd");
@@ -324,7 +326,7 @@ public final class VimMotions {
      * '}'. Without an operator the caret goes to the first non-blank; with
      * one, d]] stops at a '}' too and takes it.
      */
-    private static Position moveBySection(MotionContext ctx, Position from) {
+    static Position moveBySection(MotionContext ctx, Position from) {
         final boolean forward = ctx.arg("forward");
         if (!ctx.forOperator && !ctx.arg("end") && ctx.editor.getMode().sectionFrom(from.getLine(), forward) != null) {
             // The mode's own headings, as a status buffer's.

@@ -72,7 +72,7 @@ commands, counts, registers, marks and the dot command:
 <dd><code>h j k l 0 ^ $ w W b B e E ge gE gg G | f F t T ; , { } ( ) ]] [[ ][ [] % [( ]) [{ ]} H M L</code>
     and the arrow keys</dd>
 <dt><b>operators</b></dt>
-<dd><code>d c y &gt; &lt; gu gU g~</code>, doubled for whole lines
+<dd><code>d c y &gt; &lt; = gu gU g~</code>, doubled for whole lines
     (<code>dd</code>, <code>cc</code>, <code>yy</code>)</dd>
 <dt><b>changes</b></dt>
 <dd><code>x X D C s S r J gJ ~ p P</code>, and <code>Ctrl A</code> /
@@ -295,7 +295,10 @@ is a binding:
 column, as <code>x</code> stands for <code>dl</code>), <code>command</code> (one of <a href="commands.html">j's own
 commands</a>, by name) or <code>idle</code> (the key does nothing). <b>args</b>
 are comma separated, either <code>name=value</code> or a bare <code>name</code>
-meaning true, or <code>-</code> for none.
+meaning true, or <code>-</code> for none. A <code>command</code> row may pass
+its command one argument with <code>param=...</code>, and the flag
+<code>thenInsert</code> enters insert mode after the command runs, so that
+<code>.</code> repeats the command with the text you then type.
 <p>
 To replace the whole table, copy it and set:
 <pre>
@@ -304,11 +307,15 @@ To replace the whole table, copy it and set:
 <p>
 A language mode may add a table of its own for its buffers, as vim's
 filetype plugins add buffer-local mappings: <a href="mode-clojure.html#keys">Clojure
-mode</a> has Conjure's. Its keys are tried before the table above. A
-complete mode binding wins, and keys that start nothing in the mode's table
-are the table above's, so the two can share a prefix. A mode's keys may use
-<code>&lt;localleader&gt;</code>, vim's backslash unless your vimrc sets
-<code>let maplocalleader</code>.
+mode</a> has Conjure's. Modes with reader forms (Clojure, EDN, Lisp, Scheme
+and their REPLs) also get j's structural bindings, after vim-sexp; see
+<a href="structural-editing.html">structural editing</a> and the
+<a href="preferences.html#vimSexpMappings">vimSexpMappings</a> preference.
+These keys are tried before the table above, and a mode's own table before
+the structural one. A complete mode binding wins, and keys that start
+nothing in the mode's table are the table above's, so the two can share a
+prefix. A mode's keys may use <code>&lt;localleader&gt;</code>, vim's
+backslash unless your vimrc sets <code>let maplocalleader</code>.
 
 <h3>Your vimrc</h3>
 <p>

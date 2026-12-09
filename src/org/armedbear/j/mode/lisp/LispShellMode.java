@@ -107,7 +107,7 @@ public final class LispShellMode extends LispMode implements Mode {
         km.mapKey(KeyEvent.VK_F9, CTRL_MASK, "recompile");
         km.mapKey(KeyEvent.VK_F1, ALT_MASK, "hyperspec");
         km.mapKey(KeyEvent.VK_M, CTRL_MASK, "lispFindMatchingChar");
-        km.mapKey(KeyEvent.VK_M, CTRL_MASK | SHIFT_MASK, "lispSelectSyntax");
+        km.mapKey(KeyEvent.VK_M, CTRL_MASK | SHIFT_MASK, "expandSelection");
         km.mapKey(KeyEvent.VK_D, CTRL_MASK | ALT_MASK, "describe");
         km.mapKey(VK_MOUSE_2, 0, "mouseCopyToInput");
     }

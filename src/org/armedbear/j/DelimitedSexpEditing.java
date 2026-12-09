@@ -95,19 +95,134 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
     }
 
     @Override
-    public final boolean supports(Operation operation) {
+    public boolean supports(Operation operation) {
         return switch (operation) {
             case WRAP_BRACKETS -> bracketCollections();
             case WRAP_BRACES -> false;
+            case ELEMENTS -> true;
             case FORWARD_SEXP, BACKWARD_SEXP, MARK_SEXP, DOWN_LIST, BACKWARD_UP_LIST, CONTAINING_FORM,
                     DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION, SLURP_FORWARD, SLURP_BACKWARD,
                     BARF_FORWARD, BARF_BACKWARD, RAISE_SEXP, SPLICE_SEXP, SPLICE_KILLING_FORWARD,
-                    SPLICE_KILLING_BACKWARD, SPLIT_SEXP, JOIN_SEXP, WRAP_PARENS, WRAP_QUOTES -> true;
+                    SPLICE_KILLING_BACKWARD, SPLIT_SEXP, JOIN_SEXP, WRAP_PARENS, WRAP_QUOTES,
+                    DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD, INSERT_AT_HEAD, INSERT_AT_TAIL -> true;
         };
     }
 
     @Override
     public final boolean sexpSentenceMotions() { return true; }
+
+    @Override
+    public final Structure structure(Buffer buffer, Position position) {
+        Reader reader = snapshot(buffer);
+        if (reader == null)
+            return null;
+        String source = reader.source();
+        int at = buffer.getAbsoluteOffset(position);
+        if (at < 0 || at > source.length())
+            return null;
+        // The collections around the caret, outermost first, as collection() finds the innermost.
+        java.util.ArrayList<Datum> path = new java.util.ArrayList<>();
+        for (List<? extends Datum> siblings = reader.roots(); !siblings.isEmpty();) {
+            int i = after(siblings, at);
+            if (i == siblings.size())
+                break;
+            Datum form = siblings.get(i);
+            if (form.open() < 0 || element(reader, form).innerStart() > at)
+                break;
+            path.add(form);
+            siblings = form.children();
+        }
+        if (!path.isEmpty() && (!path.getLast().complete() || reader.hasError(path.getLast().start(), path.getLast().end())))
+            return null;
+        java.util.ArrayList<Level> levels = new java.util.ArrayList<>(path.size() + 1);
+        for (int i = path.size() - 1; i >= 0; i--) {
+            Datum form = path.get(i);
+            levels.add(Level.lazy(element(reader, form), () -> elements(reader, form.children())));
+        }
+        levels.add(Level.lazy(null, () -> elements(reader, reader.roots())));
+        Lexeme token = lexemeAt(reader, at);
+        Element literal = null;
+        if (role(token) == Role.STRING)
+            literal = new Element(token.start(), token.start(), token.start() + 1,
+                    token.complete() ? token.end() - 1 : token.end(), token.end(), ElementKind.STRING, token.complete());
+        else if (role(token) == Role.COMMENT) {
+            int end = token.end();
+            while (end > token.start() && (source.charAt(end - 1) == '\n' || source.charAt(end - 1) == '\r'))
+                --end;
+            literal = new Element(token.start(), token.start(), token.start(), end, end, ElementKind.COMMENT, token.complete());
+        }
+        return new Structure(at, literal, List.copyOf(levels), buffer::getPosition,
+                p -> p >= 0 && p < source.length() && Character.isWhitespace(source.charAt(p)));
+    }
+
+    private static List<Element> elements(Reader reader, List<? extends Datum> datums) {
+        java.util.ArrayList<Element> elements = new java.util.ArrayList<>(datums.size());
+        for (Datum datum : datums)
+            elements.add(element(reader, datum));
+        return elements;
+    }
+
+    private static Element element(Reader reader, Datum datum) {
+        if (datum.open() >= 0) {
+            Lexeme opener = lexemeAt(reader, datum.open());
+            int inner = opener == null ? datum.open() + 1 : opener.end();
+            return new Element(datum.start(), datum.open(), inner, datum.complete() ? datum.close() : datum.end(),
+                    datum.end(), ElementKind.FORM, datum.complete());
+        }
+        Lexeme last = lexemeAt(reader, datum.end() - 1);
+        int open = last == null ? datum.start() : Math.max(datum.start(), last.start());
+        if (role(last) == Role.STRING)
+            return new Element(datum.start(), open, open + 1, last.complete() ? datum.end() - 1 : datum.end(),
+                    datum.end(), ElementKind.STRING, datum.complete());
+        return new Element(datum.start(), open, open, datum.end(), datum.end(), ElementKind.ATOM, datum.complete());
+    }
+
+    @Override
+    public StructuralEditing.Selection expandSelection(Buffer buffer, Position dot, Position mark) {
+        Reader reader = snapshot(buffer);
+        if (reader == null)
+            return null;
+        int at = buffer.getAbsoluteOffset(dot);
+        if (mark == null || mark.equals(dot)) {
+            // First use: the innermost form containing the caret, or the form beside it
+            // when the caret sits between top-level forms.
+            Context context = collection(reader, at, false);
+            Datum form = context != null ? context.form() : nextTopLevel(reader, at);
+            if (form == null)
+                return null;
+            return new StructuralEditing.Selection(buffer.getPosition(form.start()), buffer.getPosition(form.end()));
+        }
+        // Grow to the form enclosing the whole selection, climbing until one covers it.
+        // A selection grown to whole lines reaches past its form's closer, so the
+        // outermost form still containing its start is the fallback.
+        int begin = buffer.getAbsoluteOffset(mark.isBefore(dot) ? mark : dot);
+        int end = buffer.getAbsoluteOffset(mark.isBefore(dot) ? dot : mark);
+        StructuralEditing.Selection best = null;
+        for (int probe = begin;;) {
+            Context context = collection(reader, probe, false);
+            if (context == null)
+                break;
+            Datum form = context.form();
+            if (form.start() <= begin && form.end() >= end
+                    && (form.start() < begin || form.end() > end))
+                return new StructuralEditing.Selection(buffer.getPosition(form.start()),
+                        buffer.getPosition(form.end()));
+            best = new StructuralEditing.Selection(buffer.getPosition(form.start()),
+                    buffer.getPosition(form.end()));
+            if (form.start() >= probe)
+                break;
+            probe = form.start();
+        }
+        return best != null && !(buffer.getAbsoluteOffset(best.begin()) == begin
+                && buffer.getAbsoluteOffset(best.end()) == end) ? best : null;
+    }
+
+    /** The first top-level form ending after the caret, or null. */
+    private static Datum nextTopLevel(Reader reader, int at) {
+        List<? extends Datum> roots = reader.roots();
+        int next = after(roots, at);
+        return next < roots.size() ? roots.get(next) : null;
+    }
 
     @Override
     public Position move(Buffer buffer, Position position, Operation operation) {
@@ -148,6 +263,11 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
 
     @Override
     public final void edit(Editor editor, Operation operation) {
+        edit(editor, operation, null);
+    }
+
+    @Override
+    public final void edit(Editor editor, Operation operation, String args) {
         Buffer buffer = editor.getBuffer();
         Reader reader = snapshot(buffer);
         if (reader == null) {
@@ -155,16 +275,17 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
             return;
         }
         int at = buffer.getAbsoluteOffset(editor.getDot());
+        DelimitedSexpTransform.Args words = DelimitedSexpTransform.Args.parse(args);
         switch (operation) {
-            case WRAP_PARENS -> wrap(editor, reader, at, '(', ')');
-            case WRAP_BRACKETS -> wrap(editor, reader, at, '[', ']');
-            case WRAP_QUOTES -> wrap(editor, reader, at, '"', '"');
+            case WRAP_PARENS -> wrap(editor, reader, at, '(', ')', words);
+            case WRAP_BRACKETS -> wrap(editor, reader, at, '[', ']', words);
+            case WRAP_QUOTES -> wrap(editor, reader, at, '"', '"', words);
             default -> {
                 if (editor.getMark() != null) {
                     editor.status("Clear the selection before changing the enclosing form");
                     return;
                 }
-                Change change = DelimitedSexpTransform.plan(this, reader, at, operation);
+                Change change = DelimitedSexpTransform.plan(this, reader, at, operation, words);
                 if (!validChange(reader, change)) {
                     editor.status(operation + " needs complete, compatible reader forms");
                     return;
@@ -184,11 +305,13 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         if (reader == null)
             editor.status("Reader context unavailable; wrapping refused");
         else
-            wrap(editor, reader, editor.getBuffer().getAbsoluteOffset(editor.getDot()), opener, closer);
+            wrap(editor, reader, editor.getBuffer().getAbsoluteOffset(editor.getDot()), opener, closer,
+                    DelimitedSexpTransform.Args.NONE);
         return true;
     }
 
-    private void wrap(Editor editor, Reader reader, int at, char opener, char closer) {
+    private void wrap(Editor editor, Reader reader, int at, char opener, char closer,
+            DelimitedSexpTransform.Args words) {
         Region selection = Region.ofSelection(editor);
         if (editor.getMark() != null && selection == null) {
             editor.status("Wrapping requires a contiguous selection");
@@ -197,19 +320,26 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         Buffer buffer = editor.getBuffer();
         boolean forward = selection != null && buffer.getAbsoluteOffset(editor.getMark()) <= at;
         int start, end;
-        if (selection == null) {
-            Datum form = reader.isDiscarded(at) || role(lexemeAt(reader, at)) == Role.COMMENT ? null : current(reader, at);
+        if (selection != null) {
+            // A selection is wrapped as it stands; form has no extra meaning there.
+            start = buffer.getAbsoluteOffset(selection.getBegin());
+            end = buffer.getAbsoluteOffset(selection.getEnd());
+        } else {
+            // With form, the enclosing form is wrapped; the caret may sit on its opener.
+            Context scope = words.form() ? collection(reader, at, true) : null;
+            Datum form = words.form() ? scope == null ? null : scope.form()
+                    : reader.isDiscarded(at) || role(lexemeAt(reader, at)) == Role.COMMENT ? null
+                            : current(reader, at);
             if (form == null || !form.complete()) {
                 editor.status("No complete reader form to wrap");
                 return;
             }
             start = form.start();
             end = form.end();
-        } else {
-            start = buffer.getAbsoluteOffset(selection.getBegin());
-            end = buffer.getAbsoluteOffset(selection.getEnd());
         }
-        Change change = wrapPlan(reader, selection != null, forward, start, end, opener, closer);
+        Change change = wrapPlan(reader, selection != null && !words.form(), forward,
+                words.any() ? words.tail() : forward, words.insert() && !words.tail() && end > start,
+                start, end, opener, closer);
         if (!validChange(reader, change)) {
             editor.status("Wrapping requires complete forms or a selection within one literal");
             return;
@@ -217,7 +347,8 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         apply(editor, change);
     }
 
-    private Change wrapPlan(Reader reader, boolean selected, boolean forward, int start, int end, char opener, char closer) {
+    private Change wrapPlan(Reader reader, boolean selected, boolean forward, boolean caretAfterCloser,
+            boolean headSpace, int start, int end, char opener, char closer) {
         if (start >= end || reader.isDiscarded(start) || reader.isDiscarded(end - 1))
             return null;
         String source = reader.source();
@@ -239,8 +370,12 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
             if (opener == '"')
                 text = text.replace("\\", "\\\\").replace("\"", "\\\"");
         }
-        int inside = start + left.length(), outside = inside + text.length();
-        return new Change(start, end, left + text + right, forward ? outside : inside,
+        // At the head, insert readies the caret for typing: a space follows the opener,
+        // and the caret sits between the opener and that space.
+        String space = headSpace ? " " : "";
+        int inside = start + left.length() + space.length(), outside = inside + text.length();
+        return new Change(start, end, left + space + text + right,
+                caretAfterCloser ? outside : start + left.length(),
                 !selected ? -1 : forward ? inside : outside);
     }
 

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.Block;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.CommandTable;
@@ -1646,8 +1647,8 @@ public final class VimInputHandler implements InputHandler {
      * Applies a text object: to the pending operator, or to the selection if
      * we are in visual mode.
      *
-     * Bound only in operator-pending and visual, so there is no third case --
-     * a bare {@code iw} in normal mode never reaches here.
+     * Most are bound only in operator-pending and visual. One bound in normal
+     * mode too, as vim-sexp's ]e, selects its span, entering Visual mode.
      */
     private void runTextObject(Editor editor, VimCommand operator, VimCommand command, int count, boolean countGiven) {
         final VimTextObjects.TextObject object = VimTextObjects.get(command.getCommand());
@@ -1668,6 +1669,8 @@ public final class VimInputHandler implements InputHandler {
             applyOperator(editor, operator, deleteRule(operator, range), count, countGiven, null);
             return;
         }
+        if (!state.getMode().isVisual())
+            VimVisual.enter(editor, state, VimMode.VISUAL);
         selectRange(editor, range);
     }
 
@@ -1732,7 +1735,7 @@ public final class VimInputHandler implements InputHandler {
             final boolean doubled = pending.getCommand().equals(operator.getCommand());
             final int count = builder.getEffectiveCount();
             builder.reset();
-            if (doubled)
+            if (doubled && !(pending.getCommand().equals("reindent") && indentForms(editor, count, false)))
                 runLinewise(editor, pending, count);
             return;
         }
@@ -1754,6 +1757,25 @@ public final class VimInputHandler implements InputHandler {
         final VimRange range = RangeNormalizer
                 .normalize(new Position(from.getLine(), 0), new Position(last, 0), MotionKind.LINEWISE, true);
         applyOperator(editor, operator, range, count, true, null);
+    }
+
+    /**
+     * == and =- where the reader speaks for the caret, as vim-sexp's: [count]
+     * enclosing forms, or the top-level form; at the top level, the element at
+     * the caret. The caret stays on its character. False where the reader has
+     * nothing to say, for == to take [count] lines as in vim; a reader that
+     * cannot read the buffer refuses.
+     */
+    boolean indentForms(Editor editor, int count, boolean top) {
+        final Position from = editor.getDot();
+        if (from == null || !VimStructure.formsAt(editor.getBuffer(), from))
+            return false;
+        final VimCommand reindent = VimKeyMap.parse("n == operator reindent keepCaret");
+        final MotionContext ctx = new MotionContext(this, editor, state, count, true, reindent, null, true);
+        final VimRange form = top ? VimStructure.topLevelForm(ctx, from, false) : VimStructure.form(ctx, from, false);
+        if (form != null)
+            applyOperator(editor, reindent, VimRange.lines(form.start.getLine(), form.lastLine()), count, true, null);
+        return true;
     }
 
     /**
@@ -1797,7 +1819,7 @@ public final class VimInputHandler implements InputHandler {
         if (to == null)
             return;
 
-        if (isForwardWordStart(effective)) {
+        if (isForwardWordStart(effective, editor)) {
             // w from an empty line takes the line itself: the empty line is
             // the word being moved over, and there is nothing on it to take.
             if (from.getLineLength() == 0) {
@@ -1821,7 +1843,7 @@ public final class VimInputHandler implements InputHandler {
     private static boolean isChangeWord(VimCommand operator, VimCommand motionCommand, Editor editor) {
         if (!operator.getCommand().equals("change"))
             return false;
-        if (!motionCommand.getCommand().equals("moveByWords"))
+        if (!isWordMotion(motionCommand, editor))
             return false;
         if (!motionCommand.getBoolean("forward") || motionCommand.getBoolean("wordEnd"))
             return false;
@@ -1829,10 +1851,17 @@ public final class VimInputHandler implements InputHandler {
         return dot != null && dot.getOffset() < dot.getLineLength() && !Character.isWhitespace(dot.getChar());
     }
 
-    private static boolean isForwardWordStart(VimCommand motionCommand) {
+    private static boolean isForwardWordStart(VimCommand motionCommand, Editor editor) {
+        return motionCommand.getBoolean("forward")
+                && !motionCommand.getBoolean("wordEnd")
+                && isWordMotion(motionCommand, editor);
+    }
+
+    /** The w-family rows, and the element motions where they are the WORD motions. */
+    private static boolean isWordMotion(VimCommand motionCommand, Editor editor) {
         return motionCommand.getCommand().equals("moveByWords")
-                && motionCommand.getBoolean("forward")
-                && !motionCommand.getBoolean("wordEnd");
+                || motionCommand.getCommand().equals("moveByElements")
+                        && editor.getDot() != null && VimStructure.wordsAt(editor, editor.getDot());
     }
 
     /** An operator-pending d, not a visual one, may take whole lines. */
@@ -1893,6 +1922,25 @@ public final class VimInputHandler implements InputHandler {
                 final String param = command.getString("param", null);
                 final int times = command.getBoolean("once") ? 1 : Math.max(1, count);
                 final Position before = editor.getDot() == null ? null : new Position(editor.getDot());
+                // thenInsert: the insert session opens before the command runs, so the
+                // command's own undo step lands inside it and one undo takes back the
+                // edit and whatever is typed after it together, and '.' repeats the
+                // command with the typed text. A visual selection is taken over first:
+                // the command edits through it, then insert mode owns the caret. A
+                // command that refuses reports on the status line; the empty session
+                // closes again and nothing was changed.
+                final boolean thenInsert = command.getBoolean("thenInsert") && !state.getMode().isInsert();
+                if (thenInsert) {
+                    if (state.getMode().isVisual()) {
+                        final VimRange selection = VimVisual.take(editor, state);
+                        if (selection != null) {
+                            editor.setMark(selection.start);
+                            editor.getDot().moveTo(selection.end);
+                        }
+                    }
+                    editor.status("");
+                    state.beginInsert(editor, VimMode.INSERT);
+                }
                 boolean ran = true;
                 try {
                     for (int i = 0; i < times && ran; i++)
@@ -1900,6 +1948,17 @@ public final class VimInputHandler implements InputHandler {
                 }
                 catch (NoSuchMethodException e) {
                     ran = false;
+                }
+                if (thenInsert) {
+                    if (!ran || !editor.getLastStatus().isEmpty()) {
+                        state.endInsert(editor);
+                        state.setMode(editor, VimMode.NORMAL);
+                    } else {
+                        // The command is the change: '.' repeats it with the text.
+                        edited = true;
+                        if (editor.getMark() != null)
+                            editor.unmark();
+                    }
                 }
                 // One that moved the caret sets the column j and k aim for,
                 // as zt's start does, unless its row keeps it.
@@ -2057,7 +2116,7 @@ public final class VimInputHandler implements InputHandler {
     private static boolean operatorEditAllowed(Editor editor, VimCommand operator, VimRange range) {
         if (operator.getCommand().equals("delete"))
             return VimOperators.deleteAllowed(editor, range);
-        if (operator.getCommand().equals("indent")) {
+        if (operator.getCommand().equals("indent") || operator.getCommand().equals("reindent")) {
             Line last = range.lastLine();
             return editAllowed(editor, range.start.getLine(), 0, last, last.length());
         }

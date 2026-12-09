@@ -151,6 +151,8 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#doShellCommandOnRegion">doShellCommandOnRegion</a></li>
     <li><a href="commands.html#down">down</a></li>
     <li><a href="commands.html#downList">downList</a></li>
+    <li><a href="commands.html#dragSexpBackward">dragSexpBackward</a></li>
+    <li><a href="commands.html#dragSexpForward">dragSexpForward</a></li>
     <li><a href="commands.html#dropBookmark">dropBookmark</a></li>
     <li><a href="commands.html#dropTemporaryMarker">dropTemporaryMarker</a></li>
     <li><a href="commands.html#editPrefs">editPrefs</a></li>
@@ -174,6 +176,7 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#evalRegionLisp">evalRegionLisp</a></li>
     <li><a href="commands.html#executeCommand">executeCommand</a></li>
     <li><a href="commands.html#expand">expand</a></li>
+    <li><a href="commands.html#expandSelection">expandSelection</a></li>
     <li><a href="commands.html#find">find</a></li>
     <li><a href="commands.html#findAction">findAction</a></li>
     <li><a href="commands.html#findBookmark">findBookmark</a></li>
@@ -230,6 +233,8 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#indentLine">indentLine</a></li>
     <li><a href="commands.html#indentLineOrRegion">indentLineOrRegion</a></li>
     <li><a href="commands.html#indentRegion">indentRegion</a></li>
+    <li><a href="commands.html#insertAtHead">insertAtHead</a></li>
+    <li><a href="commands.html#insertAtTail">insertAtTail</a></li>
     <li><a href="commands.html#insertBraces">insertBraces</a></li>
     <li><a href="commands.html#insertByte">insertByte</a></li>
     <li><a href="commands.html#insertChar">insertChar</a></li>
@@ -259,7 +264,6 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#left">left</a></li>
     <li><a href="commands.html#lisp">lisp</a></li>
     <li><a href="commands.html#lispFindMatchingChar">lispFindMatchingChar</a></li>
-    <li><a href="commands.html#lispSelectSyntax">lispSelectSyntax</a></li>
     <li><a href="commands.html#listBindings">listBindings</a></li>
     <li><a href="commands.html#listFiles">listFiles</a></li>
     <li><a href="commands.html#listIncludes">listIncludes</a></li>
@@ -2041,6 +2045,30 @@ Moves forward down one level of the current language's collection.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="dragSexpBackward">dragSexpBackward</a><dl><dd>
+Swaps the form at the caret with its previous sibling, keeping the caret on the
+moved text. With the argument <code>form</code>, swaps the enclosing form
+instead. Refuses when there is no sibling in that direction.
+<p>
+<b>Default key mapping:</b> None
+<br><br>
+<b>See also:</b> <a href="#dragSexpForward">dragSexpForward</a>,
+<a href="#raiseSexp">raiseSexp</a>
+<br><br>
+</dl><!--<hr>-->
+
+<a name="dragSexpForward">dragSexpForward</a><dl><dd>
+Swaps the form at the caret with its next sibling, keeping the caret on the
+moved text. With the argument <code>form</code>, swaps the enclosing form
+instead. Refuses when there is no sibling in that direction.
+<p>
+<b>Default key mapping:</b> None
+<br><br>
+<b>See also:</b> <a href="#dragSexpBackward">dragSexpBackward</a>,
+<a href="#raiseSexp">raiseSexp</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="dropBookmark">dropBookmark</a><dl><dd>
 <p>
 Drops a numbered bookmark at the location of the caret in the current buffer. By
@@ -2358,6 +2386,20 @@ textfield, the expansion text is taken from the current buffer, and the
 expansion can be cancelled by pressing Escape.
 <p>
 <b>Default key mapping:</b> Alt Space (except on Windows), Alt /
+<br><br>
+</dl><!--<hr>-->
+
+<a name="expandSelection">expandSelection</a><dl><dd>
+Selects the reader form at or beside the caret, and each further use the
+enclosing form. As the form owns whole lines, the selection grows to whole
+lines. In modes without a reader, it works through the mode's bracket
+matching: the word, then the bracket contents, then the bracketed group.
+<p>
+<b>Default key mapping:</b> Ctrl Shift M in Lisp, Lisp shell, Clojure, EDN,
+Clojure REPL, Scheme and Java modes
+<p>
+<b>See also:</b> <a href="#markSexp">markSexp</a>,
+<a href="#selectSyntax">selectSyntax</a>
 <br><br>
 </dl><!--<hr>-->
 
@@ -3331,6 +3373,25 @@ Applies j's idea of correct indentation to the marked region.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="insertAtHead">insertAtHead</a><dl><dd>
+Moves the caret just inside the opener of the enclosing form. A space follows
+the opener when an element follows it, so typing lands clear of it.
+<p>
+<b>Default key mapping:</b> None
+<br><br>
+<b>See also:</b> <a href="#insertAtTail">insertAtTail</a>
+<br><br>
+</dl><!--<hr>-->
+
+<a name="insertAtTail">insertAtTail</a><dl><dd>
+Moves the caret just before the closer of the enclosing form.
+<p>
+<b>Default key mapping:</b> None
+<br><br>
+<b>See also:</b> <a href="#insertAtHead">insertAtHead</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="insertBraces">insertBraces</a><dl><dd>
 <p>
 Inserts a pair of braces, indented, with the caret between them.
@@ -3714,17 +3775,6 @@ normal Debian system, you can run SBCL (if it's installed) with Alt X, "lisp
 Finds the match of the parenthesis at the location of the caret.
 <p>
 <b>Default key mapping:</b> Ctrl M in Lisp mode
-<br><br>
-</dl><!--<hr>-->
-
-<a name="lispSelectSyntax">lispSelectSyntax</a><dl><dd>
-<p>
-Selects the syntactic expression in the vicinity of the caret. (If a region is
-already selected, it is extended to the enclosing syntactic expression.)
-<p>
-<b>Default key mapping:</b> Ctrl Shift M in Lisp mode
-<p>
-<b>See also:</b> <a href="#selectSyntax">selectSyntax</a>
 <br><br>
 </dl><!--<hr>-->
 
@@ -5164,7 +5214,8 @@ nothing typed, the most recent come first. Enter opens it where you left it.
 </dl><!--<hr>-->
 
 <a name="raiseSexp">raiseSexp</a><dl><dd>
-Replaces the enclosing collection with the complete form at the caret.
+Replaces the enclosing collection with the complete form at the caret. With the
+argument <code>form</code>, replaces the parent with the enclosing form itself.
 </dl><!--<hr>-->
 
 <a name="recompile">recompile</a><dl><dd>
@@ -5675,7 +5726,7 @@ Selects the syntactic expression in the vicinity of the caret.
 <p>
 <b>Default key mapping:</b> Ctrl Shift M
 <p>
-<b>See also:</b> <a href="#lispSelectSyntax">lispSelectSyntax</a>
+<b>See also:</b> <a href="#expandSelection">expandSelection</a>
 <br><br>
 </dl><!--<hr>-->
 
@@ -8211,12 +8262,20 @@ works on <a href="#wordLeft">wordLeft</a>,
 Wraps the current form or selection in braces. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
+With the argument <code>form</code>, wraps the enclosing form rather than the
+element or selection; with <code>tail</code>, the caret goes before the new
+closer; with <code>insert</code>, a space follows the opener when an element
+follows it.
 </dl><!--<hr>-->
 
 <a name="wrapBrackets">wrapBrackets</a><dl><dd>
 Wraps the current form or selection in square brackets. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
+With the argument <code>form</code>, wraps the enclosing form rather than the
+element or selection; with <code>tail</code>, the caret goes before the new
+closer; with <code>insert</code>, a space follows the opener when an element
+follows it.
 </dl><!--<hr>-->
 
 <a name="wrapComment">wrapComment</a><dl><dd>
@@ -8278,6 +8337,10 @@ Wraps every paragraph in the selection, or in the buffer. It calls
 Wraps the current form or selection in parentheses. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
+With the argument <code>form</code>, wraps the enclosing form rather than the
+element or selection; with <code>tail</code>, the caret goes before the new
+closer; with <code>insert</code>, a space follows the opener when an element
+follows it.
 </dl><!--<hr>-->
 
 <a name="wrapQuotes">wrapQuotes</a><dl><dd>

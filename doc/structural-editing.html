@@ -47,6 +47,64 @@ delimiter to select the whole form for a command such as
 still jumps to the matching delimiter, and bracket text objects such as
 <code>i[</code> still select within delimiters rather than moving by form.
 
+<h3><a name="vim-elements">Vim Element Motions and Text Objects</a></h3>
+<p>
+In Vim mode these modes add vim-sexp's element keys. An element is a form
+directly inside the enclosing form, or at the top level, with its reader
+prefixes: <code>'x</code> and <code>#_x</code> are one element each. With the
+caret on a delimiter, the caret is on that whole form.
+<table cellpadding="4">
+<thead><tr><th>Before</th><th>Keys</th><th>After</th></tr></thead>
+<tbody>
+<tr><td><code>(|a (b c) d)</code></td><td><code>W</code>, <code>WW</code></td><td><code>(a |(b c) d)</code>, <code>(a (b c) |d)</code></td></tr>
+<tr><td><code>(|a (b c) d)</code></td><td><code>E</code>, <code>EE</code></td><td><code>(a (b c|) d)</code>, <code>(a (b c) |d)</code></td></tr>
+<tr><td><code>(a (b c) |d)</code></td><td><code>B</code>, <code>gE</code></td><td><code>(a |(b c) d)</code>, <code>(a (b c|) d)</code></td></tr>
+<tr><td><code>(1 (a b)) (d (c d) |2)</code></td><td><code>[[</code>, <code>[[[[</code></td><td><code>(1 (a b)) |(d (c d) 2)</code>, <code>|(1 (a b)) (d (c d) 2)</code></td></tr>
+<tr><td><code>(|a (b c) d)</code></td><td><code>]e</code></td><td>Visual mode with <code>(b c)</code> selected</td></tr>
+<tr><td><code>(|a (b c) d)</code></td><td><code>d]e</code></td><td><code>(a | d)</code></td></tr>
+</tbody>
+</table>
+<p>
+<code>W</code>, <code>B</code>, <code>E</code> and <code>gE</code> stay within
+the enclosing form: at its last element <code>W</code> stays there, and
+<code>dW</code> deletes that element. <code>[[</code> and <code>]]</code> go to
+the previous or next top-level form, also when several share a line.
+<code>[e</code> and <code>]e</code> select the element before or after the
+caret's; in Visual mode the selection becomes that element. Each takes a
+count. In a comment, inside a string and on REPL transcript lines,
+<code>W</code>, <code>B</code>, <code>E</code> and <code>gE</code> are the
+usual WORD motions and <code>[[</code> and <code>]]</code> the usual section
+motions. The <a href="preferences.html#vimSexpMappings">vimSexpMappings</a>
+preference keeps the usual meaning of all six everywhere.
+<p>
+The text objects work after an operator and in Visual mode; <code>iw</code>
+and <code>aw</code> keep their usual meaning.
+<table cellpadding="4">
+<thead><tr><th>Keys</th><th>Takes</th><th>Example on <code>c</code> of <code>(a (b c) d)</code></th></tr></thead>
+<tbody>
+<tr><td><code>if</code>, <code>af</code></td><td>The enclosing form without or with its delimiters, never the space around it. On a delimiter, that form; outside any form, the element at the caret. <code>2if</code> takes the next form out.</td><td><code>b c</code>, <code>(b c)</code></td></tr>
+<tr><td><code>iF</code>, <code>aF</code></td><td>The top-level form without or with its delimiters.</td><td><code>a (b c) d</code>, <code>(a (b c) d)</code></td></tr>
+<tr><td><code>is</code>, <code>as</code></td><td>The string or regular expression literal without or with its quotes.</td><td></td></tr>
+<tr><td><code>ie</code>, <code>ae</code></td><td>The element: the string or comment at the caret, the form when on a delimiter, a prefixed form with its prefixes, else the atom. <code>ae</code> also takes the space a deletion should, and repeated in Visual mode adds the next element.</td><td><code>c</code>, <code> c</code></td></tr>
+</tbody>
+</table>
+
+<h3><a name="vim-indent">Vim Indentation</a></h3>
+<p>
+In Vim mode, <code>=</code> re-indents a motion or Visual selection through the
+mode's formatter, as <a href="commands.html#indentRegion">indentRegion</a>
+does. Doubled, <code>==</code> indents the enclosing form (or, at the top
+level, the element) without moving the caret, and takes a count to go further
+out; <code>=-</code> indents the whole top-level form. In a mode without reader
+forms, <code>==</code> indents lines as Vim does.
+<p>
+Two preferences change what indenting does, in every mode:
+<a href="preferences.html#indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a>
+also strips trailing whitespace and whitespace just inside delimiters, and
+<a href="preferences.html#indentAlignsComments">indentAlignsComments</a> also
+aligns each block's end-of-line comments to one column. Both are off by
+default.
+
 <h2><a name="edits">Changing Forms</a></h2>
 <p>
 Slurp pulls a sibling into a collection; barf pushes an edge form out.
@@ -90,6 +148,32 @@ cross a comment. A transformation cannot strand a reader prefix, break a
 dotted list in Lisp or Scheme, or leave a Clojure or EDN map with an unpaired
 key. For example, <code>slurpForward</code> at <code>({:a |1} 2)</code> leaves
 the text alone. Each successful transformation undoes in one step.
+
+<h3><a name="vim-edits">Vim Structural Editing Keys</a></h3>
+<p>
+In Vim mode these modes bind the commands above, as
+<a href="https://github.com/tpope/vim-sexp-mappings-for-regular-people">vim-sexp-mappings-for-regular-people</a>
+does. The local leader is vim's backslash unless your vimrc sets
+<code>let maplocalleader</code>. The wraps enter insert mode with the caret
+inside the new delimiters.
+<table cellpadding="4">
+<thead><tr><th>Keys</th><th>Command</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td><code>&lt;LocalLeader&gt;i</code> / <code>I</code></td><td><a href="commands.html#wrapParens">wrapParens</a></td><td>the enclosing form, caret at head / tail</td></tr>
+<tr><td><code>&lt;LocalLeader&gt;[</code> / <code>]</code>, <code>{</code> / <code>}</code></td><td><a href="commands.html#wrapBrackets">wrapBrackets</a>, <a href="commands.html#wrapBraces">wrapBraces</a></td><td>the enclosing form, caret at head / tail</td></tr>
+<tr><td><code>&lt;LocalLeader&gt;w</code> / <code>W</code>, <code>e[</code> / <code>e]</code>, <code>e{</code> / <code>e}</code></td><td>the wrap commands</td><td>the element, caret at head / tail</td></tr>
+<tr><td><code>&lt;LocalLeader&gt;h</code> / <code>l</code>, <code>&lt;I</code> / <code>&gt;I</code></td><td><a href="commands.html#insertAtHead">insertAtHead</a>, <a href="commands.html#insertAtTail">insertAtTail</a></td><td>insert at the form's head / tail</td></tr>
+<tr><td><code>&lt;LocalLeader&gt;@</code></td><td><a href="commands.html#spliceSexp">spliceSexp</a></td><td>the enclosing form</td></tr>
+<tr><td><code>&lt;LocalLeader&gt;o</code> / <code>O</code></td><td><a href="commands.html#raiseSexp">raiseSexp</a></td><td>the enclosing form / the element</td></tr>
+<tr><td><code>&gt;f</code> / <code>&lt;f</code>, <code>&gt;e</code> / <code>&lt;e</code></td><td><a href="commands.html#dragSexpForward">dragSexpForward</a>, <a href="commands.html#dragSexpBackward">dragSexpBackward</a></td><td>the enclosing form / the element, with its next / previous sibling</td></tr>
+<tr><td><code>&gt;)</code> / <code>&lt;(</code>, <code>&lt;)</code> / <code>&gt;(</code></td><td>slurp and barf</td><td>the enclosing form</td></tr>
+</tbody>
+</table>
+<p>
+The <code>&gt;</code> and <code>&lt;</code> pairs replace the shift operators
+for these motions; <code>&gt;j</code> and the like still shift lines. The
+<a href="preferences.html#vimSexpMappings">vimSexpMappings</a> preference
+keeps the shift operators everywhere.
 
 <h2><a name="deletion">Backspace, Delete, and Repairs</a></h2>
 <p>

@@ -159,7 +159,7 @@ public class LispMode extends AbstractMode implements Mode {
         km.mapKey(KeyEvent.VK_C, CTRL_MASK | ALT_MASK, "compileDefunLisp");
         km.mapKey(KeyEvent.VK_R, CTRL_MASK | ALT_MASK, "evalRegionLisp");
         km.mapKey(KeyEvent.VK_M, CTRL_MASK, "lispFindMatchingChar");
-        km.mapKey(KeyEvent.VK_M, CTRL_MASK | SHIFT_MASK, "lispSelectSyntax");
+        km.mapKey(KeyEvent.VK_M, CTRL_MASK | SHIFT_MASK, "expandSelection");
         km.mapKey(KeyEvent.VK_9, CTRL_MASK | SHIFT_MASK, "insertParentheses");
         km.mapKey(KeyEvent.VK_0, CTRL_MASK | SHIFT_MASK, "movePastCloseAndReindent");
         km.mapKey(KeyEvent.VK_QUOTE, CTRL_MASK | SHIFT_MASK, "electricQuote");
@@ -927,66 +927,6 @@ public class LispMode extends AbstractMode implements Mode {
             editor.moveCaretToDotCol();
         } else
             editor.status("No match");
-    }
-
-    public static void lispSelectSyntax() {
-        final Editor editor = Editor.currentEditor();
-        Position dot = editor.getDotCopy();
-        if (dot == null)
-            return;
-        Position pos;
-        if (editor.getMark() != null) {
-            pos = findContainingSexp(dot);
-        } else {
-            pos = findDelimiterNear(dot);
-            if (pos == null)
-                pos = findContainingSexp(dot);
-        }
-        if (pos == null)
-            return;
-        editor.setWaitCursor();
-        Position match = CaretCommands.findMatchInternal(editor, pos, 0);
-        if (match != null) {
-            if (pos.getChar() == ')')
-                pos.next();
-            else if (match.getChar() == ')')
-                match.next();
-            if (pos.getLine() != match.getLine()) {
-                // Extend selection to full lines if possible.
-                Region r = new Region(editor.getBuffer(), pos, match);
-                Position begin = r.getBegin();
-                if (begin.getLine().substring(0, begin.getOffset()).trim().length() == 0) {
-                    Position end = r.getEnd();
-                    String trim = end.getLine().substring(end.getOffset()).trim();
-                    if (trim.length() == 0 || trim.charAt(0) == ';') {
-                        // Extend selection to complete lines.
-                        begin.setOffset(0);
-                        if (end.getNextLine() != null)
-                            end.moveTo(end.getNextLine(), 0);
-                        else
-                            end.setOffset(end.getLineLength());
-                        if (pos.isBefore(match)) {
-                            pos = begin;
-                            match = end;
-                        } else {
-                            match = begin;
-                            pos = end;
-                        }
-                    }
-                }
-            }
-            editor.beginMotion();
-            editor.getDot().moveTo(pos);
-            editor.setMarkAtDot();
-            editor.updateDotLine();
-            Region.restore(editor, editor.getMark(), match);
-            editor.updateDotLine();
-            editor.moveCaretToDotCol();
-            if (editor.getDotLine() != editor.getMarkLine())
-                editor.setUpdateFlag(REPAINT);
-        } else
-            editor.status("No match");
-        editor.setDefaultCursor();
     }
 
     private static Position findDelimiterNear(Position pos) {

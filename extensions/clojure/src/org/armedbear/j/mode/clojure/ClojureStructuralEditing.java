@@ -23,7 +23,9 @@ final class ClojureStructuralEditing implements StructuralEditing {
                     CONTAINING_FORM, DELETE_BACKWARD, DELETE_FORWARD, WRAP_SELECTION,
                     SLURP_FORWARD, SLURP_BACKWARD, BARF_FORWARD, BARF_BACKWARD, RAISE_SEXP,
                     SPLICE_SEXP, SPLICE_KILLING_FORWARD, SPLICE_KILLING_BACKWARD, SPLIT_SEXP,
-                    JOIN_SEXP, WRAP_PARENS, WRAP_BRACKETS, WRAP_BRACES, WRAP_QUOTES -> true;
+                    JOIN_SEXP, WRAP_PARENS, WRAP_BRACKETS, WRAP_BRACES, WRAP_QUOTES,
+                    DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD, INSERT_AT_HEAD, INSERT_AT_TAIL -> true;
+            case ELEMENTS -> true;
             default -> false;
         };
     }
@@ -31,6 +33,68 @@ final class ClojureStructuralEditing implements StructuralEditing {
     @Override
     public boolean sexpSentenceMotions() {
         return true;
+    }
+
+    @Override
+    public Structure structure(Buffer buffer, Position position) {
+        Source source = Source.capture(buffer);
+        int caret = source == null ? -1 : source.offset(position);
+        if (caret < 0 || caret > source.index().length())
+            return null;
+        ClojureIndex index = source.index();
+        ClojureForms forms = index.logicalForms();
+        ClojureForm inner = forms.containingCollection(caret);
+        if (inner.open() != null && (!inner.isComplete() || !forms.validSpan(inner.start(), inner.end())))
+            return null;
+        java.util.ArrayList<Level> levels = new java.util.ArrayList<>();
+        for (ClojureForm form = inner;; form = forms.containingCollection(form.open().start())) {
+            ClojureForm level = form;
+            if (form.open() == null) {
+                levels.add(Level.lazy(null, () -> elements(forms, level)));
+                break;
+            }
+            levels.add(Level.lazy(element(forms.valueForForm(form)), () -> elements(forms, level)));
+        }
+        ClojureSource text = index.source();
+        ClojureToken token = caret < index.length() ? index.tokenAt(caret) : null;
+        Element literal = null;
+        if (token != null && (token.role() == ClojureTokenRole.STRING || token.role() == ClojureTokenRole.REGEX)) {
+            boolean complete = !token.isProvisional() && !token.isInvalid();
+            literal = new Element(token.start(), token.start(),
+                    token.start() + (token.role() == ClojureTokenRole.REGEX ? 2 : 1),
+                    complete ? token.end() - 1 : token.end(), token.end(), ElementKind.STRING, complete);
+        } else if (token != null && token.role() == ClojureTokenRole.COMMENT) {
+            int end = token.end();
+            while (end > token.start() && (text.charAt(end - 1) == '\n' || text.charAt(end - 1) == '\r'))
+                --end;
+            literal = new Element(token.start(), token.start(), token.start(), end, end, ElementKind.COMMENT, true);
+        }
+        return new Structure(caret, literal, java.util.List.copyOf(levels), source::position,
+                p -> p >= 0 && p < text.length() && (Character.isWhitespace(text.charAt(p)) || text.charAt(p) == ','));
+    }
+
+    /** Every value directly inside a form, discarded ones too: {@code #_x} is an element to the motions. */
+    private static java.util.List<Element> elements(ClojureForms forms, ClojureForm form) {
+        java.util.ArrayList<Element> elements = new java.util.ArrayList<>();
+        ClojureForms.Cursor cursor = forms.cursor(form);
+        for (ClojureForms.Value value; (value = cursor.nextRaw()) != null;)
+            elements.add(element(value));
+        return elements;
+    }
+
+    private static Element element(ClojureForms.Value value) {
+        ClojureForm form = value.form();
+        if (form != null && form.open() != null) {
+            int innerEnd = form.close() == null ? form.end() : form.close().start();
+            return new Element(value.start(), form.open().start(), form.open().end(), innerEnd, value.end(),
+                    ElementKind.FORM, value.complete());
+        }
+        ClojureToken token = value.token();
+        int open = token == null ? value.start() : token.start();
+        if (token != null && (token.role() == ClojureTokenRole.STRING || token.role() == ClojureTokenRole.REGEX))
+            return new Element(value.start(), open, open + (token.role() == ClojureTokenRole.REGEX ? 2 : 1),
+                    value.complete() ? value.end() - 1 : value.end(), value.end(), ElementKind.STRING, value.complete());
+        return new Element(value.start(), open, open, value.end(), value.end(), ElementKind.ATOM, value.complete());
     }
 
     private static ClojureIndexProvider.Snapshot snapshot(Buffer buffer) {
@@ -95,17 +159,23 @@ final class ClojureStructuralEditing implements StructuralEditing {
 
     @Override
     public void edit(Editor editor, Operation operation) {
+        edit(editor, operation, null);
+    }
+
+    @Override
+    public void edit(Editor editor, Operation operation, String args) {
         Source source = Source.capture(editor.getBuffer());
         int caret = source == null ? -1 : source.offset(editor.getDot());
         if (caret < 0) {
             refuse(editor, "Structural editing needs a Clojure form in editable code");
             return;
         }
+        ClojureEditArgs words = ClojureEditArgs.parse(args);
         switch (operation) {
-            case WRAP_PARENS -> wrapForm(editor, source, caret, '(', ')');
-            case WRAP_BRACKETS -> wrapForm(editor, source, caret, '[', ']');
-            case WRAP_BRACES -> wrapForm(editor, source, caret, '{', '}');
-            case WRAP_QUOTES -> wrapForm(editor, source, caret, '"', '"');
+            case WRAP_PARENS -> wrapForm(editor, source, caret, '(', ')', words);
+            case WRAP_BRACKETS -> wrapForm(editor, source, caret, '[', ']', words);
+            case WRAP_BRACES -> wrapForm(editor, source, caret, '{', '}', words);
+            case WRAP_QUOTES -> wrapForm(editor, source, caret, '"', '"', words);
             default -> {
                 if (editor.getMark() != null) {
                     refuse(editor, "Clear the selection before changing the enclosing form");
@@ -113,7 +183,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
                 }
                 ClojureStructuralEdit change = operation == Operation.SPLIT_SEXP || operation == Operation.JOIN_SEXP
                         ? ClojureSplitJoin.plan(source.index(), caret, operation)
-                        : ClojureCollectionEdits.plan(source.index(), caret, operation);
+                        : ClojureCollectionEdits.plan(source.index(), caret, operation, words);
                 if (change == null || !ClojureStructuralValidation.accepts(source.index(), change)) {
                     refuse(editor, operation + " needs complete, compatible forms and reader boundaries");
                     return;
@@ -123,15 +193,18 @@ final class ClojureStructuralEditing implements StructuralEditing {
         }
     }
 
-    private static void wrapForm(Editor editor, Source source, int caret, char opener, char closer) {
+    private static void wrapForm(Editor editor, Source source, int caret, char opener, char closer,
+            ClojureEditArgs words) {
         if (editor.getMark() != null) {
+            // A selection is wrapped as it stands; form has no extra meaning there.
             Region selection = Region.ofSelection(editor);
             if (selection == null) {
                 refuse(editor, "Wrapping requires a contiguous selection of complete forms or literal text");
                 return;
             }
             wrap(editor, source, source.offset(selection.getBegin()), source.offset(selection.getEnd()),
-                    opener, closer, true, source.offset(editor.getMark()) <= caret);
+                    opener, closer, true, source.offset(editor.getMark()) <= caret, words.tail(),
+                    words.insert() && !words.tail());
             return;
         }
 
@@ -142,6 +215,18 @@ final class ClojureStructuralEditing implements StructuralEditing {
         }
         ClojureForms forms = source.index().logicalForms();
         ClojureForm parent = forms.containingCollection(caret);
+        if (words.form()) {
+            // The enclosing form itself is wrapped; the caret may sit on its opener.
+            ClojureForm at = source.index().formAt(caret);
+            ClojureForm form = at != null && at.open() != null && at.open().start() == caret ? at : parent;
+            if (form.open() == null || !form.isComplete() || form.close() == null) {
+                refuse(editor, "No complete form to wrap");
+                return;
+            }
+            wrap(editor, source, form.start(), form.end(), opener, closer, false, true, words.tail(),
+                    words.insert() && !words.tail() && form.open().end() < form.close().start());
+            return;
+        }
         ClojureForms.Value value = null;
         for (var candidate : forms.values(parent)) {
             if (candidate.end() > caret) {
@@ -158,7 +243,56 @@ final class ClojureStructuralEditing implements StructuralEditing {
             refuse(editor, "No complete form to wrap");
             return;
         }
-        wrap(editor, source, value.start(), value.end(), opener, closer, false, true);
+        wrap(editor, source, value.start(), value.end(), opener, closer, false, true, words.tail(),
+                words.insert() && !words.tail());
+    }
+
+    @Override
+    public Selection expandSelection(Buffer buffer, Position dot, Position mark) {
+        Source source = Source.capture(buffer);
+        int caret = source == null ? -1 : source.offset(dot);
+        if (caret < 0)
+            return null;
+        ClojureForms forms = source.index().logicalForms();
+        if (mark == null || mark.equals(dot)) {
+            // First use: the innermost form containing the caret, or the form beside it
+            // when the caret sits between top-level forms.
+            ClojureForm form = forms.containingCollection(caret);
+            if (form.open() == null) {
+                ClojureForm before = source.index().formBefore(caret);
+                ClojureForm next = null;
+                for (ClojureForm child : source.index().root().children())
+                    if (child.open() != null && child.end() > caret) {
+                        next = child;
+                        break;
+                    }
+                form = next != null ? next : before;
+                if (form == null || form.open() == null)
+                    return null;
+            }
+            if (!form.isComplete() || form.isDiscarded())
+                return null;
+            return new Selection(source.position(form.start()), source.position(form.end()));
+        }
+        // Grow to the form enclosing the whole selection, climbing until one covers it.
+        // A selection grown to whole lines reaches past its form's closer, so the
+        // outermost form still containing its start is the fallback.
+        int begin = source.offset(mark.isBefore(dot) ? mark : dot);
+        int end = source.offset(mark.isBefore(dot) ? dot : mark);
+        Selection best = null;
+        for (int probe = begin;;) {
+            ClojureForm form = forms.containingCollection(probe);
+            if (form.open() == null)
+                break;
+            if (form.start() <= begin && form.end() >= end && (form.start() < begin || form.end() > end))
+                return new Selection(source.position(form.start()), source.position(form.end()));
+            best = new Selection(source.position(form.start()), source.position(form.end()));
+            if (form.start() >= probe)
+                break;
+            probe = form.start();
+        }
+        return best != null && !(source.offset(best.begin()) == begin && source.offset(best.end()) == end)
+                ? best : null;
     }
 
     @Override
@@ -202,21 +336,27 @@ final class ClojureStructuralEditing implements StructuralEditing {
         if (snapshot == null)
             return refuse(editor, "Reader context is unavailable; wrapping refused");
         int caret = snapshot.offset(editor.getDot()), anchor = snapshot.offset(editor.getMark());
-        wrap(editor, snapshot, Math.min(caret, anchor), Math.max(caret, anchor), opener, closer, true, anchor < caret);
+        wrap(editor, snapshot, Math.min(caret, anchor), Math.max(caret, anchor), opener, closer, true,
+                anchor < caret, false, false);
         return true;
     }
 
     private static void wrap(Editor editor, Source source, int begin, int end, char opener, char closer,
-            boolean selected, boolean forward) {
+            boolean selected, boolean forward, boolean tail, boolean headSpace) {
         ClojureWrapping.Result result = ClojureWrapping.prepare(source.index(), begin, end, opener, closer);
         if (result == null) {
             refuse(editor, "Selection is not a complete reader or literal boundary");
             return;
         }
-        int innerStart = begin + result.prefixLength(), innerEnd = innerStart + result.contentLength();
-        int caret = selected && forward ? innerEnd : innerStart;
+        String space = headSpace ? " " : "";
+        int innerStart = begin + result.prefixLength() + space.length();
+        int innerEnd = innerStart + result.contentLength();
+        // At the head, the caret sits between the opener and the separating space.
+        int caret = selected ? forward ? innerEnd : begin + result.prefixLength()
+                : tail ? innerEnd : begin + result.prefixLength();
         int anchor = !selected ? -1 : forward ? innerStart : innerEnd;
-        apply(editor, source, begin, end, result.text(), caret, anchor);
+        apply(editor, source, begin, end, result.text().substring(0, result.prefixLength()) + space
+                + result.text().substring(result.prefixLength()), caret, anchor);
     }
 
     private static void apply(Editor editor, Source source, int begin, int end, String replacement,

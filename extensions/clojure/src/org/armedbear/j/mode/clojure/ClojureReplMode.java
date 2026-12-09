@@ -211,6 +211,8 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
                 "backwardSexp");
         km.mapKey(java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
                 "markSexp");
+        km.mapKey(java.awt.event.KeyEvent.VK_M, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.SHIFT_MASK,
+                "expandSelection");
         km.mapKey(java.awt.event.KeyEvent.VK_D, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,
                 "downList");
         km.mapKey(java.awt.event.KeyEvent.VK_U, java.awt.event.KeyEvent.CTRL_MASK | java.awt.event.KeyEvent.ALT_MASK,

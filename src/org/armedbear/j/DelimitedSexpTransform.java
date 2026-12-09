@@ -10,7 +10,37 @@ import org.armedbear.j.StructuralEditing.Operation;
 final class DelimitedSexpTransform {
     private DelimitedSexpTransform() {}
 
+    /** The command's space-separated words: {@code form tail insert}. */
+    record Args(boolean form, boolean tail, boolean insert) {
+        static final Args NONE = new Args(false, false, false);
+
+        /** Whether the command passed any word at all; without one the caret keeps its old place. */
+        boolean any() {
+            return form || tail || insert;
+        }
+
+        static Args parse(String args) {
+            if (args == null || args.isBlank())
+                return NONE;
+            boolean form = false, tail = false, insert = false;
+            for (String word : args.split("\\s+")) {
+                switch (word) {
+                    case "form" -> form = true;
+                    case "tail" -> tail = true;
+                    case "insert" -> insert = true;
+                    default -> {
+                    }
+                }
+            }
+            return new Args(form, tail, insert);
+        }
+    }
+
     static Change plan(DelimitedSexpEditing mode, Reader reader, int at, Operation operation) {
+        return plan(mode, reader, at, operation, Args.NONE);
+    }
+
+    static Change plan(DelimitedSexpEditing mode, Reader reader, int at, Operation operation, Args args) {
         if (reader.isDiscarded(at) || role(lexemeAt(reader, at)) == Role.COMMENT)
             return null;
         if (operation == Operation.JOIN_SEXP)
@@ -26,9 +56,10 @@ final class DelimitedSexpTransform {
         }
         // The killing splices splice the enclosing form and cut at the caret, so the caret
         // may sit on a child's opener: select the parent there, not the child under it.
-        Context context = collection(reader, at, operation != Operation.RAISE_SEXP
-                && operation != Operation.SPLIT_SEXP
-                && operation != Operation.SPLICE_KILLING_FORWARD && operation != Operation.SPLICE_KILLING_BACKWARD);
+        // A form-scoped operation takes the form whose opener the caret is on as itself.
+        Context context = collection(reader, at, operation != Operation.SPLIT_SEXP
+                && operation != Operation.SPLICE_KILLING_FORWARD && operation != Operation.SPLICE_KILLING_BACKWARD
+                && (args.form() || operation != Operation.RAISE_SEXP));
         if (context == null || !context.form().complete())
             return null;
         Datum form = context.form();
@@ -38,11 +69,18 @@ final class DelimitedSexpTransform {
             case BARF_FORWARD -> barf(reader.source(), form, at, true);
             case BARF_BACKWARD -> barf(reader.source(), form, at, false);
             case RAISE_SEXP -> {
-                Datum keep = current(reader, at);
-                if (keep == null || keep == form || !keep.complete() || keep.dot() || prefixed(reader, form))
+                // With form, the enclosing form itself is raised over its parent; the caret
+                // may sit on its opener, where the parent is what collection found.
+                Datum keep = args.form() ? form : current(reader, at);
+                Datum outer = args.form() ? parent(reader, context) : form;
+                if (outer == null || keep == null || keep == outer || !keep.complete() || keep.dot()
+                        || prefixed(reader, outer))
                     yield null;
-                yield replaceWith(reader, form, keep.start(), keep.end(), at);
+                // The caret goes to the head of the raised form, as vim-sexp's does.
+                yield replaceWith(reader, outer, keep.start(), keep.end(), args.form() ? keep.start() : at);
             }
+            case DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD ->
+                    drag(reader, context, at, operation == Operation.DRAG_SEXP_FORWARD, args);
             case SPLICE_SEXP, SPLICE_KILLING_FORWARD, SPLICE_KILLING_BACKWARD -> {
                 int begin = form.open() + 1, end = form.close();
                 if (prefixed(reader, form))
@@ -59,8 +97,66 @@ final class DelimitedSexpTransform {
                         trimHorizontal(reader.source(), begin, end), at);
             }
             case SPLIT_SEXP -> split(reader, form, at);
+            case INSERT_AT_HEAD, INSERT_AT_TAIL -> insertAt(reader, form, operation == Operation.INSERT_AT_HEAD);
             default -> throw new UnsupportedOperationException(operation.toString());
         };
+    }
+
+    /**
+     * The caret just inside the enclosing form's opener or closer. At the head, a space
+     * separates the opener from an element that follows it, so typing lands clear of it.
+     */
+    private static Change insertAt(Reader reader, Datum form, boolean head) {
+        if (!head)
+            return new Change(form.close(), form.close(), "", form.close());
+        int after = form.open() + 1;
+        String space = after < form.close() && !Character.isWhitespace(reader.source().charAt(after)) ? " " : "";
+        // The caret sits between the opener and the space, so typing lands before it.
+        return new Change(after, after, space, after);
+    }
+
+    /**
+     * Swaps the moved datum with its next or previous sibling, keeping the text between
+     * them where it is and putting the caret at the head of the moved text. With
+     * {@code form} the enclosing form moves; otherwise the element at or beside the caret.
+     */
+    private static Change drag(Reader reader, Context context, int at, boolean forward, Args args) {
+        String s = reader.source();
+        List<? extends Datum> siblings;
+        Datum moved;
+        int index;
+        if (args.form()) {
+            siblings = context.siblings();
+            moved = context.form();
+            index = context.index();
+        } else {
+            siblings = context.form().children();
+            moved = current(reader, at);
+            index = siblings.indexOf(moved);
+        }
+        int other = forward ? index + 1 : index - 1;
+        if (moved == null || !moved.complete() || moved.dot() || other < 0 || other >= siblings.size())
+            return null;
+        Datum sibling = siblings.get(other);
+        if (!sibling.complete() || sibling.dot())
+            return null;
+        Datum first = forward ? moved : sibling, second = forward ? sibling : moved;
+        String gap = s.substring(first.end(), second.start());
+        String left = separator(s, first.start() - 1, second.start());
+        String right = separator(s, first.end() - 1, second.end());
+        String text = left + s.substring(second.start(), second.end()) + gap
+                + s.substring(first.start(), first.end()) + right;
+        // The caret follows the moved text: at its head, after the sibling and the gap
+        // when it moved forward, just after the left separator when it moved back.
+        int caret = forward ? first.start() + left.length() + (second.end() - second.start()) + gap.length()
+                : first.start() + left.length();
+        return new Change(first.start(), second.end(), text, caret);
+    }
+
+    /** The form enclosing a form, or null at top level. */
+    private static Datum parent(Reader reader, Context context) {
+        Context outer = collection(reader, context.form().start(), false);
+        return outer == null ? null : outer.form();
     }
 
     private static Change slurp(String s, Context context, int at, boolean forward) {

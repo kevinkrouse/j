@@ -2,6 +2,7 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.mode.clojure;
 
+import java.util.List;
 import org.armedbear.j.StructuralEditing.Operation;
 import org.armedbear.j.mode.clojure.ClojureForms.Cursor;
 import org.armedbear.j.mode.clojure.ClojureForms.Value;
@@ -11,6 +12,10 @@ final class ClojureCollectionEdits {
     private ClojureCollectionEdits() {}
 
     static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation) {
+        return plan(index, caret, operation, ClojureEditArgs.NONE);
+    }
+
+    static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation, ClojureEditArgs words) {
         if (caret < 0 || caret > index.length())
             return null;
         ClojureForms forms = index.logicalForms();
@@ -18,19 +23,101 @@ final class ClojureCollectionEdits {
         if (f.open() == null || !f.isComplete() || f.close() == null)
             return null;
         // A descriptor/discard nested inside a prefix is not a sibling of the decorated value.
+        // A form-scoped operation takes the form whose opener the caret is on as itself.
+        boolean formScoped = words.form() && (operation == Operation.RAISE_SEXP
+                || operation == Operation.DRAG_SEXP_FORWARD || operation == Operation.DRAG_SEXP_BACKWARD);
         ClojureForm at = index.formAt(caret);
-        if (at != null && at.formIndex() != f.formIndex() && at.open().start() < caret)
+        if (!formScoped && at != null && at.formIndex() != f.formIndex() && at.open().start() < caret)
             return null;
         ClojureToken token = index.tokenAt(caret);
-        if (operation == Operation.RAISE_SEXP && token != null && token.role() == ClojureTokenRole.COMMENT)
+        if ((operation == Operation.RAISE_SEXP || operation == Operation.DRAG_SEXP_FORWARD
+                || operation == Operation.DRAG_SEXP_BACKWARD)
+                && token != null && token.role() == ClojureTokenRole.COMMENT)
             return null;
         return switch (operation) {
             case SLURP_FORWARD, SLURP_BACKWARD -> slurp(index, f, caret, operation == Operation.SLURP_FORWARD);
             case BARF_FORWARD, BARF_BACKWARD -> barf(index, f, caret, operation == Operation.BARF_FORWARD);
-            case RAISE_SEXP -> raise(index, f, caret);
+            case RAISE_SEXP -> words.form() ? raiseForm(index, f, caret) : raise(index, f, caret);
+            case DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD -> words.form()
+                    ? drag(index, f.parent(), f, caret, operation == Operation.DRAG_SEXP_FORWARD)
+                    : dragElement(index, f, caret, operation == Operation.DRAG_SEXP_FORWARD);
+            case INSERT_AT_HEAD, INSERT_AT_TAIL -> insertAt(index, f, operation == Operation.INSERT_AT_HEAD);
             case SPLICE_SEXP, SPLICE_KILLING_FORWARD, SPLICE_KILLING_BACKWARD -> splice(index, f, caret, operation);
             default -> null;
         };
+    }
+
+    /**
+     * Swaps the element at or beside the caret with its next or previous sibling, keeping
+     * the text between them where it is and putting the caret at the head of the moved text.
+     */
+    private static ClojureStructuralEdit dragElement(ClojureIndex index, ClojureForm f, int caret, boolean forward) {
+        List<Value> children = index.logicalForms().values(f);
+        Value selected = null;
+        for (Value v : children) {
+            if (v.end() == caret)
+                selected = v;
+            if (v.end() > caret) {
+                if (selected == null || v.start() <= caret)
+                    selected = v;
+                break;
+            }
+        }
+        return selected == null ? null : swap(index, children, children.indexOf(selected), forward);
+    }
+
+    /** Swaps the enclosing form with its next or previous sibling in the parent. */
+    private static ClojureStructuralEdit drag(ClojureIndex index, ClojureForm parent, ClojureForm f, int caret,
+            boolean forward) {
+        if (parent == null || parent.open() == null || !parent.isComplete() || parent.close() == null)
+            return null;
+        List<Value> siblings = index.logicalForms().values(parent);
+        int i = 0;
+        for (; i < siblings.size(); ++i)
+            if (siblings.get(i).form() != null && siblings.get(i).form().formIndex() == f.formIndex())
+                break;
+        return swap(index, siblings, i, forward);
+    }
+
+    private static ClojureStructuralEdit swap(ClojureIndex index, List<Value> values, int i, boolean forward) {
+        int j = forward ? i + 1 : i - 1;
+        if (i < 0 || i >= values.size() || j < 0 || j >= values.size())
+            return null;
+        Value a = values.get(i), b = values.get(j);
+        if (!a.complete() || !b.complete())
+            return null;
+        Value first = forward ? a : b, second = forward ? b : a;
+        String gap = index.source().text(first.end(), second.start());
+        String left = separator(index, first.start(), second.start());
+        String right = separator(index, first.end(), second.end());
+        String text = left + index.source().text(second.start(), second.end()) + gap
+                + index.source().text(first.start(), first.end()) + right;
+        // The caret follows the moved text: at its head, after the sibling and the gap
+        // when it moved forward, just after the left separator when it moved back.
+        int caret = forward ? first.start() + left.length() + (second.end() - second.start()) + gap.length()
+                : first.start() + left.length();
+        return new ClojureStructuralEdit(first.start(), second.end(), text, caret);
+    }
+
+    /** Replaces the parent with the enclosing form itself, caret at its head. */
+    private static ClojureStructuralEdit raiseForm(ClojureIndex index, ClojureForm f, int caret) {
+        ClojureForm parent = f.parent();
+        if (parent == null || parent.open() == null || !parent.isComplete() || parent.close() == null)
+            return null;
+        return retain(index, parent, f.start(), f.end(), f.start());
+    }
+
+    /**
+     * The caret just inside the enclosing form's opener or closer. At the head, a space
+     * separates the opener from an element that follows it, so typing lands clear of it.
+     */
+    private static ClojureStructuralEdit insertAt(ClojureIndex index, ClojureForm f, boolean head) {
+        if (!head)
+            return new ClojureStructuralEdit(f.close().start(), f.close().start(), "", f.close().start());
+        int after = f.open().end();
+        String space = after < f.close().start() && !Character.isWhitespace(index.source().charAt(after)) ? " " : "";
+        // The caret sits between the opener and the space, so typing lands before it.
+        return new ClojureStructuralEdit(after, after, space, after);
     }
 
     private static ClojureStructuralEdit slurp(ClojureIndex index, ClojureForm f, int caret, boolean forward) {

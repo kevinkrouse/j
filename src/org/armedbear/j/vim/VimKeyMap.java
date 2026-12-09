@@ -360,25 +360,56 @@ public final class VimKeyMap {
         return own == this ? null : own;
     }
 
+    /** Structural rows every form-editing mode gets, under its own table. */
+    static final String SEXP_RESOURCE = "sexp-keymap.conf";
+
+    /** Structural rows that replace core keys, dropped when vimSexpMappings is false. */
+    static final String SEXP_CORE_RESOURCE = "sexp-core-keymap.conf";
+
     private VimKeyMap readModeTable(org.armedbear.j.Mode mode) {
         final String resource = mode.getVimKeyMapResource();
-        if (resource == null)
+        final boolean structural =
+                mode.getStructuralEditing().supports(org.armedbear.j.StructuralEditing.Operation.FORWARD_SEXP);
+        if (resource == null && !structural)
             return null;
-        try (InputStream in = mode.getClass().getResourceAsStream(resource)) {
-            if (in == null) {
-                Log.error("vim: missing key map resource " + resource + " for " + mode);
+        final StringBuilder text = new StringBuilder();
+        // Later rows replace earlier ones with the same keys, so the mode's
+        // own table comes last and wins.
+        if (structural) {
+            if (mode.getBooleanProperty(Property.VIM_SEXP_MAPPINGS)
+                    && !appendResource(text, VimKeyMap.class, SEXP_CORE_RESOURCE, mode))
                 return null;
-            }
-            final String local = notation(localLeader);
-            final VimKeyMap own = new VimKeyMap();
-            own.load(new java.io.StringReader(new String(in.readAllBytes(), StandardCharsets.UTF_8)
-                    .replace("<localleader>", local).replace("<LocalLeader>", local)));
-            own.bindLeader(leader);
-            return own;
+            if (!appendResource(text, VimKeyMap.class, SEXP_RESOURCE, mode))
+                return null;
+        }
+        if (resource != null && !appendResource(text, mode.getClass(), resource, mode))
+            return null;
+        final String local = notation(localLeader);
+        final VimKeyMap own = new VimKeyMap();
+        try {
+            own.load(new java.io.StringReader(
+                    text.toString().replace("<localleader>", local).replace("<LocalLeader>", local)));
         }
         catch (IOException e) {
             Log.error(e);
             return null;
+        }
+        own.bindLeader(leader);
+        return own;
+    }
+
+    private static boolean appendResource(StringBuilder text, Class<?> owner, String resource, org.armedbear.j.Mode mode) {
+        try (InputStream in = owner.getResourceAsStream(resource)) {
+            if (in == null) {
+                Log.error("vim: missing key map resource " + resource + " for " + mode);
+                return false;
+            }
+            text.append(new String(in.readAllBytes(), StandardCharsets.UTF_8)).append('\n');
+            return true;
+        }
+        catch (IOException e) {
+            Log.error(e);
+            return false;
         }
     }
 

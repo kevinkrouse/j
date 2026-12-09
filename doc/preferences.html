@@ -1134,6 +1134,20 @@ bindings rather than all of them, use <code>~/.config/j/vimrc</code> instead.
 <b>Default value:</b> none
 </dl>
 
+<code><a name="vimSexpMappings">vimSexpMappings</a></code>
+<dl>
+<dd>
+If true, the modal bindings of modes with reader forms (Clojure, EDN, Lisp,
+Scheme and their REPLs) replace some core keys with structural ones, as
+vim-sexp-mappings-for-regular-people does: <code>W</code>, <code>B</code>,
+<code>E</code>, <code>gE</code>, <code>[[</code>, <code>]]</code> and the
+<code>&lt;</code>/<code>&gt;</code> pairs. If false, those keys keep their core
+meaning; the structural local-leader keys and text objects stay. Read when a
+mode's bindings are first used.
+<p>
+<b>Default value:</b> true
+</dl>
+
 <code><a name="emulateBold">emulateBold</a></code>
 <dl>
 <dd>
@@ -1634,6 +1648,21 @@ If true, the next line after a line that ends with '{' is indented, like this:
 <b>Default value:</b> true
 </dl>
 
+<code><a name="indentAlignsComments">indentAlignsComments</a></code>
+<dl>
+<dd>
+If true, the indentation commands and the Vim <code>=</code> operator also
+align the end-of-line comments of each block in the indented range to a single
+column, two spaces after the block's longest code line. Lines without a
+comment count toward that length; a block ends at a blank line. Full-line
+comments are not moved. Comment starts inside strings are not comments. This
+applies in every mode, using the mode's line-comment syntax.
+<p>
+<b>See also:</b> <a href="#indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a>
+<p>
+<b>Default value:</b> false
+</dl>
+
 <code><a name="indentBeforeBrace">indentBeforeBrace</a></code>
 <dl>
 <dd>
@@ -1683,6 +1712,22 @@ indentation is otherwise correct.
 <p>
 If false, the indentation is changed only if the non-whitespace text of the
 line or lines in question does not already start in the correct column.
+<p>
+<b>Default value:</b> false
+</dl>
+
+<code><a name="indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a></code>
+<dl>
+<dd>
+If true, the indentation commands and the Vim <code>=</code> operator also
+remove extra whitespace in the indented range: trailing whitespace, and
+whitespace just inside delimiters (<code>(   foo a</code> becomes
+<code>(foo a</code>, <code>c   )</code> becomes <code>c)</code>). Runs of
+spaces between elements are kept, since they are usually deliberate alignment.
+Two consecutive blank lines are kept and longer runs shrink to two. Strings
+and block comments are never changed. This applies in every mode.
+<p>
+<b>See also:</b> <a href="#indentAlignsComments">indentAlignsComments</a>
 <p>
 <b>Default value:</b> false
 </dl>

@@ -156,9 +156,14 @@ public final class Property implements Comparable<Property> {
     public static final Property IMAP_USE_LOCAL_CACHE = createProperty("imapUseLocalCache", true);
     public static final Property INDENT_AFTER_BRACE = createProperty("indentAfterBrace", true);
     public static final Property INDENT_AFTER_OPENING_BRACE = createProperty("indentAfterOpeningBrace", true);
+    // Whether indenting a range (=, ==, indentRegion) also aligns its end-of-line comments.
+    public static final Property INDENT_ALIGNS_COMMENTS = createProperty("indentAlignsComments", false);
     public static final Property INDENT_BEFORE_BRACE = createProperty("indentBeforeBrace", false);
     public static final Property INDENT_DOT_CHAIN = createProperty("indentDotChain", false);
     public static final Property INDENT_LINE_FIX_WHITESPACE = createProperty("indentLineFixWhitespace", false);
+    // Whether indenting a range also removes trailing whitespace, whitespace just
+    // inside brackets and blank lines past two.
+    public static final Property INDENT_REMOVES_EXTRA_WHITESPACE = createProperty("indentRemovesExtraWhitespace", false);
     public static final Property INDENT_STRINGS = createProperty("indentStrings", false);
     public static final Property LINEUP_ARGLIST = createProperty("lineupArglist", true);
     public static final Property LOG_ENABLED = createProperty("Log.enabled", true);
@@ -287,6 +292,9 @@ public final class Property implements Comparable<Property> {
     public static final Property EMULATION = createProperty("emulation");
     // A file of modal key bindings, replacing the table built into j.
     public static final Property VIM_KEY_MAP = createProperty("vimKeyMap");
+    // Whether form-editing modes' vim tables replace core keys (W B E gE
+    // [[ ]] and the < > pairs) with structural ones.
+    public static final Property VIM_SEXP_MAPPINGS = createProperty("vimSexpMappings", true);
     public static final Property EOM = createProperty("eom");
     // Comma-separated extension names not to load, e.g. "abcl,mail".
     public static final Property DISABLED_EXTENSIONS = createProperty("disabledExtensions");

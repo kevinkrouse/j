@@ -23,6 +23,8 @@ package org.armedbear.j;
 
 import static org.armedbear.j.Constants.*;
 
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.util.Utilities;
 
@@ -173,55 +175,90 @@ public final class IndentCommands {
                 final boolean visual = Region.isVisual(editor);
                 final Line last = !visual && r.getEndOffset() == 0
                         ? r.getEndLine().previous() : r.getEndLine();
-                if (!editor.checkReadOnly())
-                    return;
-                editor.setWaitCursor();
-                Position savedDot = new Position(editor.getDot());
-                if (!editor.getBuffer().withWriteLock(() -> {
-                    if (editor.getBuffer().needsParsing()) {
-                        if (editor.getFormatter().parseBuffer())
-                            editor.getBuffer().repaint();
-                    }
-                    try (Mode.IndentationScope scope = editor.getMode().prepareIndentation(editor.getBuffer())) {
-                        CompoundEdit compoundEdit = editor.beginCompoundEdit();
-                        editor.addUndo(SimpleEdit.MOVE);
-                        editor.getDot().moveTo(r.getBeginLine(), 0);
-                        while (true) {
-                            Line line = editor.getDotLine();
-                            if (!line.isBlank()) {
-                                int oldLength = line.length();
-                                indentLineInternal(editor, scope);
-                                int delta = line.length() - oldLength;
-                                if (delta != 0) {
-                                    if (savedDot.getLine() == line && (visual || savedDot.getOffset() > 0))
-                                        savedDot.setOffset(Math.max(0, savedDot.getOffset() + delta));
-                                    Position mark = editor.getMark();
-                                    if (mark.getLine() == line && (visual || mark.getOffset() > 0))
-                                        mark.setOffset(Math.max(0, mark.getOffset() + delta));
-                                }
-                            }
-                            if (line == last)
-                                break;
-                            Line next = editor.getDot().getNextLine();
-                            if (next == null)
-                                break;
-                            editor.getDot().moveTo(next, 0);
-                        }
-                        editor.addUndo(SimpleEdit.MOVE);
-                        editor.setDot(savedDot);
-                        if (editor.getDot().getOffset() > editor.getDotLine().length())
-                            editor.getDot().setOffset(editor.getDotLine().length());
-                        if (editor.getMark().getOffset() > editor.getMarkLine().length())
-                            editor.getMark().setOffset(editor.getMarkLine().length());
-                        editor.moveCaretToDotCol();
-                        editor.endCompoundEdit(compoundEdit);
-                    }
-                }))
-                    return;
-                editor.setUpdateFlag(REFRAME);
-                editor.setDefaultCursor();
+                indentLines(editor, r.getBeginLine(), last, new Position(editor.getDot()), !visual);
             }
         }
+    }
+
+    /**
+     * Reindents the lines first through last through the mode's formatter, as
+     * one undo step, as indentRegion does; with indentRemovesExtraWhitespace
+     * and indentAlignsComments it also takes out the range's extra whitespace
+     * and aligns its end-of-line comments. Blank lines are not indented.
+     *
+     * The caret goes back to dot, which keeps to its text, as the mark does;
+     * with keepLineStarts one at the start of a line stays there.
+     *
+     * @return the range's last line afterwards, which the cleanup may have
+     *         joined to the one before; null if nothing was done
+     */
+    public static Line indentLines(Editor editor, Line first, Line last, Position dot, boolean keepLineStarts) {
+        final Buffer buffer = editor.getBuffer();
+        final Mode mode = editor.getMode();
+        if (!mode.canIndent() || !buffer.getEditInputPolicy().allowsAssists())
+            return null;
+        if (!editor.checkReadOnly())
+            return null;
+        final boolean clean = mode.getBooleanProperty(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        final boolean align = mode.getBooleanProperty(Property.INDENT_ALIGNS_COMMENTS);
+        final List<Position> follow = new ArrayList<>(2);
+        follow.add(dot);
+        if (editor.getMark() != null)
+            follow.add(editor.getMark());
+        final Line[] end = {last};
+        editor.setWaitCursor();
+        if (!buffer.withWriteLock(() -> {
+            CompoundEdit compoundEdit = editor.beginCompoundEdit();
+            try {
+                editor.addUndo(SimpleEdit.MOVE);
+                final IndentCleanup cleanup = clean || align ? new IndentCleanup(editor, follow) : null;
+                if (clean)
+                    end[0] = cleanup.removeExtraWhitespace(first, last);
+                if (buffer.needsParsing()) {
+                    if (editor.getFormatter().parseBuffer())
+                        buffer.repaint();
+                }
+                try (Mode.IndentationScope scope = mode.prepareIndentation(buffer)) {
+                    editor.getDot().moveTo(first, 0);
+                    while (true) {
+                        Line line = editor.getDotLine();
+                        if (!line.isBlank()) {
+                            int oldLength = line.length();
+                            indentLineInternal(editor, scope);
+                            int delta = line.length() - oldLength;
+                            if (delta != 0) {
+                                for (Position p : follow) {
+                                    if (p.getLine() == line && (!keepLineStarts || p.getOffset() > 0))
+                                        p.setOffset(Math.max(0, p.getOffset() + delta));
+                                }
+                            }
+                        }
+                        if (line == end[0])
+                            break;
+                        Line next = editor.getDot().getNextLine();
+                        if (next == null)
+                            break;
+                        editor.getDot().moveTo(next, 0);
+                    }
+                }
+                if (align)
+                    cleanup.alignComments(first, end[0]);
+                editor.addUndo(SimpleEdit.MOVE);
+                for (Position p : follow) {
+                    if (p.getOffset() > p.getLine().length())
+                        p.setOffset(p.getLine().length());
+                }
+                editor.setDot(dot);
+                editor.moveCaretToDotCol();
+            }
+            finally {
+                editor.endCompoundEdit(compoundEdit);
+            }
+        }))
+            return null;
+        editor.setUpdateFlag(REFRAME);
+        editor.setDefaultCursor();
+        return end[0];
     }
 
     public static void commentRegion(Editor editor) {

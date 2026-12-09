@@ -90,6 +90,7 @@ public final class SchemeMode extends AbstractMode implements Mode {
         km.mapKey(KeyEvent.VK_F, CTRL_MASK | ALT_MASK, "forwardSexp");
         km.mapKey(KeyEvent.VK_B, CTRL_MASK | ALT_MASK, "backwardSexp");
         km.mapKey(KeyEvent.VK_SPACE, CTRL_MASK | ALT_MASK, "markSexp");
+        km.mapKey(KeyEvent.VK_M, CTRL_MASK | SHIFT_MASK, "expandSelection");
         km.mapKey(KeyEvent.VK_D, CTRL_MASK | ALT_MASK, "downList");
         km.mapKey(KeyEvent.VK_U, CTRL_MASK | ALT_MASK, "backwardUpList");
         km.mapKey(KeyEvent.VK_ENTER, 0, "newlineAndIndent");
@@ -133,5 +134,15 @@ public final class SchemeMode extends AbstractMode implements Mode {
     @Override
     public SyntaxIterator getSyntaxIterator(Position pos) {
         return new SchemeSyntaxIterator(pos);
+    }
+
+    @Override
+    public boolean canIndent() {
+        return true;
+    }
+
+    @Override
+    public int getCorrectIndentation(Line line, Buffer buffer) {
+        return SchemeIndentation.getCorrectIndentation(line, buffer);
     }
 }
