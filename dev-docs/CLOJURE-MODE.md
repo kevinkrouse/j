@@ -971,6 +971,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   the user session; an unscoped `in-ns` persists. Separate tests exercise
   `read-line`, EOF and future output delivered after the originating eval's
   `done`. All three slice review rounds and the post-repair pair completed.
+
 - **4a phase review — accepted:** source with no declaration now reserves
   the observed user namespace through completion and refuses an unknown
   namespace. A load that was never sent preserves readiness; a dispatched
@@ -998,6 +999,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   returns no runtime candidates. The generic popup's
   pre-existing recording of a rejected protected edit remains a P3; this slice
   does not change replay or allow edits in the REPL transcript.
+
 - **5b slice 2 — documentation and eldoc:** Vim `K` and `cljDoc` open
   documentation; a debounced, read-only tooling query shows the innermost
   call's argument lists in the status bar without overwriting command
@@ -1006,6 +1008,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   nREPL 1.3.0 checked source and REPL member completion, hint display and
   dismissal, command-message priority, and explicit documentation.
   Verification: 43 core, 42 extension and 6 real-server tests passed.
+
 - **5b slice 3 — completion popup UX:** the shared popup previews the
   highlighted candidate's documentation beside the list (late replies for an
   earlier candidate are discarded), ranks exact, prefix, then in-order fuzzy
@@ -1050,6 +1053,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   description, maps online URLs of nested classes to their local pages, and
   sends links to pages the local copy lacks (`docs/specs`, left-out modules)
   to Oracle's page for the same release.
+
 - **5b slice 4 — definition lookup:** `Mode.findDefinitionAtDot` makes
   `findDefinitionAtDot`, Vim `gd` and followed definition links mode-dispatched
   (default: the tags). Clojure source and REPL code ask the tooling session's
@@ -1076,6 +1080,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   left. Suites: core 3,471; Clojure extension 1,863 plus the new tests; the
   games extension's pure Clojure tests fail on origin/master too (core
   classes are not on their classpath).
+
 - **5b slice 5 — macroexpansion and inspection; phase accepted:**
   `cljMacroexpand1`/`cljMacroexpand` expand the innermost complete list at
   the caret in source or live REPL code on the tooling session, after the
@@ -1108,6 +1113,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   it proposed. Suites: core
   3,471 plus 11 real-server tests; Clojure extension 1,885; every other
   extension passes.
+
 - **1p — typed-pair integration; accepted:** core gains
   `Mode.canPairAfter` (default: a quote never pairs after a word or
   another quote) and `Mode.isPairDelimiter`, now also gating type-over.
@@ -1143,6 +1149,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   expansion in files and the REPL, a paired REPL form submitted and
   evaluated). Suites: core 3,472 plus 11 real-server tests; Clojure
   extension 1,961; every other extension passes.
+
 - **4b slice 1 — key bindings and current-form evaluation; accepted:**
   `Mode.getVimKeyMapResource` gives a mode a vim table matched before the
   global one; `KeyStrokeTrie.matchLayered` lets a partial mode binding fall
@@ -1156,6 +1163,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   leader change, and key tests that bypassed the extension's registrations.
   Verification: Xvfb drives against a live nREPL ran `,ee`, `,er`, visual
   `,E` and simple-mode Ctrl Alt X.
+
 - **4b slice 4 — jack-in and the owned runtime; accepted** (delivered before
   slices 2 and 3, which share no code with it): `ClojureLaunchPlan` lists a
   project's targets from its root markers (a `bb.edn` beside a JVM project is
@@ -1182,6 +1190,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   Verification: real Clojure CLI jack-in with a conflicting user alias in the
   cider and bare profiles (advertised operations checked), and an Xvfb drive of
   `cljJackIn`, Ctrl Alt X, `cljShowProcess` and `cljDisconnect` leaving no process.
+
 - **4b slice 2 — reload; accepted:** `NreplSession.runtimeAction` sends a
   middleware operation on the user session under the automatic-routing
   dialect gate, keeping the reply's own fields; `userOperation` picks the
@@ -1198,6 +1207,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   them). Verification: an Xvfb drive against a real Clojure CLI with
   cider-nrepl 0.50.2 reported `reloaded 1 namespace`, then `failed in
   app.core` after a broken form was saved.
+
 - **4b slice 3 — test runner; accepted:** `cljRunTests` runs the test
   at point, the source namespace or the project; Vim binds `tc`/`tn`/`ta`
   under the local leader. The current-test scope runs exactly the named
@@ -1216,6 +1226,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
   classpaths, not manifest-only entries. Printed reports cannot always
   distinguish multiline assertion text resembling report headings or
   distinguish an external helper sharing a local test's basename.
+
 - **4b phase review — accepted:** reviewed launcher ownership and
   replacement, reload and test ordering, interrupt routing and mode-local
   mappings. Recorded launcher P3s: restarting with the same plan can let
@@ -3448,6 +3459,129 @@ features.
   file loads. The macro ignores its body and yields nil, so loading the
   enclosing file does not evaluate those body forms. Explicit source
   evaluation of a form inside a comment remains possible.
+- **Vim structural mappings** follow
+  [vim-sexp](https://github.com/guns/vim-sexp) and
+  [vim-sexp-mappings-for-regular-people](https://github.com/tpope/vim-sexp-mappings-for-regular-people).
+  Every example below was run in nvim 0.12 against vim-sexp `b2ff453`
+  and tpope's mappings, local leader `\`.
+  - **Tables.** Clojure, EDN, Lisp and Scheme each get a mode Vim table,
+    and live Clojure REPL code uses Clojure's. The structural rows live in
+    one shared core table layered under each mode's own rows, so they are
+    written once. Clojure's evaluation rows stay in Clojure's table.
+  - **Opt-out.** The `vimSexpMappings` preference (default true) drops the
+    rows that take over core Vim keys: `W`, `B`, `E`, `gE`, `[[`, `]]`
+    and the `<`/`>` pairs below. Local-leader rows and the new text objects
+    shadow nothing and stay.
+  - **Opaque lines.** On comment, string and REPL-transcript lines the
+    element motions fall back to the WORD motions, as `(` and `)` fall back
+    to sentences.
+- **Movement**:
+  - `W` and `B` move to the next or previous element head, bounded by the
+    enclosing form. `WW` on `a` in `(a (b c) d)` goes `a` → `(` → `d`, and
+    a third `W` stays on `d`; `ww` still goes `a` → `(` → `b`.
+  - `E` and `gE` move to element tails: `EE` on `a` goes `a` → `)` → `d`;
+    `gE` on `d` goes to `)`.
+  - `[[` and `]]` move to the previous or next top-level form head. `[[`
+    on `2` in `(1 (a b))` / `(d (c d) 2)` goes to the head of the current
+    top-level form, `(d`; a second `[[` goes to `(1`. The same holds when
+    both forms share a line. vim-sexp's default column-zero heuristic lands
+    on `(c d)` there; the reader has no such limit.
+  - `[e` and `]e` select the previous or next element: `]e` on `a` in
+    `(a (b c) d)` enters Visual mode with `(b c)` selected. From Visual
+    mode the selection becomes that one element, and in operator-pending
+    mode `d]e` on `a` gives `(a  d)`.
+  - `<I` and `>I` insert at the head or tail of the enclosing form; see
+    Cursor insertion.
+- **Indent**:
+  - Core gains Vim's `=` operator: `={motion}` and Visual `=` reindent
+    the covered lines through the mode's formatter, as `indentRegion` does.
+  - Core `==` indents `[count]` enclosing syntactic forms without moving
+    the caret, wherever the mode defines forms. In Clojure, EDN, Lisp and
+    Scheme that is the enclosing form, or the current element at top level.
+    In other modes `==` indents `[count]` lines, as in Vim.
+  - `=-` indents the current top-level form (normal mode only).
+  - `indentRemovesExtraWhitespace` (default false) makes indenting also
+    remove trailing whitespace and whitespace just inside delimiters:
+    `(   foo a` → `(foo a`, `[  b  c  ]` → `[b  c]`, `c   )` → `c)`. Runs
+    of spaces between elements stay, since they are usually alignment.
+    Two consecutive blank lines stay; longer runs shrink to two. vim-sexp's
+    `g:sexp_indent_does_clean` does the same, except that it keeps one blank
+    line.
+  - `indentAlignsComments` (default false) makes indenting align the
+    end-of-line comments of each block in the range to one column, two
+    spaces after the block's longest code line; lines without a comment
+    count. A block ends at a blank line. vim-sexp's
+    `g:sexp_indent_aligns_comments` reaches the same column for one block
+    but groups by cost, splits at gaps of more than seven lines, leaves one
+    space after an uncommented line and rounds to even columns.
+  - Both preferences apply in every mode: delimiters are the mode's bracket
+    pairs and comments its line-comment syntax. Strings and block comments
+    are never changed.
+- **Wrapping**: `wrapParens`, `wrapBrackets` and `wrapBraces` take an
+  optional argument list. `form` wraps the enclosing form instead of the
+  element or selection, `tail` leaves the caret before the new closer
+  instead of after the opener, and `insert` enters insert mode. At the head,
+  a space follows the opener when an element follows.
+  - `<LocalLeader>i` and `<LocalLeader>I` wrap the enclosing form in `()`
+    with the caret at the head or tail: on `b` in `(a b c)`, `\i` gives
+    `(| (a b c))` and `\I` gives `((a b c)|)`.
+  - `<LocalLeader>[`, `<LocalLeader>]`, `<LocalLeader>{` and
+    `<LocalLeader>}` do the same with `[]` and `{}`.
+  - `<LocalLeader>w` and `<LocalLeader>W` wrap the element in `()` with
+    the caret at the head or tail: `\w` gives `(a (| b) c)` and `\W`
+    gives `(a (b|) c)`.
+  - `<LocalLeader>e[`, `<LocalLeader>e]`, `<LocalLeader>e{` and
+    `<LocalLeader>e}` wrap the element in `[]` or `{}`.
+  - All of them enter insert mode. A mode whose reader lacks the
+    delimiters refuses them, as the commands do.
+- **Text objects**:
+  - `if` and `af` take the enclosing form without or with its delimiters,
+    never its surrounding whitespace: `if` on `c` of `(a (b c) d)` selects
+    `b c`. On a delimiter they take that form, so `vif` on the `(` of
+    `(b c)` selects `b c`; outside any form, the current element.
+  - `iF` and `aF` take the top-level form: `iF` on `c` selects `a (b c) d`.
+  - `is` and `as` take a string or regex literal without or with its
+    quotes. j has no sentence object, so nothing is shadowed.
+  - `ie` and `ae` take an element: the string or comment at the caret, the
+    form when on a delimiter, a reader-prefix chain with its datum, else the
+    atom. `ae` adds the whitespace a deletion should take, and repeating it
+    in Visual mode extends the selection by an element.
+  - `iw` and `aw` stay Vim's word objects; vim-sexp defines no `w` object.
+    With Clojure's identifier characters, `viw` on `foo-bar` selects
+    `foo-bar`, and on `(` just `(`.
+- **Cursor insertion**: new `insertAtHead` and `insertAtTail` commands,
+  bound to `<LocalLeader>h` and `<LocalLeader>l` and to `<I` and `>I`,
+  move to the head or tail of the enclosing form and enter insert mode. At
+  the head, a space follows the opener when an element follows: on `b` in
+  `(a b)`, `<I` gives `(| a b)` and `>I` gives `(a b|)`. `\l` is also the
+  start of Conjure's `\ls` and `\lv` rows, so it waits for the next key;
+  `>I` does not.
+- **Structural splicing**, existing commands newly bound except the drags:
+  - `<LocalLeader>@`, `spliceSexp`: `(1 (2 3) 4)` → `(1 2 3 4)`.
+  - `<LocalLeader>o`, `raiseSexp form`, replaces the parent with the
+    enclosing form: on `3`, `(1 (2 3) 4)` → `(2 3)`.
+  - `<LocalLeader>O`, `raiseSexp`, replaces the parent with the element:
+    on `2`, `(1 (2 3) 4)` → `(1 2 4)`.
+  - `>f` and `<f`, new `dragSexpForward form` and `dragSexpBackward form`,
+    move the enclosing form: on `2`, `>f` gives `(1 4 (2 3))` and `<f`
+    gives `((2 3) 1 4)`.
+  - `>e` and `<e` move the element: on `2`, `>e` gives `(1 (3 2) 4)`.
+  - `>)` and `<(`, `slurpForward` and `slurpBackward`, move the named
+    delimiter outward: on `2`, `>)` gives `(1 (2 3 4))`.
+  - `<)` and `>(`, `barfForward` and `barfBackward`, move it inward: on
+    `2`, `<)` gives `(1 (2) 3 4)` and `>(` gives `(1 2 (3) 4)`.
+  - These pairs take over Vim's shift operators with the `f`, `e`, `(`,
+    `)` and `I` motions in these modes.
+- **`expandSelection`** replaces `lispSelectSyntax` outright: every caller
+  and binding moves, and Ctrl Shift M stays in Lisp and the Lisp shell.
+  - The first use selects the form at or beside the caret, and each further
+    use the enclosing one. As `lispSelectSyntax` does, the selection grows
+    to whole lines when the form owns them.
+  - It is reader-backed in Clojure, EDN, Lisp and Scheme and live REPL code.
+    In Java and other modes without a reader it works through the mode's
+    bracket matching: word, bracket contents, then the bracketed group.
+  - `markSexp` remains: it marks to the end of the next form and never
+    grows.
 - **`clj-kondo` diagnostics** (later, optional): run kondo on save,
   report as `BELOW` virtual text or a listing. Use the save-listener
   subscription above and reject results for a changed buffer. Out of
@@ -3473,6 +3607,14 @@ Check inline-result invalidation on edit, undo and reload, including a
 late server response, and save-listener cleanup if diagnostics are enabled.
 Choose a CLJS target for a `.cljc` buffer and verify its requests go to
 that session; reject stale results after switching dialects.
+Each Vim structural example above is a test, in Clojure, EDN, Lisp and
+Scheme where the delimiters exist. Further cases: the opt-out removes
+exactly the rows that shadow core keys; element motions fall back to WORD
+motions on comment, string and transcript lines; `==` in a mode without
+forms indents lines; and the indent preferences leave strings and block
+comments alone in every mode. Also check `expandSelection` growth and
+whole-line extension in Lisp and Java, and that each wrap, drag and
+insertion edit undoes in one step.
 
 ## Order and dependencies
 
