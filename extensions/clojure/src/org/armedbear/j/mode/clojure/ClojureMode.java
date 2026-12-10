@@ -126,6 +126,18 @@ public final class ClojureMode extends AbstractMode implements Mode {
         return Editor.preferences().getBooleanProperty(FOLD_COMMENT_FORMS, true);
     }
 
+    /** The shadow-cljs build cljSelectCljsBuild offers first. */
+    public static final String CLJS_BUILD = "ClojureMode.cljsBuild";
+
+    /** The configured build id without its colon, or null to offer the first build in shadow-cljs.edn. */
+    public static String cljsBuild() {
+        String value = Editor.preferences().getStringProperty(CLJS_BUILD);
+        if (value == null || value.isBlank())
+            return null;
+        String build = value.strip();
+        return build.startsWith(":") ? build.substring(1) : build;
+    }
+
     /** A positive integer preference; a missing, malformed or non-positive value reads as the default. */
     private static int positiveInteger(String key, int defaultValue) {
         String value = Editor.preferences().getStringProperty(key);

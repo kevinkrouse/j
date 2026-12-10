@@ -64,5 +64,7 @@ public final class ClojureMenus {
         menu.add(editor, "Set Runtime Profile...", 'F', "cljSetRuntimeProfile", connected);
         menu.add(editor, "Verify Session" + dialect, 'V', "cljVerifySession", connected);
         menu.add(editor, "Set Session Dialect...", 'S', "cljSetSessionDialect", connected);
+        menu.add(editor, "Select CLJS Build...", '\0', "cljSelectCljsBuild", connected);
+        menu.add(editor, "Set Buffer Dialect...", '\0', "cljSetBufferDialect", source);
     }
 }

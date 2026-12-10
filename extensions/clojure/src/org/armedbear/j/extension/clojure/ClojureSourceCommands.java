@@ -3,12 +3,17 @@
 package org.armedbear.j.extension.clojure;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
@@ -57,12 +62,20 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
  * <p>The dialect gate is atomic at dispatch: the requests go through
  * {@link NreplSession#evalInteractiveSource} and {@link NreplSession#loadFileInteractive},
  * which, under the session lock and before writing anything, refuse a
- * {@code .cljs} file (no CLJS session selection exists before Phase 6) and a
- * session whose dialect is not CLJ; namespace setup applies the same dialect
- * refusal before sending anything. A refusal never reaches the server; its
- * message, naming {@code cljVerifySession} and {@code cljSetSessionDialect},
- * becomes the status. Output and values route to the project's REPL through
- * the session's user-role events; the status bar shows the quick result.
+ * {@code .cljs} file and a session whose dialect is not CLJ; namespace
+ * setup applies the same dialect refusal before sending anything. A refusal
+ * never reaches the server; its message, naming {@code cljVerifySession} and
+ * {@code cljSetSessionDialect}, becomes the status. Output and values route
+ * to the project's REPL through the session's user-role events; the status
+ * bar shows the quick result.
+ *
+ * <p>ClojureScript source, a {@code .cljs} file or a {@code .cljc} buffer
+ * {@code cljSetBufferDialect} set to cljs, goes instead to the CLJS session
+ * {@code cljSelectCljsBuild} chose within the project's connection, through
+ * {@link NreplSession#evalCljs} and {@link NreplSession#loadFileCljs}, with
+ * no JVM namespace setup. Without a selected build it is refused at dispatch.
+ * A result that arrives after the buffer's dialect or the selected build
+ * changed is discarded, never shown.
  */
 public final class ClojureSourceCommands {
     private ClojureSourceCommands() {}
@@ -189,6 +202,10 @@ public final class ClojureSourceCommands {
         Optional<NamespaceSetup> setup = setup(editor, t);
         if (setup.isEmpty())
             return;
+        if (cljsRoute(source.buffer(), source.path())) {
+            loadCljs(editor, t, setup.get(), source, label);
+            return;
+        }
         CompletableFuture<Boolean> finished = new CompletableFuture<>();
         CompletionStage<NreplSession> prerequisite = setup.get()
                 .beforeLoad(loadDeclarations(source), finished).thenApply(ignored -> t.session());
@@ -201,6 +218,22 @@ public final class ClojureSourceCommands {
                     session.loadFileInteractive(source.source(), source.path(), source.filename()), label);
             setup.get().loadDispatched(request);
             return request;
+        });
+    }
+
+    /** shadow-cljs loads ClojureScript from the file on disk, so unsaved text would silently not load. */
+    private static void loadCljs(Editor editor, Target t, NamespaceSetup setup, ClojureSourceCapture.Captured source,
+            String label) {
+        if (source.buffer().isModified()) {
+            editor.status(label + ": save it first; shadow-cljs loads ClojureScript from the file on disk");
+            return;
+        }
+        enqueue(editor, t, setup, label, null, null, false, t.session().ready(), session -> {
+            if (!session.capabilities().contains("load-file")) {
+                editor.status("Server does not advertise load-file; cannot load " + source.filename());
+                return null;
+            }
+            return report(editor, t, session.loadFileCljs(source.source(), source.path(), source.filename()), label);
         });
     }
 
@@ -253,9 +286,9 @@ public final class ClojureSourceCommands {
             editor.status(source.filename() + ": " + refusal.get());
             return;
         }
-        if (cljsSource(source.path())) {
-            editor.status(source.filename() + ": ClojureScript namespaces need a selected CLJS session, "
-                    + "which is not supported yet");
+        if (cljsRoute(source.buffer(), source.path())) {
+            editor.status(source.filename() + ": cljSwitchNamespace moves the JVM user session; "
+                    + "ClojureScript source evaluates in its own namespace on the selected CLJS build");
             return;
         }
         Optional<Target> target = sourceTarget(editor);
@@ -296,9 +329,9 @@ public final class ClojureSourceCommands {
             editor.status(source.filename() + ": " + refusal.get());
             return;
         }
-        if (cljsSource(source.path())) {
-            editor.status(source.filename() + ": ClojureScript namespaces need a selected CLJS session, "
-                    + "which is not supported yet");
+        if (cljsRoute(source.buffer(), source.path())) {
+            editor.status(source.filename() + ": cljInitializeNamespace sets up JVM namespaces; "
+                    + "load ClojureScript on the selected CLJS build with cljLoadFile");
             return;
         }
         Optional<Target> target = sourceTarget(editor);
@@ -473,6 +506,109 @@ public final class ClojureSourceCommands {
         editor.status("Session dialect declared " + dialect.get().label() + ": " + target.get().key());
     }
 
+    /** {@code cljSelectCljsBuild}: prompt for the shadow-cljs build. */
+    public static void selectCljsBuild() {
+        selectCljsBuild(null);
+    }
+
+    /**
+     * {@code cljSelectCljsBuild build}: select the shadow-cljs build the
+     * project's ClojureScript source evaluates on, in a dedicated session of
+     * the project's connection; the user session stays JVM Clojure. The
+     * prompt offers {@code ClojureMode.cljsBuild}, else the first build in
+     * the project's {@code shadow-cljs.edn}. Selecting again replaces the
+     * CLJS session, and results still due from the old one are discarded.
+     */
+    public static void selectCljsBuild(String argument) {
+        Editor editor = Editor.currentEditor();
+        Optional<Target> target = target(editor);
+        if (target.isEmpty())
+            return;
+        Target t = target.get();
+        String answer = argument != null && !argument.isBlank() ? argument.trim()
+                : InputDialog.showInputDialog(editor, "shadow-cljs build:", "ClojureScript Build",
+                        defaultCljsBuild(t.key()));
+        if (answer == null)
+            return;
+        CompletionStage<String> selected;
+        try {
+            selected = t.session().selectCljsBuild(answer);
+        }
+        catch (IllegalArgumentException failure) {
+            editor.status(failure.getMessage());
+            return;
+        }
+        editor.status("Selecting CLJS build " + answer + " ...");
+        selected.whenComplete((build, failure) -> SwingUtilities.invokeLater(() -> {
+            if (current(t))
+                editor.status(failure != null ? cause(failure) : "CLJS build :" + build + " selected: " + t.key());
+        }));
+    }
+
+    /** {@code ClojureMode.cljsBuild}, else the first build in the project's shadow-cljs.edn, else nothing. */
+    private static String defaultCljsBuild(String key) {
+        String configured = ClojureMode.cljsBuild();
+        if (configured != null)
+            return configured;
+        try {
+            List<String> builds = ClojureLaunchPlan.shadowBuilds(Files.readString(Path.of(key, "shadow-cljs.edn")));
+            return builds.isEmpty() ? "" : builds.getFirst();
+        }
+        catch (IOException | InvalidPathException missing) {
+            return "";
+        }
+    }
+
+    /** {@code cljSetBufferDialect}: prompt for the current .cljc buffer's dialect. */
+    public static void setBufferDialect() {
+        setBufferDialect(null);
+    }
+
+    /**
+     * {@code cljSetBufferDialect clj|cljs}: choose where the current
+     * {@code .cljc} buffer evaluates, the JVM user session (clj, the
+     * default) or the selected CLJS build (cljs). A {@code .clj} file always
+     * evaluates as clj and a {@code .cljs} file as cljs. A result still due
+     * from the other choice is discarded.
+     */
+    public static void setBufferDialect(String argument) {
+        Editor editor = Editor.currentEditor();
+        Buffer buffer = editor.getBuffer();
+        String name = buffer.getFile() == null ? null : buffer.getFile().getName();
+        if (!(buffer.getMode() instanceof ClojureMode) || !cljcSource(name)) {
+            editor.status("cljSetBufferDialect applies to .cljc buffers; .clj evaluates as clj and .cljs as cljs");
+            return;
+        }
+        String answer = argument != null && !argument.isBlank() ? argument.trim()
+                : InputDialog.showInputDialog(editor, "Evaluate this buffer as (clj, cljs):",
+                        "Clojure Buffer Dialect", cljsRoute(buffer, name) ? "cljs" : "clj");
+        if (answer == null)
+            return;
+        Optional<Dialect> dialect = Dialect.parse(answer);
+        if (dialect.isEmpty()) {
+            editor.status("Unknown dialect: " + answer + " (use clj or cljs)");
+            return;
+        }
+        if (dialect.get() == Dialect.CLJS)
+            CLJC_DIALECTS.put(buffer, Dialect.CLJS);
+        else
+            CLJC_DIALECTS.remove(buffer);
+        editor.status(name + " evaluates as " + dialect.get().label() + (dialect.get() == Dialect.CLJS
+                ? " on the selected CLJS build" : " on the JVM user session"));
+    }
+
+    // .cljc buffers set to cljs; any other evaluates as clj. EDT only.
+    private static final Map<Buffer, Dialect> CLJC_DIALECTS = new WeakHashMap<>();
+
+    /** Whether source from {@code buffer}, a file at {@code path}, evaluates on the CLJS session. */
+    static boolean cljsRoute(Buffer buffer, String path) {
+        return cljsSource(path) || cljcSource(path) && CLJC_DIALECTS.get(buffer) == Dialect.CLJS;
+    }
+
+    private static boolean cljcSource(String path) {
+        return path != null && path.toLowerCase(Locale.ROOT).endsWith(".cljc");
+    }
+
     // ------------------------------------------------------------------
     // Internals
     // ------------------------------------------------------------------
@@ -585,27 +721,28 @@ public final class ClojureSourceCommands {
         if (setup.isEmpty())
             return;
         NreplSession session = t.session();
+        boolean cljs = cljsRoute(source.buffer(), source.path());
         // Never bootstrap an ns or evaluate the selection on a server without an inspector.
-        if (inspecting && (cljsSource(source.path()) || !session.supportsInspection())) {
-            editor.status(cljsSource(source.path()) ? "Inspect Region requires JVM Clojure source"
+        if (inspecting && (cljs || !session.supportsInspection())) {
+            editor.status(cljs ? "Inspect Region requires JVM Clojure source"
                     : "Inspect Region requires a connected CIDER inspector");
             return;
         }
-        boolean cljs = cljsSource(source.path());
+        // ClojureScript has no JVM namespace setup: its own ns, or the CLJS session's.
         String needed = declared == null || cljs ? null : declared.name();
-        // A .cljs file goes straight to the dialect gate, which refuses it at dispatch.
         CompletableFuture<Boolean> finished = cljs ? null : new CompletableFuture<>();
         CompletionStage<String> prerequisite;
         if (needed != null) {
             prerequisite = setup.get().ensureForEval(needed, declared.form(), finished)
                     .thenApply(ignored -> needed);
+        } else if (cljs) {
+            prerequisite = session.ready().thenApply(ready -> declared == null ? null : declared.name());
         } else {
             // The user namespace captured now or, while connecting, observed
             // by the handshake; reserved at once, so a setup requested after
             // this cannot rerun its ns form under the eval.
             prerequisite = session.ready().thenApply(ready -> ready.namespace(NreplSession.Role.USER).orElse(null));
-            if (!cljs)
-                setup.get().reserveForEval(prerequisite, finished);
+            setup.get().reserveForEval(prerequisite, finished);
         }
         enqueue(editor, t, setup.get(), label, needed, finished, needed != null, prerequisite, namespace -> {
             if (namespace == null && !cljs) {
@@ -616,12 +753,12 @@ public final class ClojureSourceCommands {
             var eval = new NreplSession.Evaluation(source.source(), namespace, source.path(), source.line(), source.column());
             if (inspecting)
                 return inspect(editor, t, source.buffer(), eval);
-            var request = session.evalInteractiveSource(eval);
+            var request = cljs ? session.evalCljs(eval) : session.evalInteractiveSource(eval);
             if (request.sessionId() != null) {
                 flashEvaluatedRegion(editor, source);
                 ClojureInlineResults.retract(source.buffer());
             }
-            return report(editor, t, request, label, source);
+            return report(editor, t, request, label, source, cljs);
         });
     }
 
@@ -775,24 +912,30 @@ public final class ClojureSourceCommands {
     }
 
     private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label) {
-        return report(editor, target, request, label, null);
+        return report(editor, target, request, label, null, false);
     }
 
     /**
      * The quick-eval status: the dialect captured at dispatch, then the
      * terminal outcome. A request refused at dispatch never reached the server
      * and its message is the status. A superseded session's outcome is not
-     * reported over the newer connection's state. A value of an evaluated
+     * reported over the newer connection's state, nor is a {@code source}
+     * result whose buffer has since switched dialect. A value of an evaluated
      * {@code source} also goes inline after it.
      */
     private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label,
-            ClojureSourceCapture.Captured source) {
+            ClojureSourceCapture.Captured source, boolean cljs) {
         String prefix = "[" + request.dialect().label() + "] " + label;
         editor.status(prefix + " ...");
         trackInput(target, request);
         request.result().whenComplete((reply, failure) -> SwingUtilities.invokeLater(() -> {
             if (!current(target))
                 return;
+            if (source != null && cljsRoute(source.buffer(), source.path()) != cljs) {
+                editor.status(prefix + ": result discarded; " + source.filename() + " now evaluates as "
+                        + (cljs ? "clj" : "cljs"));
+                return;
+            }
             editor.status(outcome(prefix, reply, failure));
             if (source != null && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null)
                 ClojureInlineResults.publish(source, oneLine(reply.value()));

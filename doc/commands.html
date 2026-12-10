@@ -71,6 +71,8 @@ The mail and news commands come from the <code>mail</code>
     <li><a href="commands.html#cljReloadClear">cljReloadClear</a></li>
     <li><a href="commands.html#cljRestart">cljRestart</a></li>
     <li><a href="commands.html#cljRunTests">cljRunTests</a></li>
+    <li><a href="commands.html#cljSelectCljsBuild">cljSelectCljsBuild</a></li>
+    <li><a href="commands.html#cljSetBufferDialect">cljSetBufferDialect</a></li>
     <li><a href="commands.html#cljSetRuntimeProfile">cljSetRuntimeProfile</a></li>
     <li><a href="commands.html#cljSetSessionDialect">cljSetSessionDialect</a></li>
     <li><a href="commands.html#cljShowMessages">cljShowMessages</a></li>
@@ -1100,6 +1102,18 @@ See <a href="mode-clojure.html#tests">Running Tests</a>.
 <br><br>
 <b>Default key mappings:</b> &lt;localleader&gt;tc, &lt;localleader&gt;tn and
 &lt;localleader&gt;ta in Clojure buffers in vim edit mode
+<br><br></dl><!--<hr>-->
+
+<a name="cljSelectCljsBuild">cljSelectCljsBuild</a><dl><dd>
+Selects the shadow-cljs build the current project's ClojureScript source evaluates on.
+It runs in a session of its own on the project's connection. See
+<a href="mode-clojure.html#clojurescript">ClojureScript</a>.
+<br><br></dl><!--<hr>-->
+
+<a name="cljSetBufferDialect">cljSetBufferDialect</a><dl><dd>
+Chooses whether the current .cljc buffer evaluates as clj or cljs.
+With cljs its evaluations go to the build cljSelectCljsBuild selected. See
+<a href="mode-clojure.html#clojurescript">ClojureScript</a>.
 <br><br></dl><!--<hr>-->
 
 <a name="cljSetRuntimeProfile">cljSetRuntimeProfile</a><dl><dd>

@@ -190,6 +190,11 @@ class ClojureLaunchPlanTest {
                 ClojureLaunchPlan.topLevel("{:builds {:app {:x \\}}} :deps true}"));
         assertEquals(Map.of(":a", "\\\"", ":b", "\\newline"), ClojureLaunchPlan.topLevel("{:a \\\" :b \\newline}"));
         assertEquals(Map.of(":a", "1"), ClojureLaunchPlan.topLevel("{:a 1 #_} :after 2"));
+        // cljSelectCljsBuild offers the first build; nested and discarded keys are not builds.
+        assertEquals(List.of("app", "test"), ClojureLaunchPlan.shadowBuilds(
+                "{:source-paths [\"src\"] :builds {:app {:target :node-script :devtools {:repl-init-ns x}}"
+                        + " #_:old #_{} :test {:target :node-test}}}"));
+        assertEquals(List.of(), ClojureLaunchPlan.shadowBuilds("{:source-paths [\"src\"]}"));
         // A backend selection never launches the frontend's alias or profile.
         Path cli = Files.createDirectory(directory.resolve("cli"));
         Files.writeString(cli.resolve("shadow-cljs.edn"), "{:deps {:aliases [:cljs]}}");

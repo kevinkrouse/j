@@ -610,6 +610,54 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
+    void cljcBufferSetToCljsEvaluatesOnTheSelectedBuildAndDropsAResultAfterSwitchingBack(@TempDir Path directory)
+            throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.add("shadow-remote-init");
+        server.operations = Set.copyOf(ops);
+        String source = "(ns app.shared)\n\n(defn f [] #?(:clj 1 :cljs 2))\n";
+        try (Fixture f = new Fixture(directory, "src/shared.cljc", source, null, server)) {
+            f.run(() -> ClojureSourceCommands.setBufferDialect("cljs"));
+            f.awaitStatus("shared.cljc evaluates as cljs");
+            evalDefnAt(f, 2);
+            f.awaitStatus("cljSelectCljsBuild");
+            f.assertNoEarlierEval();
+            f.run(() -> ClojureSourceCommands.selectCljsBuild("app"));
+            Map<String, Object> select = server.next("eval");
+            assertEquals("(shadow.cljs.devtools.api/nrepl-select :app)", select.get("code"));
+            String cljs = (String) select.get("session");
+            assertNotEquals(FakeNreplServer.USER, cljs);
+            done(server, select, "[:selected :app]");
+            f.awaitStatus("CLJS build :app selected");
+            // No JVM namespace setup: the first eval the server sees is the form, on the CLJS session.
+            evalDefnAt(f, 2);
+            Map<String, Object> eval = server.next("eval");
+            assertEquals(cljs, eval.get("session"));
+            assertEquals("app.shared", eval.get("ns"));
+            assertEquals("(defn f [] #?(:clj 1 :cljs 2))", eval.get("code"));
+            done(server, eval, "#'app.shared/f");
+            f.awaitStatus("[cljs] shared.cljc:3 => #'app.shared/f");
+            // Switching the buffer back to clj while a CLJS result is due discards that result.
+            evalDefnAt(f, 2);
+            Map<String, Object> late = server.next("eval");
+            assertEquals(cljs, late.get("session"));
+            f.run(() -> ClojureSourceCommands.setBufferDialect("clj"));
+            done(server, late, "2");
+            f.awaitStatus("result discarded; shared.cljc now evaluates as clj");
+            evalDefnAt(f, 2);
+            Map<String, Object> setup = server.next("eval");
+            assertEquals(FakeNreplServer.TOOL, setup.get("session"), "clj source sets up its JVM namespace");
+            assertEquals("(ns app.shared)", setup.get("code"));
+            done(server, setup, "nil");
+            Map<String, Object> jvm = server.next("eval");
+            assertEquals(FakeNreplServer.USER, jvm.get("session"));
+            done(server, jvm, "#'app.shared/f");
+            f.awaitStatus("[clj] shared.cljc:3 => #'app.shared/f");
+        }
+    }
+
+    @Test
     void switchCapableUnknownSessionBlocksUntilDeclaredAndDeclarationLastsOneRequest(@TempDir Path directory)
             throws Exception {
         try (Fixture f = new Fixture(directory, "src/demo.clj", DEFN_SOURCE, null)) {

@@ -107,7 +107,7 @@ public final class NreplSession implements AutoCloseable {
 
     private enum Operation {
         CLONE, DESCRIBE, MIDDLEWARE, EVAL, LOAD, STDIN, INTERRUPT, PROBE, COMPLETION, DOCUMENTATION, ELDOC, JAVA,
-        MACROEXPAND, INSPECT, RUNTIME_ACTION, RUNTIME_CONTROL;
+        MACROEXPAND, INSPECT, RUNTIME_ACTION, RUNTIME_CONTROL, CLJS_SELECT;
 
         boolean runsCode() {
             return this == EVAL || this == LOAD || this == RUNTIME_ACTION;
@@ -133,7 +133,16 @@ public final class NreplSession implements AutoCloseable {
         boolean prettyPrinter;
         Set<String> capabilities = Set.of();
 
-        Peer(Role role) { this.role = role; }
+        // The CLJS route: a clone shadow-cljs switched to one build. It reports
+        // as the user's role but never moves the user's namespace or dialect.
+        final boolean cljsRoute;
+
+        Peer(Role role) { this(role, false); }
+
+        Peer(Role role, boolean cljsRoute) {
+            this.role = role;
+            this.cljsRoute = cljsRoute;
+        }
     }
 
     private static final List<String> DOCUMENTATION_FIELDS = List.of("ns", "name", "arglists-str", "forms-str", "doc");
@@ -170,7 +179,7 @@ public final class NreplSession implements AutoCloseable {
         // Dispatch order for a request whose reply may set the persistent
         // namespace; an older reply never overwrites a newer observation.
         long seq = -1;
-        final StringBuilder stderr; // namespace setup only: the tail of this request's err stream
+        final StringBuilder stderr; // namespace setup and CLJS only: the tail of this request's err stream
         boolean stderrTruncated;
         List<Object> completionItems; // completion only: candidates streamed by reply messages
         // Inspector start or navigation only: each reply's value is a whole
@@ -182,12 +191,12 @@ public final class NreplSession implements AutoCloseable {
         String inspectorPath;
         long generation = -1;
 
-        Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup) {
+        Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup, boolean keepStderr) {
             this.role = role;
             this.operation = operation;
             this.explicitNamespace = explicitNamespace;
             this.namespaceSetup = namespaceSetup;
-            this.stderr = namespaceSetup ? new StringBuilder() : null;
+            this.stderr = keepStderr ? new StringBuilder() : null;
         }
 
         void control(String key, Object value) {
@@ -242,7 +251,7 @@ public final class NreplSession implements AutoCloseable {
          */
         boolean internal() {
             return operation == Operation.CLONE || operation == Operation.DESCRIBE || operation == Operation.MIDDLEWARE
-                    || operation == Operation.INSPECT || operation.scopedTooling();
+                    || operation == Operation.INSPECT || operation == Operation.CLJS_SELECT || operation.scopedTooling();
         }
 
         /** Completion replies stream their candidates in one or more messages; keep them bounded. */
@@ -309,6 +318,10 @@ public final class NreplSession implements AutoCloseable {
     // The user session's inspector token: each accepted inspector start or
     // navigation takes the next one, so only the newest result is current.
     private long inspectionGeneration;
+    // The CLJS session and the build shadow-cljs selected it for; a newer
+    // selection retires it, and its late results are discarded.
+    private Peer cljs;
+    private String cljsBuild;
 
     private NreplSession(RuntimeProfile profile, EndpointSource source, NreplJournal journal, Consumer<Event> events,
             int handshakeMillis) {
@@ -664,18 +677,140 @@ public final class NreplSession implements AutoCloseable {
     }
 
     private Request loadFile(Role role, String source, String path, String name, boolean automatic, boolean prettyPrint) {
+        return send(role, Operation.LOAD, loadMessage(source, path, name), false, automatic,
+                cljsSource(path) || cljsSource(name), false, null, -1, NOT_INSPECTION, prettyPrint);
+    }
+
+    private static Map<String, Object> loadMessage(String source, String path, String name) {
         Map<String, Object> message = message("load-file");
         message.put("file", Objects.requireNonNull(source));
         if (path != null)
             message.put("file-path", path);
         if (name != null)
             message.put("file-name", name);
-        return send(role, Operation.LOAD, message, false, automatic, cljsSource(path) || cljsSource(name), false,
-                null, -1, NOT_INSPECTION, prettyPrint);
+        return message;
     }
 
     private static boolean cljsSource(String filename) {
         return filename != null && filename.toLowerCase(Locale.ROOT).endsWith(".cljs");
+    }
+
+    /** An op only shadow-cljs's nREPL middleware advertises; it marks a shadow endpoint. */
+    private static final String SHADOW_OPERATION = "shadow-remote-init";
+    private static final String NO_CLJS_BUILD =
+            "No CLJS build is selected for ClojureScript evaluation; choose one with cljSelectCljsBuild";
+    private static final String CLJS_UNSELECTED = "The CLJS session is not selected for a build (still selecting, "
+            + "or shadow-cljs left it); select one with cljSelectCljsBuild";
+    private static final String CLJS_REPLACED = "A newer CLJS build selection replaced this session; evaluate again";
+    private static final String CLJS_DISCARDED = "The CLJS build selection changed; this result was discarded";
+
+    /**
+     * Selects shadow-cljs build {@code build}, with or without its colon, for
+     * ClojureScript evaluation on a dedicated session of this connection: a
+     * fresh clone that shadow's {@code nrepl-select} switches to the build,
+     * so the user session, its namespace, {@code *1} and dialect stay JVM
+     * Clojure. An earlier CLJS session is retired at once and its late
+     * results are discarded. Completes with the build's name once shadow
+     * confirms; fails when this is not shadow-cljs's nREPL or the build's
+     * watch is not running. A malformed name throws
+     * {@link IllegalArgumentException}.
+     */
+    public CompletionStage<String> selectCljsBuild(String build) {
+        String stripped = build.strip();
+        String id = stripped.startsWith(":") ? stripped.substring(1) : stripped;
+        if (!id.matches("[\\w.*+!?<>=-]+(/[\\w.*+!?<>=-]+)?"))
+            throw new IllegalArgumentException("Not a shadow-cljs build id: " + build);
+        Peer peer;
+        synchronized (lock) {
+            if (state != State.READY)
+                return CompletableFuture.failedStage(new IOException("nREPL session is not ready"));
+            if (!peers.get(Role.USER).capabilities.contains(SHADOW_OPERATION))
+                return CompletableFuture.failedStage(new IOException("The connected nREPL is not shadow-cljs's; "
+                        + "connect to the shadow-cljs server to evaluate ClojureScript"));
+            if (cljs != null)
+                retired.add(cljs);
+            peer = cljs = new Peer(Role.USER, true);
+            cljsBuild = id;
+        }
+        Map<String, Object> select = message("eval");
+        select.put("code", "(shadow.cljs.devtools.api/nrepl-select :" + id + ")");
+        return cloneAndDescribe(peer)
+                .thenCompose(ignored -> send(Role.USER, Operation.CLJS_SELECT, select, false, false, false, false,
+                        peer, -1).result())
+                .thenApply(reply -> {
+                    String refusal = null;
+                    synchronized (lock) {
+                        if (peer != cljs)
+                            refusal = "A later CLJS build selection replaced :" + id;
+                        else if (!reply.error() && ("[:selected :" + id + "]").equals(reply.value()))
+                            peer.dialect = Dialect.CLJS;
+                        else
+                            refusal = "CLJS build :" + id + " was not selected: " + selectFailure(reply);
+                    }
+                    if (refusal != null)
+                        throw new CompletionException(new IOException(refusal));
+                    return id;
+                });
+    }
+
+    /** Why shadow refused a selection: the last line of its error output, else the reply's own answer. */
+    private static String selectFailure(Reply reply) {
+        String line = lastLine(reply.data().get("err"));
+        if (line != null)
+            return line;
+        if (":missing-nrepl-middleware".equals(reply.value()))
+            return "shadow-cljs's nREPL middleware is not installed";
+        return reply.exception() != null ? reply.exception() : String.valueOf(reply.value());
+    }
+
+    private static String lastLine(Object text) {
+        if (!(text instanceof CharSequence chars))
+            return null;
+        String last = null;
+        for (String line : chars.toString().split("\n"))
+            if (!line.isBlank())
+                last = line.strip();
+        return last;
+    }
+
+    /** The build the CLJS session is selected for; empty while none is, or after shadow-cljs left it. */
+    public Optional<String> cljsBuild() {
+        synchronized (lock) {
+            return cljs != null && cljs.dialect == Dialect.CLJS ? Optional.of(cljsBuild) : Optional.empty();
+        }
+    }
+
+    /** The CLJS session's server ID; empty before a selection cloned one. */
+    public Optional<String> cljsSessionId() {
+        synchronized (lock) {
+            return cljs == null ? Optional.empty() : Optional.ofNullable(cljs.id);
+        }
+    }
+
+    /**
+     * An interactive evaluation on the selected CLJS session, never the
+     * user's. It is refused without sending when no build is selected,
+     * shadow-cljs left the build, or a newer selection replaced the session;
+     * a reply arriving after a newer selection fails as stale.
+     */
+    Request evalCljs(Evaluation evaluation) {
+        return sendCljs(Operation.EVAL, evalMessage(evaluation));
+    }
+
+    /** {@link #evalCljs} for a whole file; shadow-cljs loads it from {@code path} on disk. */
+    Request loadFileCljs(String source, String path, String name) {
+        return sendCljs(Operation.LOAD, loadMessage(source, path, name));
+    }
+
+    private Request sendCljs(Operation operation, Map<String, Object> message) {
+        Peer target;
+        synchronized (lock) { target = cljs; }
+        if (target != null)
+            return send(Role.USER, operation, message, false, false, false, false, target, -1);
+        IOException refusal = new IOException(NO_CLJS_BUILD);
+        CompletableFuture<Reply> failed = new CompletableFuture<>();
+        failed.completeExceptionally(refusal);
+        return new Request(connection.rejected(refusal).id(), null, Dialect.CLJS, failed);
     }
 
     public Request interrupt(Role role, String interruptId) {
@@ -1361,13 +1496,14 @@ public final class NreplSession implements AutoCloseable {
     }
 
     /**
-     * The shared request layer. Before CLJS session selection exists, any
-     * eval/load of {@code .cljs} source is refused; automatic file routing also
-     * requires a CLJ session. Every accepted eval/load on a switch-capable
-     * endpoint invalidates that session's verification at dispatch. A {@code
-     * setup} request is gated on the user session's dialect, the target of
-     * the source it prepares, never on the tooling session's own
-     * classification, and keeps its bounded stderr for the reply.
+     * The shared request layer. An eval/load of {@code .cljs} source is
+     * refused on the JVM sessions: only the selected CLJS session takes it.
+     * Automatic file routing also requires a CLJ session. Every accepted
+     * eval/load on a switch-capable endpoint invalidates that session's
+     * verification at dispatch; the CLJS session's selection is shadow's to
+     * end. A {@code setup} request is gated on the user session's dialect,
+     * the target of the source it prepares, never on the tooling session's
+     * own classification, and keeps its bounded stderr for the reply.
      */
     private Request send(Role role, Operation operation, Map<String, Object> message, boolean internal,
             boolean automatic, boolean cljsSource, boolean setup) {
@@ -1401,7 +1537,8 @@ public final class NreplSession implements AutoCloseable {
             boolean automatic, boolean cljsSource, boolean setup, Peer target, long describeSeq, long inspection,
             boolean prettyPrint) {
         Objects.requireNonNull(role);
-        Pending item = new Pending(role, operation, message.containsKey("ns"), setup);
+        Pending item = new Pending(role, operation, message.containsKey("ns"), setup,
+                setup || target != null && target.cljsRoute);
         item.inspector = inspection != NOT_INSPECTION;
         NreplConnection.Request raw;
         boolean dialectChanged = false;
@@ -1427,8 +1564,12 @@ public final class NreplSession implements AutoCloseable {
             else if (operation.scopedTooling()
                     && (target != current || completionRoute() == null))
                 failure = new StaleCompletionRoute();
-            else if (target != null && target != current)
+            else if (target != null && target.cljsRoute && target != cljs)
+                failure = new IOException(CLJS_REPLACED);
+            else if (target != null && target != current && !target.cljsRoute)
                 failure = new IOException("nREPL session was retired");
+            else if (peer.cljsRoute && operation.runsCode() && peer.dialect != Dialect.CLJS)
+                failure = new IOException(CLJS_UNSELECTED);
             else if (inspection >= 0 && inspection != inspectionGeneration)
                 failure = new IOException("A newer inspection replaced this one; inspect again");
             else if (!internal && role == Role.TOOLING && (operation == Operation.EVAL || operation == Operation.LOAD)
@@ -1436,8 +1577,8 @@ public final class NreplSession implements AutoCloseable {
                 failure = toolingUnavailable != null ? new IOException(toolingUnavailable.getMessage())
                         : new IOException("A replacement tooling session is starting; wait until it is ready");
             else if (cljsSource)
-                failure = new IOException("ClojureScript runtime operations need a selected CLJS session, "
-                        + "which is not supported yet; local editing remains available");
+                failure = new IOException("ClojureScript source runs only on a selected CLJS session, "
+                        + "never on the JVM sessions");
             else if (!internal && !peer.capabilities.contains(op))
                 failure = new IOException("nREPL session does not advertise " + op);
             else if (operation != Operation.CLONE && peer.id == null)
@@ -1457,7 +1598,7 @@ public final class NreplSession implements AutoCloseable {
                         item.generation = ++inspectionGeneration;
                     // A completion probe or query is read-only: it cannot switch the
                     // evaluator, so it never invalidates the session's verification.
-                    if (operation.runsCode() && switchCapable() && peer.dialect != Dialect.UNKNOWN) {
+                    if (operation.runsCode() && switchCapable() && peer.dialect != Dialect.UNKNOWN && !peer.cljsRoute) {
                         // A declaration lasts only until the next request that
                         // could switch the evaluator, like any verification.
                         peer.dialect = Dialect.UNKNOWN;
@@ -1486,6 +1627,7 @@ public final class NreplSession implements AutoCloseable {
         if (dialectChanged)
             notifyDialect(role);
         raw.result().whenComplete((terminal, failure) -> {
+            boolean stale;
             synchronized (lock) {
                 outstanding.remove(raw.id(), item);
                 Peer peer = item.peer;
@@ -1495,9 +1637,12 @@ public final class NreplSession implements AutoCloseable {
                             && connection.state() == NreplConnection.State.CONNECTED)
                         peer.waiting = item.inputTarget;
                 }
+                stale = peer.cljsRoute && peer != cljs;
             }
             if (failure != null)
                 item.result.completeExceptionally(unwrap(failure));
+            else if (stale)
+                item.result.completeExceptionally(new IOException(CLJS_DISCARDED));
             else
                 item.result.complete(item.reply());
             if (operation == Operation.LOAD && raw.accepted() && state == State.READY)
@@ -1633,7 +1778,11 @@ public final class NreplSession implements AutoCloseable {
     private CompletableFuture<?> cloneAndDescribe(Role role) {
         Peer peer;
         synchronized (lock) { peer = peers.get(role); }
-        Request clone = send(role, Operation.CLONE, message("clone"), true, false, false, false, peer, -1);
+        return cloneAndDescribe(peer);
+    }
+
+    private CompletableFuture<?> cloneAndDescribe(Peer peer) {
+        Request clone = send(peer.role, Operation.CLONE, message("clone"), true, false, false, false, peer, -1);
         return clone.result().thenCompose(reply -> {
             synchronized (lock) {
                 if (reply.error() || peer.id == null)
@@ -1694,7 +1843,7 @@ public final class NreplSession implements AutoCloseable {
             if (exception == null)
                 exception = rootException;
             String observed = null;
-            boolean persistent = false, needInput, dialectChanged = false, reclassified = false;
+            boolean persistent = false, needInput, dialectChanged = false, reclassified = false, stale = false;
             synchronized (lock) {
                 if (state == State.CLOSED)
                     return;
@@ -1721,7 +1870,7 @@ public final class NreplSession implements AutoCloseable {
                     }
                     if (fields.get("aux") instanceof Map<?, ?> aux && aux.get("current-ns") instanceof String current) {
                         observed = current;
-                        persistent = observe(peer, item, current);
+                        persistent = observe(peer, item, current) && !peer.cljsRoute;
                     }
                     if (state == State.READY && peer == peers.get(item.role)) {
                         // A later describe (after load) refreshes capabilities. Merge rather
@@ -1783,7 +1932,22 @@ public final class NreplSession implements AutoCloseable {
                         item.control("expansion", expansion);
                 } else if (namespace != null && item.operation == Operation.EVAL) {
                     observed = namespace;
-                    persistent = !item.explicitNamespace && observe(peer, item, namespace);
+                    persistent = !item.explicitNamespace && observe(peer, item, namespace) && !peer.cljsRoute;
+                }
+                if (peer.cljsRoute && item.operation.runsCode()) {
+                    stale = peer != cljs;
+                    // shadow-cljs answers a runtime exception with this value and its message in err.
+                    if (":repl/exception!".equals(value)) {
+                        value = null;
+                        exception = Objects.requireNonNullElse(lastLine(item.stderr), "ClojureScript exception");
+                    } else if (exception == null && "nil".equals(value)
+                            && item.stderr.indexOf("No available JS runtime") >= 0) {
+                        value = null;
+                        exception = "No available JS runtime; start the build's JavaScript runtime";
+                    }
+                    // A worker exit or :cljs/quit returns the session to JVM Clojure.
+                    if (":cljs/quit".equals(value) || item.stderr.indexOf("You are now in CLJ again") >= 0)
+                        peer.dialect = Dialect.UNKNOWN;
                 }
                 // An inspector's value is its whole rendering, never printed output; the newest wins.
                 if (item.inspector) {
@@ -1831,7 +1995,7 @@ public final class NreplSession implements AutoCloseable {
             if (observed != null)
                 emit(message, item.role, Kind.NAMESPACE, observed, persistent);
             if (!item.internal()) {
-                if (value != null && !item.inspector)
+                if (value != null && !item.inspector && !stale)
                     emit(message, item.role, Kind.VALUE, value, false);
                 if (item.role == Role.USER && item.operation.runsCode() && !item.inspector
                         && message.status().contains("nrepl.middleware.print/truncated"))
@@ -1861,6 +2025,8 @@ public final class NreplSession implements AutoCloseable {
                 for (Peer peer : peers.values())
                     if (session.equals(peer.id))
                         role = peer.role;
+                if (cljs != null && session.equals(cljs.id))
+                    role = cljs.role;
                 for (Peer peer : retired)
                     if (session.equals(peer.id))
                         role = peer.role;

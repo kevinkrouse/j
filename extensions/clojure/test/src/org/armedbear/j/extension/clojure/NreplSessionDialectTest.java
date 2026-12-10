@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 
-/** Per-session dialect classification, overrides, invalidation and the pre-CLJS runtime gate. */
+/** Per-session dialect classification, overrides, invalidation, the JVM sessions' CLJS gate and the CLJS route. */
 public class NreplSessionDialectTest {
     private static final List<String> PIGGIEBACK_MIDDLEWARE =
             List.of("#'nrepl.middleware.session/session", "#'cider.piggieback/wrap-cljs-repl");
@@ -353,7 +353,7 @@ public class NreplSessionDialectTest {
                     IOException failure = failed(refused.result());
                     assertTrue(failure.getMessage().contains("CLJS session"), failure.getMessage());
                 }
-                // Even a declared CLJS session cannot take .cljs source before CLJS selection exists.
+                // A .cljs suffix never makes the user session a CLJS session, even one declared CLJS.
                 session.declareSessionDialect(Role.USER, Dialect.CLJS);
                 failed(session.evalSource(Role.USER, source("(f)", "ui.cljs")).result());
                 // .cljc routing requires the CLJ runtime.
@@ -444,10 +444,174 @@ public class NreplSessionDialectTest {
                 Map<String, Object> seen = setupSeen(server, setup, "(ns app.util)");
                 server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "status", List.of("done"))));
                 assertFalse(result(setup).error());
-                // .cljs source is refused before CLJS selection exists, whatever the dialect.
+                // .cljs source never runs on the JVM sessions, whatever the dialect.
                 IOException cljs = failed(session.evalNamespaceSetup(
                         new Evaluation("(ns ui)", "user", "src/ui.cljs", 1, 0)).result());
                 assertTrue(cljs.getMessage().contains("CLJS session"), cljs.getMessage());
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    /** Selects build :app, answering shadow's confirmation as shadow-cljs 3.6 does; returns its session's ID. */
+    private static String selectApp(FakeNreplServer server, NreplSession session) throws Exception {
+        CompletionStage<String> selected = session.selectCljsBuild(":app");
+        Map<String, Object> select = server.next("eval");
+        assertEquals("(shadow.cljs.devtools.api/nrepl-select :app)", select.get("code"));
+        String id = (String) select.get("session");
+        assertNotEquals(FakeNreplServer.USER, id, "the user session never switches to CLJS");
+        assertNotEquals(FakeNreplServer.TOOL, id);
+        server.send(FakeNreplServer.reply(select, Map.of("out", "To quit, type: :cljs/quit\n")));
+        server.send(FakeNreplServer.reply(select, Map.of("value", "[:selected :app]", "ns", "cljs.user",
+                "status", List.of("done"))));
+        assertEquals("app", selected.toCompletableFuture().get(5, TimeUnit.SECONDS));
+        return id;
+    }
+
+    @Test
+    void aSelectedCljsBuildEvaluatesOnItsOwnCloneAndNeverOnTheUserSession() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE, events));
+            try {
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                String cljs = selectApp(server, session);
+                assertEquals(Optional.of("app"), session.cljsBuild());
+                assertEquals(Optional.of(cljs), session.cljsSessionId());
+                events.clear();
+                Request eval = session.evalCljs(new Evaluation("(+ 40 2)", "app.shared", "src/app/shared.cljc", 3, 0));
+                assertEquals(Dialect.CLJS, eval.dialect());
+                assertEquals(cljs, eval.sessionId());
+                Map<String, Object> seen = server.next("eval");
+                assertEquals(cljs, seen.get("session"));
+                assertEquals("app.shared", seen.get("ns"));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "42", "ns", "app.shared", "status", List.of("done"))));
+                assertEquals("42", result(eval).value());
+                assertEquals(Role.USER, event(events, e -> e.kind() == Kind.VALUE).role(), "values show in the REPL");
+                // The user session keeps its namespace, its declaration and its dialect.
+                assertEquals("start-user", session.namespace(Role.USER).orElseThrow());
+                assertEquals(Dialect.CLJ, session.dialect(Role.USER));
+                assertTrue(session.dialectDeclared(Role.USER));
+                // The same .cljc source routed to the JVM reaches the user session; .cljs never does.
+                Request jvm = session.evalSource(Role.USER, source("(f)", "src/app/shared.cljc"));
+                assertEquals(FakeNreplServer.USER, answer(server, jvm, "1").get("session"));
+                session.declareSessionDialect(Role.USER, Dialect.CLJ);
+                IOException refused = failed(session.evalSource(Role.USER, source("(f)", "src/app/ui.cljs")).result());
+                assertTrue(refused.getMessage().contains("CLJS session"), refused.getMessage());
+                Request load = session.loadFileCljs("(ns app.ui)", "/p/src/app/ui.cljs", "ui.cljs");
+                Map<String, Object> loaded = server.next("load-file");
+                assertEquals(cljs, loaded.get("session"));
+                assertEquals("/p/src/app/ui.cljs", loaded.get("file-path"));
+                server.send(FakeNreplServer.reply(loaded, Map.of("value", "nil", "status", List.of("done"))));
+                assertFalse(result(load).error());
+                assertEquals("start-user", session.namespace(Role.USER).orElseThrow());
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void shadowCljsErrorsFailTheRequestAndLeavingTheBuildEndsTheSelection() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                selectApp(server, session);
+                // shadow-cljs reports a runtime exception as a value, never as an nREPL error.
+                Request thrown = session.evalCljs(new Evaluation("(throw (js/Error. \"boom\"))"));
+                Map<String, Object> seen = server.next("eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("err", "\nExecution error (Error) at (<cljs repl>:1).\nboom\n")));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", ":repl/exception!", "ns", "cljs.user")));
+                server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                Reply exception = result(thrown);
+                assertTrue(exception.error());
+                assertEquals("boom", exception.exception());
+                assertNull(exception.value());
+                Request unanswered = session.evalCljs(new Evaluation("(+ 1 1)"));
+                seen = server.next("eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("err", "No available JS runtime.\n"
+                        + "See https://shadow-cljs.github.io/docs/UsersGuide.html#repl-troubleshooting")));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "ns", "cljs.user", "status", List.of("done"))));
+                Reply noRuntime = result(unanswered);
+                assertTrue(noRuntime.error());
+                assertTrue(noRuntime.exception().contains("No available JS runtime"), noRuntime.exception());
+                // The build's worker exited: shadow-cljs put the session back in JVM Clojure.
+                Request exited = session.evalCljs(new Evaluation("(+ 1 1)"));
+                seen = server.next("eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("err",
+                        "The worker for this REPL has exited. You are now in CLJ again.\n")));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "ns", "shadow.user", "status", List.of("done"))));
+                result(exited);
+                assertEquals(Optional.empty(), session.cljsBuild());
+                IOException refused = failed(session.evalCljs(new Evaluation("(+ 1 1)")).result());
+                assertTrue(refused.getMessage().contains("cljSelectCljsBuild"), refused.getMessage());
+                Request marker = session.eval(Role.USER, new Evaluation(":marker"));
+                assertEquals(":marker", answer(server, marker, ":marker").get("code"), "the refusal sent nothing");
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void reselectingABuildDiscardsTheOldSessionsLateResultAndRoutesToTheNewOne() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE, events));
+            try {
+                String old = selectApp(server, session);
+                Request inFlight = session.evalCljs(new Evaluation("(slow)"));
+                Map<String, Object> seen = server.next("eval");
+                assertEquals(old, seen.get("session"));
+                String fresh = selectApp(server, session);
+                assertNotEquals(old, fresh);
+                events.clear();
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "1", "status", List.of("done"))));
+                IOException stale = failed(inFlight.result());
+                assertTrue(stale.getMessage().contains("discarded"), stale.getMessage());
+                assertTrue(events.stream().noneMatch(e -> e.kind() == Kind.VALUE), "a stale value never reaches the REPL");
+                Request next = session.evalCljs(new Evaluation("(fast)"));
+                assertEquals(fresh, answer(server, next, "2").get("session"));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void aCljsBuildNeedsAShadowCljsEndpointAndARunningWatch() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                IOException none = failed(session.evalCljs(new Evaluation("1")).result());
+                assertTrue(none.getMessage().contains("cljSelectCljsBuild"), none.getMessage());
+                IOException generic = failed(session.selectCljsBuild("app"));
+                assertTrue(generic.getMessage().contains("not shadow-cljs's"), generic.getMessage());
+                assertEquals(Optional.empty(), session.cljsSessionId(), "nothing was cloned");
+                assertThrows(IllegalArgumentException.class, () -> session.selectCljsBuild("two words"));
+            }
+            finally { shutdown(session); }
+        }
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                CompletionStage<String> selected = session.selectCljsBuild("app");
+                Map<String, Object> select = server.next("eval");
+                server.send(FakeNreplServer.reply(select, Map.of("err", "Execution error (ExceptionInfo) at "
+                        + "shadow.cljs.devtools.server.nrepl-impl/repl-init (nrepl_impl.clj:30).\n"
+                        + "watch for build not running\n")));
+                server.send(FakeNreplServer.reply(select, Map.of("ex", "class clojure.lang.ExceptionInfo",
+                        "status", List.of("eval-error"))));
+                server.send(FakeNreplServer.reply(select, Map.of("status", List.of("done"))));
+                IOException watch = failed(selected);
+                assertTrue(watch.getMessage().endsWith(": watch for build not running"), watch.getMessage());
+                assertEquals(Optional.empty(), session.cljsBuild());
+                IOException refused = failed(session.evalCljs(new Evaluation("1")).result());
+                assertTrue(refused.getMessage().contains("cljSelectCljsBuild"), refused.getMessage());
             }
             finally { shutdown(session); }
         }

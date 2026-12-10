@@ -389,7 +389,7 @@ and 0.50.2. Babashka uses its built-in server. shadow-cljs runs
 <code>npx shadow-cljs server</code>, which builds its own classpath as
 <code>shadow-cljs.edn</code>'s <code>:deps</code> or <code>:lein</code> says,
 and reports its port under its <code>:cache-root</code>; it selects no
-ClojureScript build, and ClojureScript evaluation is not supported yet. A
+ClojureScript build itself (see <a href="#clojurescript">ClojureScript</a>). A
 shadow-cljs server already running is connected to with
 <code>cljConnect</code>, never launched again. The executables are
 <code>clojure</code>, <code>lein</code>, <code>bb</code> and <code>npx</code>
@@ -514,8 +514,8 @@ the namespace also clears its stuck state. If the replacement session also
 gets stuck or its handshake fails, j stops replacing it and asks you to
 reconnect with <code>cljConnect</code> or restart the runtime.
 <p>
-ClojureScript buffers cannot be evaluated until a ClojureScript target is
-supported and selected. For endpoints that can switch evaluators, source
+ClojureScript source evaluates on a session of its own, described under
+<a href="#clojurescript">ClojureScript</a>. For endpoints that can switch evaluators, source
 evaluation is blocked when the user session's dialect is unknown. Use
 <code>cljVerifySession</code> or <code>cljSetSessionDialect</code> to establish
 the dialect; a subsequent evaluation can invalidate that declaration.
@@ -527,6 +527,35 @@ reconnecting, and is remembered for the project and endpoint;
 prompt and each evaluation's status show the session's classified dialect, for
 example <code>user [clj]=&gt;</code>. Printed output and results appear in the
 project's REPL as they arrive, even while you stay in the source buffer.
+
+<h3><a name="clojurescript">ClojureScript</a></h3>
+<p>
+ClojureScript evaluates through a shadow-cljs server's nREPL, connected with
+<code>cljConnect</code> or started with <code>cljJackIn shadow</code>.
+<code>cljSelectCljsBuild</code> chooses the build, for example
+<code>app</code>, and offers <code>ClojureMode.cljsBuild</code>, else the
+first build in the project's <code>shadow-cljs.edn</code>. The build's watch
+must be running (<code>npx shadow-cljs watch app</code>, or
+<code>(shadow.cljs.devtools.api/watch :app)</code> in the REPL), and a
+JavaScript runtime must have loaded its output: a browser page, or
+<code>node</code> running a <code>:node-script</code> build. j clones a
+session of its own on the project's connection for the build, so the REPL's
+user session, its namespace and <code>*1</code> stay JVM Clojure. Selecting a
+build again replaces that session.
+<p>
+The eval commands and <code>cljLoadFile</code> in a <code>.cljs</code> buffer
+go to that session, never the user session. A <code>.cljc</code> buffer goes
+there after <code>cljSetBufferDialect cljs</code>, and back to the JVM after
+<code>cljSetBufferDialect clj</code>. Each evaluation names the file's
+<code>ns</code>, if it has one, and needs no namespace setup;
+<code>cljInitializeNamespace</code> and <code>cljSwitchNamespace</code> are
+for JVM namespaces only. shadow-cljs loads a ClojureScript file from disk, so
+<code>cljLoadFile</code> asks you to save it first. The status shows
+<code>[cljs]</code>, values appear inline and in the REPL, and a JavaScript
+exception or a missing runtime is reported as an error. Without a selected
+build, or after the build's worker exits, an evaluation is refused with a
+message naming <code>cljSelectCljsBuild</code>. A result that arrives after
+you switch the buffer's dialect or select a build again is discarded.
 
 <h3><a name="reload">Reloading Namespaces</a></h3>
 <p>

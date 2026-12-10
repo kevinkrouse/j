@@ -73,6 +73,8 @@ public final class ClojureExtension implements Extension {
         context.registerCommand("cljSetRuntimeProfile", ClojureSourceCommands.class, "setRuntimeProfile");
         context.registerCommand("cljVerifySession", ClojureSourceCommands.class, "verifySession");
         context.registerCommand("cljSetSessionDialect", ClojureSourceCommands.class, "setSessionDialect");
+        context.registerCommand("cljSelectCljsBuild", ClojureSourceCommands.class, "selectCljsBuild");
+        context.registerCommand("cljSetBufferDialect", ClojureSourceCommands.class, "setBufferDialect");
         // Extension.shutdown() is not invoked on the normal editor exit path, so
         // the sockets and pump are closed by a JVM hook the extension owns.
         Runtime.getRuntime().addShutdownHook(

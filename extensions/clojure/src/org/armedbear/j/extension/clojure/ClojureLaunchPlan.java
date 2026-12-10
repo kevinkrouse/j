@@ -268,7 +268,7 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
                             : "Leiningen, as shadow-cljs.edn's :lein says";
             return new ClojureLaunchPlan("shadow", argv, directory, portFile, EndpointSource.SHADOW_LAUNCH,
                     "Target: shadow (shadow-cljs server, classpath from " + classpath + "), shadow's own nREPL; "
-                            + "no CLJS build is selected and ClojureScript evaluation is not supported yet"
+                            + "ClojureScript evaluates on the build cljSelectCljsBuild selects once its watch runs"
                             + "\nCommand: " + display(argv));
         }
 
@@ -344,6 +344,15 @@ record ClojureLaunchPlan(String target, List<String> argv, Path directory, Path 
             throw new IOException("No deps.edn, project.clj, shadow-cljs.edn or bb.edn at " + root
                     + "; set " + COMMAND_PREFERENCE + " or use cljJackIn command ...");
         return choices;
+    }
+
+    /** The build ids of a shadow-cljs.edn, without their colons, in file order. */
+    static List<String> shadowBuilds(String edn) {
+        List<String> builds = new ArrayList<>();
+        for (String key : topLevel(topLevel(edn).getOrDefault(":builds", "")).keySet())
+            if (key.length() > 1 && key.startsWith(":"))
+                builds.add(key.substring(1));
+        return builds;
     }
 
     /**
