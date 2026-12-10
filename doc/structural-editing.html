@@ -229,7 +229,12 @@ closer in anyway, for instance to repair unbalanced code, press Alt Q
 character, or in Vim insert mode <code>Ctrl V</code> or <code>Ctrl Q</code>
 and then the character. It goes in as itself, with no pairing, like
 <a href="commands.html#forceBackspace">forceBackspace</a> deleting without
-protection. Read-only buffers and protected input still refuse it.
+protection. A character typed with AltGr or a dead key works too. In Vim,
+Alt Q is the same as <code>Ctrl V</code> in insert mode, so <code>.</code>
+repeats it, and is refused in the other modes. A mouse click, a command run
+from a menu, or a switch to another buffer or window before the character
+cancels it. Read-only buffers, column selections and protected input still
+refuse it.
 <table cellpadding="4">
 <thead><tr><th>Before</th><th>Keys</th><th>After</th></tr></thead>
 <tbody>

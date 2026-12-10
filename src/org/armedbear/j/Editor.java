@@ -1339,6 +1339,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     /** Runs the command. A failure inside it is logged, and still counts as handled. */
     public boolean execute(Command command, String parameters) throws NoSuchMethodException {
+        // An armed quotedInsert takes keys before any binding, so a command now came
+        // from a menu, the mouse or a prompt: the quote is over.
+        cancelQuotedInsert();
         try {
             if (!command.run(this, parameters))
                 throw new NoSuchMethodException(command.getName());
@@ -1513,7 +1516,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     private boolean canTrackAutomaticEdit() {
-        if (caretPopup != null || insertingKeyText || quotedInsert || isPairingSuppressed() || requestedKeyMap != null
+        if (caretPopup != null || insertingKeyText || quotedInsertArmed() || isPairingSuppressed() || requestedKeyMap != null
                 || buffer == null || dot == null || mark != null || !getMode().completesAsYouType()
                 || buffer.isReadOnly() || buffer.isBusy() || buffer.isWriteLocked()
                 || !buffer.getEditInputPolicy().allowsAssists())
@@ -1599,8 +1602,12 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         int keyCode = event.getKeyCode();
         int modifiers = event.getModifiers();
         // quotedInsert takes the next key before any binding, modal ones included.
-        if (quotedInsert)
-            return EditCommands.quotedInsertKey(this, event);
+        // A click, or a key for another editor or buffer, ends it instead.
+        if (quotedInsertEditor != null) {
+            if (quotedInsertArmed() && event.getID() != JEvent.MOUSE_PRESSED)
+                return EditCommands.quotedInsertKey(this, event);
+            cancelQuotedInsert();
+        }
         if (insertingKeyText) {
             EditCommands.insertKeyTextInternal(this, keyChar, keyCode, modifiers);
             return true;
@@ -3065,6 +3072,8 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     public void deactivate() {
         Debug.bugIfNot(buffer != null && bufferList.contains(buffer));
         buffer.clearProvisionalDelimiter();
+        if (quotedInsertEditor == this)
+            cancelQuotedInsert();
         // Through getInputHandler(), not the raw field: the field is a cache
         // that getInputHandler() only refreshes for a buffer that takes modal
         // input, so reading it directly here would clean up a vim session
@@ -3845,10 +3854,24 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         insertingKeyText = b;
     }
 
-    private boolean quotedInsert;
+    // The editor and buffer an armed quotedInsert is for: one across all frames,
+    // so a key, click or command anywhere else ends it.
+    private static Editor quotedInsertEditor;
+    private static Buffer quotedInsertBuffer;
 
     void setQuotedInsert(boolean b) {
-        quotedInsert = b;
+        quotedInsertEditor = b ? this : null;
+        quotedInsertBuffer = b ? buffer : null;
+    }
+
+    /** Drops an armed quotedInsert: something other than its next key arrived. */
+    static void cancelQuotedInsert() {
+        quotedInsertEditor = null;
+        quotedInsertBuffer = null;
+    }
+
+    private boolean quotedInsertArmed() {
+        return quotedInsertEditor == this && quotedInsertBuffer == buffer;
     }
 
     static void runStartupScript() {

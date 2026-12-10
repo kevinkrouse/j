@@ -446,6 +446,8 @@ public final class Dispatcher implements KeyListener, MouseListener, MouseMotion
         // fires from this press whatever the press itself did, so a stale
         // payload from a previous press must not survive to start a drag.
         bufferDrag = null;
+        // Before any early return too: a click is not the key a quote waits for.
+        Editor.cancelQuotedInsert();
         clickedIn();
         // A plain left click, with no keyboard modifier.
         final boolean plainButton1 = e.getButton() == MouseEvent.BUTTON1 && Keys.isUnmodified(e);
@@ -819,6 +821,7 @@ public final class Dispatcher implements KeyListener, MouseListener, MouseMotion
     }
 
     private boolean dispatchActionPerformed(ActionEvent event) {
+        Editor.cancelQuotedInsert();
         editor.executeCommand(event.getActionCommand());
         return true;
     }

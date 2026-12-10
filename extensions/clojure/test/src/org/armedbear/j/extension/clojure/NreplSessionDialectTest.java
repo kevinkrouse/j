@@ -579,6 +579,41 @@ public class NreplSessionDialectTest {
         }
     }
 
+    private static void awaitClosed(FakeNreplServer server, String session) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!server.closedSessions().contains(session)) {
+            assertTrue(System.nanoTime() < deadline, "session " + session + " was never closed");
+            Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void aReplacedCljsSessionIsClosedOnTheServerOnceItsRequestsDrain() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                String idle = selectApp(server, session);
+                String busy = selectApp(server, session);
+                awaitClosed(server, idle);
+                Request inFlight = session.evalCljs(new Evaluation("(slow)"));
+                Map<String, Object> seen = server.next("eval");
+                assertEquals(busy, seen.get("session"));
+                String current = selectApp(server, session);
+                // Its eval is still due: closing now would lose the reply that settles it.
+                server.assertQuiet(100);
+                assertFalse(server.closedSessions().contains(busy));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "1", "status", List.of("done"))));
+                failed(inFlight.result());
+                awaitClosed(server, busy);
+                assertFalse(server.closedSessions().contains(current), "the selected session stays open");
+                assertEquals(current, answer(server, session.evalCljs(new Evaluation("(fast)")), "2").get("session"));
+            }
+            finally { shutdown(session); }
+        }
+    }
+
     @Test
     void aCljsBuildNeedsAShadowCljsEndpointAndARunningWatch() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer()) {

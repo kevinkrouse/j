@@ -28,6 +28,7 @@ import java.io.UnsupportedEncodingException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import javax.swing.undo.CompoundEdit;
+import org.armedbear.j.vim.VimInputHandler;
 
 /** Inserting and deleting text, undo and redo. */
 public final class EditCommands {
@@ -850,11 +851,21 @@ public final class EditCommands {
         });
     }
 
-    /** Arms the next key to be inserted as itself; {@link #quotedInsertKey} takes it. */
+    /**
+     * Arms the next key to be inserted as itself; {@link #quotedInsertKey} takes it.
+     * Vim's insert mode takes it on its own literal path, as CTRL-V, so '.' repeats it.
+     */
     public static void quotedInsert(Editor editor) {
         if (!editor.checkReadOnly())
             return;
-        editor.setQuotedInsert(true);
+        if (editor.getInputHandler() instanceof VimInputHandler vim) {
+            if (!vim.quoteNextKey()) {
+                editor.status("Quoted insert is for insert mode: there Ctrl-V or Alt Q inserts the next character as itself");
+                return;
+            }
+        } else {
+            editor.setQuotedInsert(true);
+        }
         editor.status("Quoted insert: type the character to insert");
     }
 
@@ -876,6 +887,8 @@ public final class EditCommands {
             if (event.getKeyCode() != KeyEvent.VK_ESCAPE && c != KeyEvent.CHAR_UNDEFINED
                     && !Character.isISOControl(c) && (modifiers & ~SHIFT_MASK) == 0)
                 return false;
+            if (waitsForCharacter(event.getKeyCode(), c, modifiers))
+                return false;
             editor.setQuotedInsert(false);
             editor.status("Quoted insert cancelled");
             return true;
@@ -888,14 +901,32 @@ public final class EditCommands {
         return true;
     }
 
+    /**
+     * Whether a key press only leads up to a character, which its key typed event
+     * will carry: AltGr (Ctrl with Alt on Windows), a dead key, Compose or Caps Lock.
+     */
+    public static boolean waitsForCharacter(int keyCode, char c, int modifiers) {
+        if (keyCode == KeyEvent.VK_ALT_GRAPH || keyCode == KeyEvent.VK_CAPS_LOCK || keyCode == KeyEvent.VK_COMPOSE
+                || keyCode >= KeyEvent.VK_DEAD_GRAVE && keyCode <= KeyEvent.VK_DEAD_SEMIVOICED_SOUND)
+            return true;
+        return (modifiers & CTRL_MASK) != 0 && (modifiers & ALT_MASK) != 0
+                && c != KeyEvent.CHAR_UNDEFINED && !Character.isISOControl(c);
+    }
+
     private static void insertQuoted(Editor editor, char c) {
         if (Editor.isRecordingMacro())
             Macro.recordLiteral(editor, c);
         insertLiteral(editor, c);
     }
 
-    /** Inserts c as itself: read-only and protected input still refuse it. */
+    /** Inserts c as itself: read-only buffers, column selections and protected input still refuse it. */
     static void insertLiteral(Editor editor, char c) {
+        if (editor.isColumnSelection()) {
+            editor.notSupportedForColumnSelections();
+            return;
+        }
+        if (!editor.checkReadOnly())
+            return;
         editor.getBuffer().withWriteLock(() -> {
             editor.getBuffer().clearProvisionalDelimiter();
             if (editor.checkEditAllowed())

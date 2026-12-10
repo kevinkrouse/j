@@ -3,10 +3,18 @@
 package org.armedbear.j.mode.clojure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.lang.reflect.Field;
+import java.util.List;
+import org.armedbear.j.Buffer;
+import org.armedbear.j.Display;
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
+import org.armedbear.j.File;
 import org.armedbear.j.Macro;
 import org.junit.jupiter.api.Test;
 
@@ -140,6 +148,220 @@ final class ClojureQuotedInsertTest {
             h.assertText("](foo (bar)) baz)\n");
             h.keys("u");
             h.assertText("(foo (bar)) baz)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    /** Runs body with no macro recorded yet, restoring j's macro state after. */
+    private static void withFreshMacro(ThrowingRunnable body) throws Exception {
+        Field field = Macro.class.getDeclaredField("macro");
+        field.setAccessible(true);
+        Object saved = field.get(null);
+        boolean recording = Editor.isRecordingMacro();
+        try {
+            field.set(null, null);
+            Editor.setRecordingMacro(false);
+            body.run();
+        } finally {
+            field.set(null, saved);
+            Editor.setRecordingMacro(recording);
+        }
+    }
+
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    /** The kinds of the entries the recorded macro holds. */
+    private static List<String> macroEntries() throws Exception {
+        Field field = Macro.class.getDeclaredField("macro");
+        field.setAccessible(true);
+        Field list = Macro.class.getDeclaredField("list");
+        list.setAccessible(true);
+        return ((List<?>) list.get(field.get(null))).stream()
+                .map(entry -> entry instanceof String s ? s : entry.getClass().getSimpleName()).toList();
+    }
+
+    private static void pressed(EditorHarness h, int keyCode, char c, int modifiersEx) {
+        h.editor().getDispatcher().keyPressed(
+                new KeyEvent(h.editor().getDisplay(), KeyEvent.KEY_PRESSED, 0, modifiersEx, keyCode, c));
+    }
+
+    private static void typed(EditorHarness h, char c, int modifiersEx) {
+        h.editor().getDispatcher().keyTyped(
+                new KeyEvent(h.editor().getDisplay(), KeyEvent.KEY_TYPED, 0, modifiersEx, KeyEvent.VK_UNDEFINED, c));
+    }
+
+    /** What typing ) does at a place with no quote armed. */
+    private static String plainCloser(String text, int line, int caret) {
+        EditorHarness h = simple(text, 0);
+        try {
+            h.cursor(line, caret).editor().moveCaretToDotCol();
+            h.keys(")");
+            return h.text();
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void altQRefusesABufferMadeReadOnlyAfterArming() {
+        EditorHarness h = simple("(foo (bar baz)", 9);
+        try {
+            h.keys("<A-q>");
+            h.buffer().setForceReadOnly(true);
+            h.keys(")");
+            h.assertText("(foo (bar baz)\n");
+        } finally {
+            h.buffer().setForceReadOnly(false);
+            h.close();
+        }
+    }
+
+    @Test
+    void aQuotedCloserMacroRefusesAReadOnlyBuffer() throws Exception {
+        EditorHarness h = simple("(a (b c)\n(a (b c)", 5);
+        try {
+            withFreshMacro(() -> {
+                h.editor().executeCommand("startMacro");
+                h.keys("<A-q>)");
+                h.editor().executeCommand("endMacro");
+                h.cursor(1, 5).editor().moveCaretToDotCol();
+                h.buffer().setForceReadOnly(true);
+                h.editor().executeCommand("playbackMacro");
+                h.assertText("(a (b) c)\n(a (b c)\n");
+            });
+        } finally {
+            h.buffer().setForceReadOnly(false);
+            h.close();
+        }
+    }
+
+    @Test
+    void quotedInsertFromTheAltXPromptRecordsOnlyTheLiteral() throws Exception {
+        // The bare prompt, and a binding that names the command.
+        for (String invocation : List.of("executeCommand", "executeCommand quotedInsert")) {
+            EditorHarness h = simple("(a (b c)\n(a (b c)", 5);
+            try {
+                withFreshMacro(() -> {
+                    h.editor().executeCommand("startMacro");
+                    // What Alt X records; the prompt's own command runs unrecorded.
+                    Macro.record(h.editor(), invocation);
+                    h.editor().executeCommand("quotedInsert");
+                    h.keys(")");
+                    h.editor().executeCommand("endMacro");
+                    assertEquals(List.of("Literal"), macroEntries(), invocation);
+                    h.cursor(1, 5).editor().moveCaretToDotCol();
+                    h.editor().executeCommand("playbackMacro");
+                    h.assertText("(a (b) c)\n(a (b) c)\n");
+                });
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void altGrDeadKeysComposeAndCapsLockWaitForTheCharacter() {
+        final int altGr = InputEvent.ALT_GRAPH_DOWN_MASK;
+        final int windowsAltGr = InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | altGr;
+        EditorHarness h = simple("(foo (bar baz)", 9);
+        try {
+            // Linux: AltGr is a key of its own, before the key it shifts.
+            h.keys("<A-q>");
+            pressed(h, KeyEvent.VK_ALT_GRAPH, KeyEvent.CHAR_UNDEFINED, altGr);
+            pressed(h, KeyEvent.VK_9, ')', altGr);
+            typed(h, ')', altGr);
+            h.assertText("(foo (bar) baz)\n");
+            // Windows: AltGr comes as Ctrl and Alt on the key itself.
+            h.keys("<A-q>");
+            pressed(h, KeyEvent.VK_9, ')', windowsAltGr);
+            typed(h, ')', windowsAltGr);
+            h.assertText("(foo (bar)) baz)\n");
+            for (int lead : new int[] {KeyEvent.VK_DEAD_DIAERESIS, KeyEvent.VK_COMPOSE, KeyEvent.VK_CAPS_LOCK}) {
+                h.keys("<A-q>");
+                pressed(h, lead, KeyEvent.CHAR_UNDEFINED, 0);
+                typed(h, ']', 0);
+            }
+            h.assertText("(foo (bar))]]] baz)\n");
+            // A chord that is not a character still cancels.
+            h.keys("<A-q><C-s>");
+            assertEquals("Quoted insert cancelled", h.status());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void aCommandAClickOrAnotherBufferEndsTheQuote() {
+        final String text = "(foo (bar baz)\n(foo (bar baz)";
+        EditorHarness h = simple(text, 9);
+        try {
+            // A command run from a menu, the sidebar or a prompt.
+            h.keys("<A-q>");
+            h.editor().executeCommand("down");
+            h.keys(")");
+            assertEquals(plainCloser(text, 1, 9), h.text());
+
+            h.text(text).cursor(0, 9).editor().moveCaretToDotCol();
+            h.keys("<A-q>");
+            Display display = h.editor().getDisplay();
+            h.editor().getDispatcher().mousePressed(new MouseEvent(display, MouseEvent.MOUSE_PRESSED, 0, 0,
+                    Display.getGutterWidth(h.buffer()) + 2, 2, 1, false, MouseEvent.BUTTON1));
+            h.cursor(0, 9).editor().moveCaretToDotCol();
+            h.keys(")");
+            assertEquals(plainCloser(text, 0, 9), h.text());
+
+            h.text(text).cursor(0, 9).editor().moveCaretToDotCol();
+            h.keys("<A-q>");
+            Buffer other = new Buffer(File.getInstance(System.getProperty("java.io.tmpdir") + "/j-quoted-other.clj"));
+            other.setMode(h.buffer().getMode());
+            other.setText("(foo (bar baz)\n");
+            Buffer original = h.buffer();
+            h.showBuffer(other);
+            h.editor().setDot(other.getFirstLine(), 9);
+            h.editor().moveCaretToDotCol();
+            h.keys(")");
+            assertEquals("(foo (bar baz)", other.getText(), "the key in the other buffer is an ordinary closer");
+            h.showBuffer(original);
+            h.cursor(0, 9).editor().moveCaretToDotCol();
+            h.keys(")");
+            assertEquals(plainCloser(text, 0, 9), h.text(), "and nothing is left armed on the way back");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void vimAltQInInsertModeIsCtrlVAndDotRepeatsIt() {
+        EditorHarness h = vim("(foo (bar baz)", 9);
+        try {
+            h.keys("i<A-q>)<Esc>");
+            h.assertText("(foo (bar) baz)\n");
+            assertEquals("NORMAL", h.vimState().getMode().name());
+            h.keys(".");
+            h.assertText("(foo (bar)) baz)\n");
+            // AltGr leads up to the character here too.
+            final int windowsAltGr = InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.ALT_GRAPH_DOWN_MASK;
+            h.cursor(0, 0).keys("i<A-q>");
+            pressed(h, KeyEvent.VK_8, ']', windowsAltGr);
+            typed(h, ']', windowsAltGr);
+            h.keys("<Esc>");
+            h.assertText("](foo (bar)) baz)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void vimAltQOutsideInsertModeRefusesAndNamesCtrlV() {
+        EditorHarness h = vim("abc", 0);
+        try {
+            h.keys("<A-q>");
+            assertTrue(h.status().contains("Ctrl-V"), h.status());
+            h.keys("x");
+            h.assertText("bc\n");
         } finally {
             h.close();
         }

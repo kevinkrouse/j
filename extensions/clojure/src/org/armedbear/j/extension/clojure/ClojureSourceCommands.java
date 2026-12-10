@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -589,10 +590,15 @@ public final class ClojureSourceCommands {
             editor.status("Unknown dialect: " + answer + " (use clj or cljs)");
             return;
         }
-        if (dialect.get() == Dialect.CLJS)
+        boolean cljs = dialect.get() == Dialect.CLJS;
+        if (cljs)
             CLJC_DIALECTS.put(buffer, Dialect.CLJS);
         else
             CLJC_DIALECTS.remove(buffer);
+        // A result still due from the other route is discarded before the REPL shows it.
+        for (Map.Entry<NreplSession.Request, Due> due : DUE.getOrDefault(buffer, Map.of()).entrySet())
+            if (due.getValue().cljs != cljs && !due.getValue().discarded)
+                due.getValue().discarded = due.getKey().discard();
         editor.status(name + " evaluates as " + dialect.get().label() + (dialect.get() == Dialect.CLJS
                 ? " on the selected CLJS build" : " on the JVM user session"));
     }
@@ -919,29 +925,56 @@ public final class ClojureSourceCommands {
      * The quick-eval status: the dialect captured at dispatch, then the
      * terminal outcome. A request refused at dispatch never reached the server
      * and its message is the status. A superseded session's outcome is not
-     * reported over the newer connection's state, nor is a {@code source}
-     * result whose buffer has since switched dialect. A value of an evaluated
-     * {@code source} also goes inline after it.
+     * reported over the newer connection's state. A {@code source} result
+     * whose buffer switched dialect before it came is discarded, in the REPL
+     * too. A value of an evaluated {@code source} also goes inline after it.
      */
     private static NreplSession.Request report(Editor editor, Target target, NreplSession.Request request, String label,
             ClojureSourceCapture.Captured source, boolean cljs) {
         String prefix = "[" + request.dialect().label() + "] " + label;
         editor.status(prefix + " ...");
         trackInput(target, request);
+        Due due = source == null ? null : new Due(cljs);
+        if (due != null) {
+            // Queued before a switch, it went out on the route the buffer has left.
+            if (cljsRoute(source.buffer(), source.path()) != cljs)
+                due.discarded = request.discard();
+            else
+                DUE.computeIfAbsent(source.buffer(), ignored -> new HashMap<>()).put(request, due);
+        }
         request.result().whenComplete((reply, failure) -> SwingUtilities.invokeLater(() -> {
+            if (due != null) {
+                Map<NreplSession.Request, Due> buffered = DUE.get(source.buffer());
+                if (buffered != null && buffered.remove(request) != null && buffered.isEmpty())
+                    DUE.remove(source.buffer());
+            }
             if (!current(target))
                 return;
-            if (source != null && cljsRoute(source.buffer(), source.path()) != cljs) {
+            if (due != null && due.discarded) {
                 editor.status(prefix + ": result discarded; " + source.filename() + " now evaluates as "
                         + (cljs ? "clj" : "cljs"));
                 return;
             }
             editor.status(outcome(prefix, reply, failure));
-            if (source != null && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null)
+            if (source != null && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null
+                    && cljsRoute(source.buffer(), source.path()) == cljs)
                 ClojureInlineResults.publish(source, oneLine(reply.value()));
         }));
         return request;
     }
+
+    /** A source evaluation still due: the route it went to, and whether a dialect switch discarded it. */
+    private static final class Due {
+        final boolean cljs;
+        boolean discarded;
+
+        Due(boolean cljs) {
+            this.cljs = cljs;
+        }
+    }
+
+    // Source evaluations still due, by buffer. EDT only.
+    private static final Map<Buffer, Map<NreplSession.Request, Due>> DUE = new WeakHashMap<>();
 
     /** Register before the EDT can deliver need-input; a retired request only clears its own prompt. */
     private static void trackInput(Target target, NreplSession.Request request) {

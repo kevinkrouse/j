@@ -645,6 +645,10 @@ public class ClojureSourceCommandsTest {
             f.run(() -> ClojureSourceCommands.setBufferDialect("clj"));
             done(server, late, "2");
             f.awaitStatus("result discarded; shared.cljc now evaluates as clj");
+            // Discarded in the session, as a replaced build's result is: the REPL never shows it either.
+            List<String> transcript = f.runtime.replConsole(f.key).orElseThrow().getText().lines().toList();
+            assertTrue(transcript.contains("#'app.shared/f"), "an earlier value is there: " + transcript);
+            assertFalse(transcript.contains("2"), "the discarded value is not: " + transcript);
             evalDefnAt(f, 2);
             Map<String, Object> setup = server.next("eval");
             assertEquals(FakeNreplServer.TOOL, setup.get("session"), "clj source sets up its JVM namespace");

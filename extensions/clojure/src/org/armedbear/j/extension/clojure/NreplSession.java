@@ -20,6 +20,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.armedbear.j.CancellationToken;
 import org.armedbear.j.CompletionCandidate;
@@ -66,12 +67,19 @@ public final class NreplSession implements AutoCloseable {
         private final String sessionId;
         private final Dialect dialect;
         private final CompletionStage<Reply> result;
+        private final BooleanSupplier discard;
 
         private Request(String id, String sessionId, Dialect dialect, CompletableFuture<Reply> result) {
+            this(id, sessionId, dialect, result, () -> false);
+        }
+
+        private Request(String id, String sessionId, Dialect dialect, CompletableFuture<Reply> result,
+                BooleanSupplier discard) {
             this.id = id;
             this.sessionId = sessionId;
             this.dialect = dialect;
             this.result = result.minimalCompletionStage();
+            this.discard = discard;
         }
 
         public String id() { return id; }
@@ -83,6 +91,12 @@ public final class NreplSession implements AutoCloseable {
          */
         public Dialect dialect() { return dialect; }
         public CompletionStage<Reply> result() { return result; }
+        /**
+         * Keeps this request's value out of the REPL, as a replaced CLJS
+         * build's is; true unless the REPL already shows it, or the request
+         * was refused before dispatch.
+         */
+        public boolean discard() { return discard.getAsBoolean(); }
     }
 
     /**
@@ -190,6 +204,9 @@ public final class NreplSession implements AutoCloseable {
         String rendering;
         String inspectorPath;
         long generation = -1;
+        // The caller discarded the value; or the REPL already has it, too late for that. Guarded by the lock.
+        boolean discarded;
+        boolean valueShown;
 
         Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup, boolean keepStderr) {
             this.role = role;
@@ -709,8 +726,9 @@ public final class NreplSession implements AutoCloseable {
      * ClojureScript evaluation on a dedicated session of this connection: a
      * fresh clone that shadow's {@code nrepl-select} switches to the build,
      * so the user session, its namespace, {@code *1} and dialect stay JVM
-     * Clojure. An earlier CLJS session is retired at once and its late
-     * results are discarded. Completes with the build's name once shadow
+     * Clojure. An earlier CLJS session is retired at once, its late results
+     * are discarded, and it is closed on the server once nothing is
+     * outstanding on it. Completes with the build's name once shadow
      * confirms; fails when this is not shadow-cljs's nREPL or the build's
      * watch is not running. A malformed name throws
      * {@link IllegalArgumentException}.
@@ -721,17 +739,21 @@ public final class NreplSession implements AutoCloseable {
         if (!id.matches("[\\w.*+!?<>=-]+(/[\\w.*+!?<>=-]+)?"))
             throw new IllegalArgumentException("Not a shadow-cljs build id: " + build);
         Peer peer;
+        Peer replaced;
         synchronized (lock) {
             if (state != State.READY)
                 return CompletableFuture.failedStage(new IOException("nREPL session is not ready"));
             if (!peers.get(Role.USER).capabilities.contains(SHADOW_OPERATION))
                 return CompletableFuture.failedStage(new IOException("The connected nREPL is not shadow-cljs's; "
                         + "connect to the shadow-cljs server to evaluate ClojureScript"));
-            if (cljs != null)
-                retired.add(cljs);
+            replaced = cljs;
+            if (replaced != null)
+                retired.add(replaced);
             peer = cljs = new Peer(Role.USER, true);
             cljsBuild = id;
         }
+        if (replaced != null)
+            closeIfDrained(replaced);
         Map<String, Object> select = message("eval");
         select.put("code", "(shadow.cljs.devtools.api/nrepl-select :" + id + ")");
         return cloneAndDescribe(peer)
@@ -751,6 +773,28 @@ public final class NreplSession implements AutoCloseable {
                         throw new CompletionException(new IOException(refusal));
                     return id;
                 });
+    }
+
+    /**
+     * Closes a replaced CLJS session on the server and forgets it, once its
+     * last outstanding request has finished: nothing needs it after that, as
+     * its late results are discarded. A clone that never answered left
+     * nothing to close.
+     */
+    private void closeIfDrained(Peer peer) {
+        synchronized (lock) {
+            if (!peer.cljsRoute || peer == cljs || !retired.contains(peer))
+                return;
+            for (Pending item : outstanding.values())
+                if (item.peer == peer)
+                    return;
+            retired.remove(peer);
+            if (peer.id == null || state != State.READY)
+                return;
+            Map<String, Object> close = message("close");
+            close.put("session", peer.id);
+            connection.request(close, ignored -> {});
+        }
     }
 
     /** Why shadow refused a selection: the last line of its error output, else the reply's own answer. */
@@ -1647,8 +1691,17 @@ public final class NreplSession implements AutoCloseable {
                 item.result.complete(item.reply());
             if (operation == Operation.LOAD && raw.accepted() && state == State.READY)
                 describe(item.peer, item.seq);
+            if (stale && raw.accepted())
+                closeIfDrained(item.peer);
         });
-        return new Request(raw.id(), sessionId, dispatched, item.result);
+        if (sessionId == null)
+            return new Request(raw.id(), null, dispatched, item.result);
+        return new Request(raw.id(), sessionId, dispatched, item.result, () -> {
+            synchronized (lock) {
+                item.discarded |= !item.valueShown;
+                return !item.valueShown;
+            }
+        });
     }
 
     private void start(int timeoutMillis) {
@@ -1843,7 +1896,8 @@ public final class NreplSession implements AutoCloseable {
             if (exception == null)
                 exception = rootException;
             String observed = null;
-            boolean persistent = false, needInput, dialectChanged = false, reclassified = false, stale = false;
+            boolean persistent = false, needInput, dialectChanged = false, reclassified = false, stale = false,
+                    showValue;
             synchronized (lock) {
                 if (state == State.CLOSED)
                     return;
@@ -1986,6 +2040,9 @@ public final class NreplSession implements AutoCloseable {
                     if (peer.submittedInput != null && message.requestId().equals(peer.submittedInput.inputTarget))
                         peer.submittedInput = null;
                 }
+                // Under the lock, so a discard either keeps the value from the REPL or learns it came too late.
+                showValue = value != null && !item.internal() && !item.inspector && !stale && !item.discarded;
+                item.valueShown |= showValue;
             }
             if (reclassified) {
                 notifyDialect(Role.USER);
@@ -1995,7 +2052,7 @@ public final class NreplSession implements AutoCloseable {
             if (observed != null)
                 emit(message, item.role, Kind.NAMESPACE, observed, persistent);
             if (!item.internal()) {
-                if (value != null && !item.inspector && !stale)
+                if (showValue)
                     emit(message, item.role, Kind.VALUE, value, false);
                 if (item.role == Role.USER && item.operation.runsCode() && !item.inspector
                         && message.status().contains("nrepl.middleware.print/truncated"))

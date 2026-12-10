@@ -541,7 +541,8 @@ JavaScript runtime must have loaded its output: a browser page, or
 <code>node</code> running a <code>:node-script</code> build. j clones a
 session of its own on the project's connection for the build, so the REPL's
 user session, its namespace and <code>*1</code> stay JVM Clojure. Selecting a
-build again replaces that session.
+build again replaces that session, and closes the old one once its
+evaluations have finished.
 <p>
 The eval commands and <code>cljLoadFile</code> in a <code>.cljs</code> buffer
 go to that session, never the user session. A <code>.cljc</code> buffer goes
@@ -555,7 +556,8 @@ for JVM namespaces only. shadow-cljs loads a ClojureScript file from disk, so
 exception or a missing runtime is reported as an error. Without a selected
 build, or after the build's worker exits, an evaluation is refused with a
 message naming <code>cljSelectCljsBuild</code>. A result that arrives after
-you switch the buffer's dialect or select a build again is discarded.
+you switch the buffer's dialect or select a build again is discarded: it
+shows neither inline nor in the REPL.
 
 <h3><a name="reload">Reloading Namespaces</a></h3>
 <p>

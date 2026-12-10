@@ -132,22 +132,22 @@ public final class Macro {
         // Fold the prompt into the deletion only when it is the one running it: an open
         // Alt-X prompt (nothing recorded since) or a binding that spells the command as an
         // argument. An earlier, unrelated Alt-X step stays in the macro.
-        if (macro.promptEntry != null || macro.runsForceDeletion()) {
+        if (macro.promptEntry != null || macro.runsCommand("forceBackspace", "forceDelete")) {
             macro.list.removeLast();
             macro.promptEntry = null;
         }
         macro.record(backward ? "forceBackspace" : "forceDelete");
     }
 
-    /** Whether the last entry is an Alt-X binding that runs a force deletion. */
-    private boolean runsForceDeletion() {
+    /** Whether the last entry is an Alt-X binding that runs one of these commands. */
+    private boolean runsCommand(String... names) {
         if (list.isEmpty() || !(list.getLast() instanceof String binding))
             return false;
         String argument = argument(binding);
         if (!"executeCommand".equals(commandName(binding)) || argument == null)
             return false;
         String runs = commandName(argument);
-        return "forceBackspace".equals(runs) || "forceDelete".equals(runs);
+        return runs != null && Set.of(names).contains(runs);
     }
 
     /** The argument a recorded binding carries, or null. */
@@ -188,8 +188,15 @@ public final class Macro {
     private record Literal(char c) {}
 
     static synchronized void recordLiteral(Editor editor, char c) {
-        if (macro != null && macro.getEditor() == editor)
-            macro.list.add(new Literal(c));
+        if (macro == null || macro.getEditor() != editor)
+            return;
+        // As for a force deletion: the Alt-X prompt or binding that armed the quote
+        // folds into the literal, so playback neither reopens the prompt nor re-arms.
+        if (macro.promptEntry != null || macro.runsCommand("quotedInsert")) {
+            macro.list.removeLast();
+            macro.promptEntry = null;
+        }
+        macro.list.add(new Literal(c));
     }
 
     private synchronized void playback() {

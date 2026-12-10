@@ -169,6 +169,21 @@ public class ClojureInlineResultsTest {
     }
 
     @Test
+    void reloadClearsTheValueAndAReplyArrivingAfterItIsNotShown(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory)) {
+            f.reply(f.evalDefnAt(0), "#'start-user/f");
+            assertEquals(1, f.shown().size());
+            f.run(() -> f.buffer().reload());
+            assertEquals(List.of(), f.shown());
+
+            Map<String, Object> eval = f.evalDefnAt(0);
+            f.run(() -> f.buffer().reload());
+            f.reply(eval, "#'start-user/f");
+            assertEquals(List.of(), f.shown());
+        }
+    }
+
+    @Test
     void undoClearsTheValue(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory)) {
             String text = f.buffer().getText();

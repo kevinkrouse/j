@@ -5214,11 +5214,13 @@ another window or buffer becomes current.
 <a name="quotedInsert">quotedInsert</a><dl><dd>
 Inserts the next character you type as itself: no typed pairs, typing over a
 closer, or suppression of a closer that already waits. Tab inserts a tab;
-Escape or a key without a character cancels. Read-only buffers and protected
-input still refuse it. See
+Escape or a key without a character cancels, and so does a mouse click, a
+command run another way, or a switch to another buffer or window. AltGr and
+dead keys still type their character. Read-only buffers, column selections
+and protected input still refuse it. See
 <a href="structural-editing.html#quoted-insert">Inserting a Delimiter Anyway</a>.
 In Vim insert mode, <code>Ctrl V</code> or <code>Ctrl Q</code> and a character
-does the same.
+does the same, and so does Alt Q, which Vim's other modes refuse.
 <p>
 <b>Default key mapping:</b> Alt Q
 <p>

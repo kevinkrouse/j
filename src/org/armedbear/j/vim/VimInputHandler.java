@@ -215,6 +215,7 @@ public final class VimInputHandler implements InputHandler {
         builder.reset();
         fallback = null;
         insertBindingKeys.clear();
+        quotingNext = false;
         // A buffer switch mid-insert never runs Escape, so without this a
         // partial insert-mode recording would survive and contaminate the
         // next '.' repeat.
@@ -256,6 +257,15 @@ public final class VimInputHandler implements InputHandler {
 
         if (!state.getMode().isCommandMode()) {
             state.noteInsertStart(editor);
+            if (quotingNext) {
+                // A character, or what leads up to one, waits for its key typed
+                // event; any other key ends the quote and goes on as itself, as
+                // after CTRL-V.
+                if (!isNamedKey(keyCode) && !isChorded(modifiers)
+                        || EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
+                    return Result.DEFER;
+                quotingNext = false;
+            }
             // The rest of a binding, as the register after CTRL-R. A
             // character waits for its key typed event.
             if (!insertBindingKeys.isEmpty()) {
@@ -417,6 +427,22 @@ public final class VimInputHandler implements InputHandler {
      */
     private final List<String> insertBindingKeys = new ArrayList<>();
 
+    // j's Alt Q in insert mode: the next character goes in as itself.
+    private boolean quotingNext;
+
+    /**
+     * j's Alt Q: in insert mode the next character is typed literally, as
+     * after CTRL-V, and '.' repeats it. False outside insert mode, where
+     * there is nothing to type into.
+     */
+    public boolean quoteNextKey() {
+        if (!state.getMode().isInsert())
+            return false;
+        insertBindingKeys.clear();
+        quotingNext = true;
+        return true;
+    }
+
     /**
      * Feeds a key to the insert-mode bindings: a whole one runs, and the
      * start of one waits for the rest.
@@ -464,6 +490,13 @@ public final class VimInputHandler implements InputHandler {
 
         if (!state.getMode().isCommandMode()) {
             state.noteInsertStart(editor);
+            if (quotingNext) {
+                quotingNext = false;
+                final char quoted = event.getKeyChar();
+                if (quoted != KeyEvent.CHAR_UNDEFINED && !Character.isISOControl(quoted))
+                    typeLiteralText(editor, String.valueOf(quoted));
+                return Result.CONSUMED;
+            }
             if (!insertBindingKeys.isEmpty() && runInsertBinding(editor, KeyNotation.name(0, event.getKeyChar(), 0)))
                 return Result.CONSUMED;
             if (!replaying) {
@@ -509,8 +542,10 @@ public final class VimInputHandler implements InputHandler {
 
     private Result escape(Editor editor) {
         // CTRL-R waiting for its register: Escape takes back only the CTRL-R.
-        if (!insertBindingKeys.isEmpty()) {
+        // So with Alt Q waiting for its character.
+        if (!insertBindingKeys.isEmpty() || quotingNext) {
             insertBindingKeys.clear();
+            quotingNext = false;
             return Result.CONSUMED;
         }
         // Nothing to stop in a transient buffer: j's Escape closes it.
