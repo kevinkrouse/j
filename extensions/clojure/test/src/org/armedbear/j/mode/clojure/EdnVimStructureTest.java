@@ -18,6 +18,11 @@ public class EdnVimStructureTest extends VimStructureExamples {
         return false;
     }
 
+    @Override
+    protected boolean brackets() {
+        return true;
+    }
+
     @Test
     public void mapsAndVectorsAreForms() {
         vim("{:a [1 2] :b 3}").cursor(0, 1).keys("W");

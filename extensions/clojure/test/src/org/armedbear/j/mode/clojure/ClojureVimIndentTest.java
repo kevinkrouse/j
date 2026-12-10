@@ -83,4 +83,24 @@ public class ClojureVimIndentTest extends VimIndentExamples {
         assertEquals("        b)", repl.promptLine().next().getText());
         assertEquals("", h.status());
     }
+
+    // A shift moves the whole line, prompt and all, so it is refused from
+    // column 0 before anything moves; the refusal is no change for '.'.
+    @Test
+    public void aShiftOnThePromptLineIsRefusedAndKeepsTheLastChange() {
+        h = EditorHarness.create().vim();
+        ClojureReplBuffer repl = new ClojureReplBuffer("vim-shift");
+        repl.setMode(ClojureReplMode.create(90912));
+        repl.setProperty(Property.EDIT_MODE, "vim");
+        h.showBuffer(repl);
+        repl.showPrompt("user");
+        h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+        h.editor().insertString("abc\ndef");
+        h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+        h.keys("x>l");
+        assertEquals("user=> bc", repl.promptLine().getText());
+        assertEquals(repl.promptOrigin(), h.editor().getDotOffset());
+        h.keys("j0.");
+        assertEquals("ef", repl.promptLine().next().getText());
+    }
 }

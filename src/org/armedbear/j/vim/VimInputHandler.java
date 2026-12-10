@@ -265,11 +265,18 @@ public final class VimInputHandler implements InputHandler {
                         || EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
                     return Result.DEFER;
                 quotingNext = false;
+                // Tab is a character too, as after vim's CTRL-V: a tab, not
+                // j's Tab command.
+                if (keyCode == KeyEvent.VK_TAB && modifiers == 0) {
+                    typeLiteralText(editor, "\t");
+                    return Result.CONSUMED;
+                }
             }
             // The rest of a binding, as the register after CTRL-R. A
-            // character waits for its key typed event.
+            // character waits for its key typed event, an AltGr one too.
             if (!insertBindingKeys.isEmpty()) {
-                if (!isNamedKey(keyCode) && !isChorded(modifiers))
+                if (!isNamedKey(keyCode) && !isChorded(modifiers)
+                        || EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
                     return Result.DEFER;
                 final String key = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
                 if (runInsertBinding(editor, key))
@@ -441,6 +448,12 @@ public final class VimInputHandler implements InputHandler {
         insertBindingKeys.clear();
         quotingNext = true;
         return true;
+    }
+
+    /** A click or a command from elsewhere ends a quote, or a binding half typed. */
+    public void cancelQuote() {
+        quotingNext = false;
+        insertBindingKeys.clear();
     }
 
     /**
@@ -894,6 +907,9 @@ public final class VimInputHandler implements InputHandler {
         runKeys(editor, keys);
     }
 
+    /** Set when a replayed thenInsert command refuses, which ends the replay. */
+    private boolean replayRefused;
+
     /**
      * Runs a string of keys as though they had been typed.
      *
@@ -906,9 +922,15 @@ public final class VimInputHandler implements InputHandler {
         if (replaying)
             return;
         replaying = true;
+        replayRefused = false;
         try {
-            for (String key : KeyNotation.tokenize(keys))
+            for (String key : KeyNotation.tokenize(keys)) {
+                // A refused wrap's recorded text is insert-mode keys: run
+                // as commands, its dd would delete a line.
+                if (replayRefused)
+                    break;
                 dispatchReplay(editor, key);
+            }
             // :normal ends an unfinished command the way vim does, so a
             // trailing "A;" leaves insert mode rather than eating the next
             // key typed.
@@ -984,7 +1006,7 @@ public final class VimInputHandler implements InputHandler {
                 // Noted like any other key, so a count types the run each time.
                 state.noteInsertKey(key);
                 try (Editor.PairSuppression _ = editor.suppressPairing()) {
-                    typeText(editor, literalRun(key));
+                    typeChars(editor, literalRun(key), false, true);
                 }
                 return;
             }
@@ -1064,7 +1086,7 @@ public final class VimInputHandler implements InputHandler {
      * the same text again rather than reading a register a second time.
      */
     void typeText(Editor editor, String text) {
-        typeChars(editor, text, !replaying);
+        typeChars(editor, text, !replaying, false);
     }
 
     /**
@@ -1087,15 +1109,17 @@ public final class VimInputHandler implements InputHandler {
         // The live insert must not pair either; the repeat holds its own
         // suppression when it replays the snapshot.
         try (Editor.PairSuppression _ = editor.suppressPairing()) {
-            typeChars(editor, text, false);
+            typeChars(editor, text, false, true);
         }
     }
 
     /**
      * The live typing loop. {@code record} is false for the literal
-     * paths, which record the run's token instead of its keys.
+     * paths, which record the run's token instead of its keys. A
+     * {@code literal} character goes in as itself, past the mode's case
+     * fixing and j's Tab command; a line break still breaks the line.
      */
-    private void typeChars(Editor editor, String text, boolean record) {
+    private void typeChars(Editor editor, String text, boolean record, boolean literal) {
         for (int i = 0; i < text.length(); i++) {
             final char c = text.charAt(i);
             final String key = c == '\n' ? "<CR>" : KeyNotation.name(0, c, 0);
@@ -1104,7 +1128,12 @@ public final class VimInputHandler implements InputHandler {
                     recording.append(key);
                 state.noteInsertKey(key);
             }
-            typeInsertKey(editor, KeyNotation.parseOne(key));
+            if (literal && c != '\n' && state.getMode() != VimMode.REPLACE) {
+                EditCommands.insertLiteral(editor, c);
+                state.forgetAutoIndent();
+            } else {
+                typeInsertKey(editor, KeyNotation.parseOne(key));
+            }
         }
     }
 
@@ -1705,9 +1734,13 @@ public final class VimInputHandler implements InputHandler {
             applyOperator(editor, operator, deleteRule(operator, range), count, countGiven, null);
             return;
         }
-        if (!state.getMode().isVisual())
+        // From V or CTRL-V a characterwise object makes the selection
+        // characterwise, as vim's do: V]e takes the element, not its line.
+        if (!state.getMode().isVisual() || !range.linewise && state.getMode() != VimMode.VISUAL)
             VimVisual.enter(editor, state, VimMode.VISUAL);
         selectRange(editor, range);
+        if (command.getCommand().equals("element") && !ctx.arg("inner"))
+            state.rememberElementSelection(editor.getMark(), editor.getDot());
     }
 
     /** Makes a text object's span the visual selection. */
@@ -1994,33 +2027,62 @@ public final class VimInputHandler implements InputHandler {
                 Position visualHead = null;
                 if (thenInsert) {
                     if (state.getMode().isVisual()) {
+                        // A block wraps its own text on its one line. Over
+                        // several lines it is no span of the text, so it is
+                        // refused with the selection kept, as for a refusal.
+                        VimRange blockSpan = null;
+                        if (state.getMode() == VimMode.VISUAL_BLOCK) {
+                            final Block block = VimVisual.block(editor, state);
+                            final Line line = block.getFirstLine();
+                            final int[] offsets = line == block.getLastLine() ? block.getOffsets(line) : null;
+                            if (offsets == null || offsets[0] == offsets[1]) {
+                                editor.status("A block wraps on one line only");
+                                if (replaying)
+                                    replayRefused = true;
+                                break;
+                            }
+                            blockSpan = new VimRange(new Position(line, offsets[0]), new Position(line, offsets[1]));
+                        }
                         visualHead = new Position(editor.getDot());
                         final VimRange selection = VimVisual.take(editor, state);
                         if (selection != null) {
                             // A linewise selection wraps its text, not its
                             // indentation and newline.
-                            final VimRange taken = selection.linewise ? trimLinewise(selection) : selection;
+                            final VimRange taken = blockSpan != null ? blockSpan
+                                    : selection.linewise ? trimLinewise(selection) : selection;
                             editor.setMark(taken.start);
                             editor.getDot().moveTo(taken.end);
                         }
                     }
                     editor.status("");
                     state.beginInsert(editor, VimMode.INSERT);
-                } else if (isEdit) {
-                    // A refusal reports on the status line; clearing it first
-                    // is what makes an empty one mean the command ran.
-                    editor.status("");
                 }
+                // A refusal reports on the status line: cleared before each
+                // run, an empty one says that run edited.
+                final boolean checked = thenInsert || isEdit;
                 boolean ran = true;
+                boolean refused = false;
+                boolean changed = false;
+                // A count is one change, one undo step however many times it ran.
+                final CompoundEdit counted = isEdit && times > 1 ? editor.beginCompoundEdit() : null;
                 try {
-                    for (int i = 0; i < times && ran; i++)
+                    for (int i = 0; i < times && ran && !refused; i++) {
+                        if (checked)
+                            editor.status("");
                         ran = editor.execute(command.getCommand(), param);
+                        refused = ran && checked && !editor.getLastStatus().isEmpty();
+                        changed |= ran && !refused;
+                    }
                 }
                 catch (NoSuchMethodException e) {
                     ran = false;
                 }
+                finally {
+                    if (counted != null)
+                        editor.endCompoundEdit(counted);
+                }
                 if (thenInsert) {
-                    if (!ran || !editor.getLastStatus().isEmpty()) {
+                    if (!changed) {
                         state.endInsert(editor);
                         state.setMode(editor, VimMode.NORMAL);
                         // The take left the selection and moved the caret to
@@ -2030,6 +2092,10 @@ public final class VimInputHandler implements InputHandler {
                             editor.setDot(visualHead.getLine(), visualHead.getOffset());
                             editor.moveCaretToDotCol();
                         }
+                        // The insert recorded after it must not run as
+                        // commands: a repeat ends here.
+                        if (replaying)
+                            replayRefused = true;
                     } else {
                         // The command is the change: '.' repeats it with the text.
                         if (!replaying)
@@ -2037,9 +2103,9 @@ public final class VimInputHandler implements InputHandler {
                         if (editor.getMark() != null)
                             editor.unmark();
                     }
-                } else if (ran && isEdit && !replaying && editor.getLastStatus().isEmpty()) {
+                } else if (changed && isEdit && !replaying) {
                     // A structural command is the change too, as vim-sexp's
-                    // repeat.vim makes it.
+                    // repeat.vim makes it -- one a count ran only partly too.
                     edited = true;
                 }
                 // One that moved the caret sets the column j and k aim for,
@@ -2200,15 +2266,16 @@ public final class VimInputHandler implements InputHandler {
             return VimOperators.deleteAllowed(editor, range);
         if (operator.getCommand().equals("indent") || operator.getCommand().equals("reindent")) {
             Line last = range.lastLine();
-            // Reindenting a prompt line means reindenting the input that
-            // starts on it: the mode's indentation scope keeps the prompt's
-            // own text, so permission is checked from the input origin.
-            // A shift takes the whole line and is refused there.
-            Position start = range.start;
+            // Both take whole lines, from column 0. Reindenting a prompt line
+            // means reindenting the input that starts on it: the mode's
+            // indentation scope keeps the prompt's own text, so permission
+            // is checked from the input origin. A shift moves the prompt too
+            // and is refused there.
+            Position start = new Position(range.start.getLine(), 0);
             if (operator.getCommand().equals("reindent")
                     && editor.getBuffer() instanceof CommandInterpreterBuffer interpreter) {
                 final Position input = interpreter.getReadlineInputStart();
-                if (input != null && input.getLine() == start.getLine() && start.getOffset() < input.getOffset())
+                if (input != null && input.getLine() == start.getLine())
                     start = input;
             }
             return editAllowed(editor, start.getLine(), start.getOffset(), last, last.length());

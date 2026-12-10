@@ -22,6 +22,11 @@ public class ClojureVimStructureTest extends VimStructureExamples {
         return EditorHarness.create().mode(ClojureMode.create(90071)).vim().value(text);
     }
 
+    @Override
+    protected boolean brackets() {
+        return true;
+    }
+
     @Test
     public void regexIsAString() {
         vim("(f #\"a+b\" x)").cursor(0, 6).keys("vis");

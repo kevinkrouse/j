@@ -920,7 +920,7 @@ public final class EditCommands {
     }
 
     /** Inserts c as itself: read-only buffers, column selections and protected input still refuse it. */
-    static void insertLiteral(Editor editor, char c) {
+    public static void insertLiteral(Editor editor, char c) {
         if (editor.isColumnSelection()) {
             editor.notSupportedForColumnSelections();
             return;

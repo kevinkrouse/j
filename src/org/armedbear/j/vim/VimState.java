@@ -106,6 +106,7 @@ public final class VimState {
             endInsert(editor);
         mode = newMode;
         visualFormEnd = null;
+        elementMark = elementDot = null;
         caretShapeChanged(editor);
     }
 
@@ -868,6 +869,20 @@ public final class VimState {
         return dot;
     }
 
+    // The Visual selection the last ae made. A second ae extends it even when
+    // it is one character, whose mark and caret are the same, as a fresh v's.
+    private Position elementMark;
+    private Position elementDot;
+
+    void rememberElementSelection(Position mark, Position dot) {
+        elementMark = new Position(mark);
+        elementDot = new Position(dot);
+    }
+
+    boolean isElementSelection(Position mark, Position dot) {
+        return elementMark != null && elementMark.equals(mark) && elementDot.equals(dot);
+    }
+
     // Where the caret was after the last key. Lines are a buffer's own, so
     // another buffer's caret never equals it.
     private Position caretLeft;
@@ -877,6 +892,8 @@ public final class VimState {
         final Position dot = editor.getDot();
         if (visualFormEnd != null && (dot == null || formMotionStart(dot) == dot))
             visualFormEnd = null;
+        if (elementDot != null && !elementDot.equals(dot))
+            elementMark = elementDot = null;
         caretLeft = dot == null ? null : new Position(dot);
     }
 

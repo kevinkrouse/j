@@ -18,6 +18,11 @@ public class SchemeVimStructureTest extends VimStructureExamples {
         return EditorHarness.create().mode(SchemeMode.getMode()).vim().value(text);
     }
 
+    @Override
+    protected boolean brackets() {
+        return true;
+    }
+
     @Test
     public void bracketsAreForms() {
         vim("(let [(a 1)] b)").cursor(0, 7).keys("vif");

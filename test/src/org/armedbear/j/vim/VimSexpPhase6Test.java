@@ -11,6 +11,7 @@
 
 package org.armedbear.j.vim;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -186,5 +187,68 @@ public class VimSexpPhase6Test {
         h.cursor(1, 3);
         h.keys(".");
         h.assertText("(a (b c))\n(d (e f))\n");
+    }
+
+    // The text typed after a wrap is recorded as insert-mode keys: once
+    // the repeated wrap refuses, they must not run as commands.
+    @Test
+    void aRefusedRepeatOfAWrapNeverRunsItsTextAsCommands() {
+        lisp("(a)\nxyz").cursor(0, 1);
+        h.keys("\\idd<Esc>j0.");
+        h.assertText("(dd (a))\nxyz\n");
+        assertSame(VimMode.NORMAL, h.vimState().getMode());
+    }
+
+    // A block's range ends at the end of its bottom line; the wrap takes
+    // the block's own text, as vim-sexp's.
+    @Test
+    void aBlockWrapTakesJustTheBlock() {
+        lisp("a b c").cursor(0, 2);
+        h.keys("<C-v>\\wq<Esc>");
+        h.assertText("a (q b) c\n");
+        lisp("a bc d").cursor(0, 2);
+        h.keys("<C-v>l\\w");
+        h.assertText("a ( bc) d\n");
+    }
+
+    // Over several lines a block is no span of the text: refused, with the
+    // text and the selection as they were.
+    @Test
+    void aBlockWrapOverSeveralLinesRefusesAndKeepsTheSelection() {
+        lisp("alpha beta\ngamma delta").cursor(0, 0);
+        h.keys("<C-v>j\\w");
+        h.assertText("alpha beta\ngamma delta\n");
+        assertSame(VimMode.VISUAL_BLOCK, h.vimState().getMode());
+        assertEquals(0, h.editor().getMark().lineNumber());
+        h.assertCursorAt(1, 0);
+        assertEquals("A block wraps on one line only", h.status());
+    }
+
+    @Test
+    void aCountedEditIsOneUndoStep() {
+        lisp("(a b c d)").cursor(0, 1);
+        h.keys("2>e");
+        h.assertText("(b c a d)\n");
+        h.keys("u");
+        h.assertText("(a b c d)\n");
+    }
+
+    // The count stops at its first refusal; what it did is still a change.
+    @Test
+    void aCountDoneInPartIsTheLastChange() {
+        lisp("(a b)\n(c d e)").cursor(0, 1);
+        h.keys("3>e");
+        h.assertText("(b a)\n(c d e)\n");
+        h.keys("j0l.");
+        h.assertText("(b a)\n(d e c)\n");
+    }
+
+    // As vim repeats a characterwise selection over lines: as many lines,
+    // ending as far into the last.
+    @Test
+    void aMultilineVisualWrapRepeatsOverAsManyLines() {
+        lisp("a\nb\nc\nd").cursor(0, 0);
+        h.keys("vj\\wq<Esc>jj0.");
+        h.assertText("(q a\nb)\n(q c\nd)\n");
     }
 }

@@ -90,7 +90,9 @@ final class VimStructure {
             if (forward && !tail)
                 j = firstStartAfter(children, c);
             else if (forward)
-                j = firstEndAfter(children, c + 1);
+                // Past the whole character the caret is on: c + 1 is still
+                // inside a surrogate pair, whose element is the caret's own.
+                j = firstEndAfter(children, c + width(s, c));
             else if (!tail)
                 j = firstStartAfter(children, c - 1) - 1;
             else
@@ -121,7 +123,24 @@ final class VimStructure {
         }
         if (boundedTail)
             return s.position().apply(c + 1);
+        // An inclusive operator with nowhere to go -- E on a form's last
+        // element, gE on its first -- still takes the caret's own character,
+        // as vim-sexp's do; never a delimiter of the form the caret is on.
+        if (c == caret && tail && ctx.forOperator) {
+            final int i = indexAt(children, c);
+            if (i >= 0 && children.get(i).complete() && children.get(i).kind() != ElementKind.FORM)
+                return s.position().apply(c);
+            return null;
+        }
         return c == caret ? null : on(s, c, tail);
+    }
+
+    /** How many source characters the one at offset takes: two for a surrogate pair. */
+    private static int width(Structure s, int offset) {
+        final Position p = s.position().apply(offset);
+        final String text = p.getLine().getText();
+        final int at = p.getOffset();
+        return text != null && at < text.length() ? Character.charCount(text.codePointAt(at)) : 1;
     }
 
     /** The caret position for an offset: an element's tail is its last character. */
@@ -154,6 +173,11 @@ final class VimStructure {
             if (j < 0 || j >= children.size())
                 j = here.index >= 0 ? here.index : forward ? children.size() - 1 : 0;
             final int k = clamp(j + (forward ? 1 : -1) * (ctx.count - 1), children.size());
+            // An unclosed form's provisional end can run to the end of the
+            // buffer: an operator must not take that.
+            for (int i = Math.min(j, k); i <= Math.max(j, k); i++)
+                if (!children.get(i).complete())
+                    return null;
             return span(s, children, Math.min(j, k), Math.max(j, k));
         });
     }
@@ -306,7 +330,8 @@ final class VimStructure {
             }
             int last = clamp(first + ctx.count - 1, children.size());
             final Position mark = ctx.editor.getMark();
-            if (!inner && !ctx.forOperator && ctx.state.getMode().isVisual() && mark != null && !mark.equals(from)) {
+            if (!inner && !ctx.forOperator && ctx.state.getMode().isVisual() && mark != null
+                    && (!mark.equals(from) || ctx.state.isElementSelection(mark, from))) {
                 final Structure other = structure(buffer, mark);
                 if (other != null) {
                     final int start = Math.min(c, other.caret());

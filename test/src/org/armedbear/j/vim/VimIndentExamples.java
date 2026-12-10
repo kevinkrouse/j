@@ -131,6 +131,16 @@ public abstract class VimIndentExamples {
         is("x\n(a\nb)");
     }
 
+    // Only the reindent is the change: a refused =- leaves . repeating the
+    // change before it.
+    @Test
+    public void aRefusedEqualsMinusKeepsTheLastChange() {
+        vim("abcd\n(unclosed").cursor(0, 0).keys("xj0=-");
+        assertEquals("No complete form to reindent", h.status());
+        h.keys("k0.");
+        is("cd\n(unclosed");
+    }
+
     // ------------------------------------------------------ = and Visual =
 
     @Test

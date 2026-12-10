@@ -37,6 +37,11 @@ public abstract class VimStructureExamples {
         return true;
     }
 
+    /** Whether the dialect reads {@code [b]} as a form, for the bracket wraps. */
+    protected boolean brackets() {
+        return false;
+    }
+
     @AfterEach
     public void closeHarness() {
         if (h != null)
@@ -92,6 +97,28 @@ public abstract class VimStructureExamples {
         at(0, 9);
         h.keys("E");
         at(0, 9);
+    }
+
+    // A tail search starts past the whole character: c + 1 is inside the
+    // owl's surrogate pair, whose element is the caret's own.
+    @Test
+    public void capitalEStepsOverAWholeCharacter() {
+        vim("(abc\uD83E\uDD89 d)").cursor(0, 4).keys("E");
+        at(0, 7);
+        vim("(abc\uD83E\uDD89 d)").cursor(0, 4).keys("dE");
+        is("(abc)");
+    }
+
+    // Inclusive with nowhere to go, E and gE still take the caret's own
+    // character, as vim-sexp's do; never the form's closer.
+    @Test
+    public void dEAndDgETakeTheCaretsElementAtTheFormsEdges() {
+        vim("(a b)").cursor(0, 3).keys("dE");
+        is("(a )");
+        vim("(a b)").cursor(0, 1).keys("dgE");
+        is("( b)");
+        vim("(a b)").cursor(0, 4).keys("dE");
+        is("(a b)");
     }
 
     @Test
@@ -328,12 +355,31 @@ public abstract class VimStructureExamples {
         is("(a X d)");
     }
 
+    // An unclosed form's provisional end runs to the end of the buffer: an
+    // operator must not take it, as d2ie does not.
+    @Test
+    public void bracketERefusesAnUnclosedForm() {
+        vim("x (unfinished\n(foo bar)").cursor(0, 0).keys("d]e");
+        is("x (unfinished\n(foo bar)");
+    }
+
     @Test
     public void visualBracketESelectsJustThatElement() {
         vim("(a (b c) d)").cursor(0, 1).keys("v]e");
         selected("(b c)");
         vim("(a (b c) d)").cursor(0, 9).keys("v[e");
         selected("(b c)");
+    }
+
+    // From V or CTRL-V the selection becomes characterwise, as vim-sexp's.
+    @Test
+    public void bracketEFromLinewiseOrBlockVisualIsCharacterwise() {
+        vim("(a (b c) d)").cursor(0, 1).keys("V]e");
+        selected("(b c)");
+        h.keys("d");
+        is("(a  d)");
+        vim("(a (b c) d)").cursor(0, 1).keys("<C-v>]ed");
+        is("(a  d)");
     }
 
     // ---------------------------------------------------------------- if af
@@ -534,6 +580,61 @@ public abstract class VimStructureExamples {
         // At the last element, ae takes the space before it instead.
         h.keys("ae");
         selected(" b c d");
+    }
+
+    // A one-character selection has mark and caret alike, as a fresh v's:
+    // only the ae that made it is extended.
+    @Test
+    public void aeAfterAOneCharacterAeExtendsIt() {
+        vim("(a(b)c)").cursor(0, 1).keys("vae");
+        selected("a");
+        h.keys("ae");
+        selected("a(b)");
+        h.keys("d");
+        is("(c)");
+        vim("(a(b)c)").cursor(0, 1).keys("vae<Esc>vae");
+        selected("a");
+    }
+
+    // ------------------------------------------------------------ wrapping
+
+    // The keys, not only the commands: each row enters Insert mode inside
+    // its wrap, and the wrap and the typing undo as one step.
+    @Test
+    public void elementWrapRowsTypeIntoTheWrapAndUndoInOneStep() {
+        vim("(a b c)").cursor(0, 3).keys("\\w");
+        assertSame(VimMode.INSERT, h.vimState().getMode());
+        is("(a ( b) c)");
+        at(0, 4);
+        h.keys("x<Esc>u");
+        is("(a b c)");
+        vim("(a b c)").cursor(0, 3).keys("\\W");
+        assertSame(VimMode.INSERT, h.vimState().getMode());
+        is("(a (b) c)");
+        at(0, 5);
+        h.keys("x<Esc>");
+        is("(a (bx) c)");
+        h.keys("u");
+        is("(a b c)");
+    }
+
+    @Test
+    public void bracketWrapRowsTypeIntoTheWrapAndUndoInOneStep() {
+        assumeTrue(brackets());
+        vim("(a b c)").cursor(0, 3).keys("\\e[");
+        assertSame(VimMode.INSERT, h.vimState().getMode());
+        is("(a [ b] c)");
+        at(0, 4);
+        h.keys("x<Esc>");
+        is("(a [x b] c)");
+        h.keys("u");
+        is("(a b c)");
+        vim("(a b c)").cursor(0, 3).keys("\\e]");
+        assertSame(VimMode.INSERT, h.vimState().getMode());
+        is("(a [b] c)");
+        at(0, 5);
+        h.keys("x<Esc>u");
+        is("(a b c)");
     }
 
     @Test

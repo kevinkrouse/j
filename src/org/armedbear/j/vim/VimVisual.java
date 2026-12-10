@@ -247,8 +247,8 @@ final class VimVisual
      * Keys that select as much again from the caret, which . runs before
      * a change made from a selection, as vim repeats one over the same
      * shape: lines for V, lines and columns for CTRL-V -- to the ends of the
-     * lines after $ -- and characters for v on one line. Null for v over
-     * several lines, which . still does at the caret alone.
+     * lines after $ -- characters for v on one line, and for v over several
+     * as many lines, ending as far into the last as this one did.
      */
     private static String repeatKeys(Editor editor, VimState state)
     {
@@ -268,8 +268,14 @@ final class VimVisual
                                          : cols > 0 ? cols + "l" : "");
             }
             default: {
-                if (lines > 0)
-                    return null;
+                if (lines > 0) {
+                    final Position end = head.isBefore(anchor) ? anchor : head;
+                    final String text = end.getLine().getText();
+                    final int chars = text == null ? 0
+                        : text.codePointCount(0, Math.min(end.getOffset(), text.length()));
+                    return "v" + down + (state.isStickyEol() ? "$"
+                                         : "0" + (chars > 0 ? chars + "l" : ""));
+                }
                 final int chars = Math.abs(head.getOffset() - anchor.getOffset());
                 return "v" + (chars > 0 ? chars + "l" : "");
             }

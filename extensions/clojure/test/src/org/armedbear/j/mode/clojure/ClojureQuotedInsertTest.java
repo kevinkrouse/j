@@ -354,6 +354,72 @@ final class ClojureQuotedInsertTest {
         }
     }
 
+    // After CTRL-V or CTRL-Q an AltGr key leads up to its character, as
+    // after Alt Q: the chorded press is not a binding of its own.
+    @Test
+    void vimCtrlVAndCtrlQWaitForAnAltGrCharacter() {
+        final int altGr = InputEvent.ALT_GRAPH_DOWN_MASK;
+        final int windowsAltGr = InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK | altGr;
+        EditorHarness h = vim("(foo (bar baz)", 9);
+        try {
+            h.keys("i<C-v>");
+            pressed(h, KeyEvent.VK_9, ')', windowsAltGr);
+            typed(h, ')', windowsAltGr);
+            h.keys("<Esc>");
+            h.assertText("(foo (bar) baz)\n");
+            h.cursor(0, 0).keys("i<C-q>");
+            pressed(h, KeyEvent.VK_ALT_GRAPH, KeyEvent.CHAR_UNDEFINED, altGr);
+            pressed(h, KeyEvent.VK_8, ']', altGr);
+            typed(h, ']', altGr);
+            h.keys("<Esc>");
+            h.assertText("](foo (bar) baz)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    // As vim's CTRL-V Tab: a tab, not the Tab command, and '.' types it again.
+    @Test
+    void vimQuotedTabIsATabAndDotRepeatsIt() {
+        for (String quote : new String[] {"<A-q>", "<C-v>"}) {
+            EditorHarness h = vim("  (foo)", 6);
+            try {
+                h.keys("i" + quote + "<Tab><Esc>");
+                h.assertText("  (foo\t)\n");
+                h.keys(".");
+                h.assertText("  (foo\t\t)\n");
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    // A command run another way, or a click, ends a Vim quote as it does
+    // Alt Q's: the closer typed after it is the ordinary one, swallowed.
+    @Test
+    void vimACommandOrAClickEndsTheQuote() {
+        final String text = "(foo (bar baz)\n(foo (bar baz)";
+        for (String quote : new String[] {"<A-q>", "<C-v>"}) {
+            EditorHarness h = vim(text, 9);
+            try {
+                h.keys("i" + quote);
+                h.editor().executeCommand("down");
+                h.keys(")<Esc>");
+                h.assertText(text + "\n");
+
+                h.cursor(0, 9).keys("i" + quote);
+                Display display = h.editor().getDisplay();
+                h.editor().getDispatcher().mousePressed(new MouseEvent(display, MouseEvent.MOUSE_PRESSED, 0, 0,
+                        Display.getGutterWidth(h.buffer()) + 2, 2, 1, false, MouseEvent.BUTTON1));
+                h.cursor(0, 9);
+                h.keys(")<Esc>");
+                h.assertText(text + "\n");
+            } finally {
+                h.close();
+            }
+        }
+    }
+
     @Test
     void vimAltQOutsideInsertModeRefusesAndNamesCtrlV() {
         EditorHarness h = vim("abc", 0);

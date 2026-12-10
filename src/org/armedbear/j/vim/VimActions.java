@@ -457,12 +457,13 @@ public final class VimActions {
 
     /**
      * CTRL-V or CTRL-Q in insert mode: the next character, typed as itself, with
-     * no pairing, type-over or closer suppression. Printable characters only; a
-     * key that is not one, like Tab, is ignored.
+     * no pairing, type-over, closer suppression or case fixing. Printable
+     * characters and Tab only; another key that is not one, like Enter, is
+     * ignored.
      */
     private static void insertLiteral(MotionContext ctx) {
         final int c = ctx.codePointArg();
-        if (c == 0 || Character.isISOControl(c))
+        if (c == 0 || c != '\t' && Character.isISOControl(c))
             return;
         ctx.handler.typeLiteralText(ctx.editor, new String(Character.toChars(c)));
     }

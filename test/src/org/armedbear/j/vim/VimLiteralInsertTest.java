@@ -22,7 +22,9 @@ import org.armedbear.j.Block;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Line;
+import org.armedbear.j.Property;
 import org.armedbear.j.Registers;
+import org.armedbear.j.mode.html.HtmlMode;
 import org.armedbear.j.mode.java.JavaMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -277,5 +279,20 @@ public class VimLiteralInsertTest {
         // And the last change still replays its run.
         h.keys(".");
         assertEquals(21, h.buffer().getLine(0).length());
+    }
+
+    // A quoted character goes in as itself: not through the mode's case
+    // fixing, live or repeated, though a typed one still is.
+    @Test
+    public void aQuotedCharacterIsNotCaseFixed() {
+        h = EditorHarness.create().mode(HtmlMode.getMode()).vim().value("<ab>");
+        h.buffer().setProperty(Property.FIX_CASE, true);
+        h.buffer().setProperty(Property.UPPER_CASE_TAG_NAMES, false);
+        h.cursor(0, 2).keys("iX<Esc>");
+        h.assertText("<axb>\n");
+        h.text("<ab>").cursor(0, 2).keys("i<C-v>X<Esc>");
+        h.assertText("<aXb>\n");
+        h.keys(".");
+        h.assertText("<aXXb>\n");
     }
 }

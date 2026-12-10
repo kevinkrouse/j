@@ -3868,6 +3868,10 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     static void cancelQuotedInsert() {
         quotedInsertEditor = null;
         quotedInsertBuffer = null;
+        // Vim's CTRL-V, CTRL-Q and Alt Q wait in its own handler.
+        for (Editor ed : getEditorList())
+            if (ed.inputHandler instanceof VimInputHandler vim)
+                vim.cancelQuote();
     }
 
     private boolean quotedInsertArmed() {
