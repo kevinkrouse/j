@@ -20,12 +20,26 @@ final class ClojureCollectionEdits {
             return null;
         ClojureForms forms = index.logicalForms();
         ClojureForm f = forms.containingCollection(caret);
+        // A form-scoped operation, or insertion at a head or tail, takes the form whose
+        // opener or reader prefix the caret is on as itself, as vim-sexp and lispy do.
+        boolean formScoped = words.form() && (operation == Operation.RAISE_SEXP
+                || operation == Operation.DRAG_SEXP_FORWARD || operation == Operation.DRAG_SEXP_BACKWARD);
+        if (formScoped || operation == Operation.INSERT_AT_HEAD || operation == Operation.INSERT_AT_TAIL) {
+            ClojureForm opened = openedAt(forms, f, caret);
+            if (opened != null) {
+                if (!opened.isComplete() || opened.close() == null)
+                    return null;
+                return switch (operation) {
+                    case RAISE_SEXP -> raiseForm(index, opened, caret);
+                    case DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD ->
+                            drag(index, f, opened, caret, operation == Operation.DRAG_SEXP_FORWARD);
+                    default -> insertAt(index, opened, operation == Operation.INSERT_AT_HEAD);
+                };
+            }
+        }
         if (f.open() == null || !f.isComplete() || f.close() == null)
             return null;
         // A descriptor/discard nested inside a prefix is not a sibling of the decorated value.
-        // A form-scoped operation takes the form whose opener the caret is on as itself.
-        boolean formScoped = words.form() && (operation == Operation.RAISE_SEXP
-                || operation == Operation.DRAG_SEXP_FORWARD || operation == Operation.DRAG_SEXP_BACKWARD);
         ClojureForm at = index.formAt(caret);
         if (!formScoped && at != null && at.formIndex() != f.formIndex() && at.open().start() < caret)
             return null;
@@ -45,6 +59,19 @@ final class ClojureCollectionEdits {
             case SPLICE_SEXP, SPLICE_KILLING_FORWARD, SPLICE_KILLING_BACKWARD -> splice(index, f, caret, operation);
             default -> null;
         };
+    }
+
+    /** The collection in parent whose opener, or a reader prefix before it, the caret is on; else null. */
+    private static ClojureForm openedAt(ClojureForms forms, ClojureForm parent, int caret) {
+        for (Value v : forms.values(parent)) {
+            if (v.start() > caret)
+                break;
+            if (v.end() <= caret)
+                continue;
+            ClojureForm form = v.form();
+            return form != null && form.open() != null && caret < form.open().end() ? form : null;
+        }
+        return null;
     }
 
     /**

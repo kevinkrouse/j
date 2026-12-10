@@ -170,6 +170,12 @@ inside the new delimiters.
 </tbody>
 </table>
 <p>
+With the caret on a form's opening delimiter or a reader prefix before it,
+"the enclosing form" is that form itself: <code>&gt;f</code> on the
+<code>(</code> of <code>(w x)</code> in <code>(a (w x) (y z))</code> gives
+<code>(a (y z) (w x))</code>, with the caret on its <code>(</code> again, so
+<code>&lt;f</code> moves it back.
+<p>
 The <code>&gt;</code> and <code>&lt;</code> pairs replace the shift operators
 for these motions; <code>&gt;j</code> and the like still shift lines. The
 <a href="preferences.html#vimSexpMappings">vimSexpMappings</a> preference

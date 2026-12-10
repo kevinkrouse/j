@@ -40,7 +40,13 @@ final class ClojureStructuralPhase6Test {
         "dragSexpBackward form → (1 (^2 3) 4) → ((2 3) 1 4) → 1",
         "dragSexpBackward → (1 (2 ^3) 4) → (1 (3 2) 4) → 4",
         "insertAtHead → (a ^b) → ( a b) → 1",
-        "insertAtTail → (a ^b) → (a b) → 4"
+        "insertAtTail → (a ^b) → (a b) → 4",
+        "dragSexpForward form → (a ^(w x) (y z)) → (a (y z) (w x)) → 9",
+        "dragSexpBackward form → (a (y z) ^(w x)) → (a (w x) (y z)) → 3",
+        "dragSexpForward form → (a ^#{w x} (y z)) → (a (y z) #{w x}) → 9",
+        "raiseSexp form → (a ^(w x) (y z)) → (w x) → 0",
+        "insertAtHead → (a ^(w x) (y z)) → (a ( w x) (y z)) → 4",
+        "insertAtTail → (a ^(w x) (y z)) → (a (w x) (y z)) → 7"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -148,6 +154,33 @@ final class ClojureStructuralPhase6Test {
             h.assertText("(a b c)\n");
             h.cursor(0, 3).keys("\\e} :v<Esc>");
             h.assertText("(a {b :v} c)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void aQuotedFormDragsFromItsQuote() throws Exception {
+        EditorHarness h = open("(a ^'(w x) (y z))", false);
+        try {
+            h.editor().execute("dragSexpForward", "form");
+            h.assertText("(a (y z) '(w x))\n");
+            h.assertCursorAt(0, 9);
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void vimDragForwardThenBackFromTheOpener() {
+        EditorHarness h = EditorHarness.create().mode(ClojureMode.create(90646)).vim().value("(a (w x) (y z))");
+        try {
+            h.cursor(0, 4).keys(">f");
+            h.assertText("(a (y z) (w x))\n");
+            h.assertCursorAt(0, 9);
+            h.keys("<f");
+            h.assertText("(a (w x) (y z))\n");
+            h.assertCursorAt(0, 3);
         } finally {
             h.close();
         }

@@ -38,7 +38,13 @@ final class SchemeStructuralPhase6Test {
         "dragSexpForward form → (1 (^2 3) 4) → (1 4 (2 3)) → 5",
         "dragSexpBackward form → (1 (^2 3) 4) → ((2 3) 1 4) → 1",
         "insertAtHead → (a ^b) → ( a b) → 1",
-        "insertAtTail → (a ^b) → (a b) → 4"
+        "insertAtTail → (a ^b) → (a b) → 4",
+        "dragSexpForward form → (a ^(w x) (y z)) → (a (y z) (w x)) → 9",
+        "dragSexpBackward form → (a (y z) ^(w x)) → (a (w x) (y z)) → 3",
+        "dragSexpForward form → (a ^'(w x) (y z)) → (a (y z) '(w x)) → 9",
+        "raiseSexp form → (a ^(w x) (y z)) → (w x) → 0",
+        "insertAtHead → (a ^(w x) (y z)) → (a ( w x) (y z)) → 4",
+        "insertAtTail → (a ^(w x) (y z)) → (a (w x) (y z)) → 7"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
