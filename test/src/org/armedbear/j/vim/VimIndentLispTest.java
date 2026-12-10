@@ -12,6 +12,7 @@
 package org.armedbear.j.vim;
 
 import org.armedbear.j.EditorHarness;
+import org.armedbear.j.Property;
 import org.armedbear.j.mode.lisp.LispMode;
 import org.junit.jupiter.api.Test;
 
@@ -29,5 +30,33 @@ public class VimIndentLispTest extends VimIndentExamples {
         vim("  ;; c\n(defn f []\n1)").cursor(0, 4).keys("==");
         is(";; c\n(defn f []\n1)");
         at(0, 2);
+    }
+
+    @Test
+    public void thePreferencesLeaveABlockCommentAlone() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        vim("(f\na ; one\n#|  (  a  )  \n\n\n\n   b |#\nc) ; two").keys("=-");
+        // The block comment's text and its blank lines stay; the line
+        // comments move, and the block comment between them does not set
+        // their column.
+        is("(f\n"
+                + " a  ; one\n"
+                + " #|  (  a  )  \n"
+                + "\n"
+                + "\n"
+                + "\n"
+                + " b |#\n"
+                + " c)  ; two");
+    }
+
+    @Test
+    public void aFullLineBlockCommentDoesNotSetTheColumn() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        vim("(f\na ; one\n#| a long full-line block comment here |#\nb) ; two").keys("=-");
+        is("(f\n"
+                + " a   ; one\n"
+                + " #| a long full-line block comment here |#\n"
+                + " b)  ; two");
     }
 }

@@ -1761,8 +1761,11 @@ remove extra whitespace in the indented range: trailing whitespace, and
 whitespace just inside delimiters (<code>(   foo a</code> becomes
 <code>(foo a</code>, <code>c   )</code> becomes <code>c)</code>). Runs of
 spaces between elements are kept, since they are usually deliberate alignment.
-Two consecutive blank lines are kept and longer runs shrink to two. Strings
-and block comments are never changed. This applies in every mode.
+Two consecutive blank lines are kept and longer runs shrink to two. In a mode
+with reader forms (Clojure, EDN, Lisp, Scheme) this also joins lines: a closer
+alone on its line moves up to the element before it, and an opener that ends
+its line pulls up the element after it. Strings and block comments are never
+changed. This applies in every mode.
 <p>
 <b>See also:</b> <a href="#indentAlignsComments">indentAlignsComments</a>
 <p>

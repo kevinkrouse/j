@@ -113,6 +113,13 @@ class ClojureCommentFoldTest {
     }
 
     @Test
+    void foldAllFoldsADiscardedTopLevelFormToo() {
+        on("(def b 2)\n#_(defn big []\n  1\n  2)\n(def c 3)");
+        FoldCommands.foldAll(h.editor());
+        assertEquals("(def b 2)|#_(defn big []+|(def c 3)", visible());
+    }
+
+    @Test
     void onlyAReadTopLevelCommentCallFolds() {
         on(String.join("\n",
                 "\"(comment",

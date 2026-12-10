@@ -169,10 +169,10 @@ public final class IndentCommands {
             return; // Raw stdin: no indentation.
         if (editor.getMode().canIndent() && editor.getMark() != null) {
             Region r = new Region(editor);
+            final boolean visual = Region.isVisual(editor);
             if (r.getBeginLine() == r.getEndLine())
-                indentLine(editor);
+                indentLines(editor, r.getBeginLine(), r.getEndLine(), new Position(editor.getDot()), !visual);
             else {
-                final boolean visual = Region.isVisual(editor);
                 final Line last = !visual && r.getEndOffset() == 0
                         ? r.getEndLine().previous() : r.getEndLine();
                 indentLines(editor, r.getBeginLine(), last, new Position(editor.getDot()), !visual);

@@ -276,7 +276,7 @@ final class IndentCleanup {
             final int code = codeEnd(text, comment < 0 ? text.length() : comment);
             comments[i] = code == 0 ? -1 : comment;
             codeEnds[i] = code;
-            widths[i] = code == 0 ? -1 : buffer.getCol(line, code);
+            widths[i] = code == 0 || !hasCode(line, code) ? -1 : buffer.getCol(line, code);
         }
         final int wrap = buffer.getIntegerProperty(Property.WRAP_COL);
         int first = -1;
@@ -309,6 +309,33 @@ final class IndentCleanup {
         }
         if (first >= 0)
             alignGroup(block, comments, codeEnds, first, last, widest + 2);
+    }
+
+    /**
+     * Whether any character before end is code. A block comment's opener
+     * reads neutral at both its characters, the two just before the comment
+     * text; its closer reads as comment text. So a line that is nothing but
+     * comments has no code and does not set the alignment column.
+     */
+    private boolean hasCode(Line line, int end) {
+        final String text = line.getText();
+        final String start = mode.getCommentStart();
+        final char lineComment = start != null && !start.isBlank() ? start.trim().charAt(0) : 0;
+        for (int i = 0; i < end; i++) {
+            if (blank(text.charAt(i)))
+                continue;
+            final LexicalContext at = context(line, i);
+            if (at == LexicalContext.COMMENT)
+                continue;
+            if (at == LexicalContext.NEUTRAL && i + 1 < end && text.charAt(i + 1) != lineComment
+                    && context(line, i + 1) == LexicalContext.NEUTRAL
+                    && context(line, i + 2) == LexicalContext.COMMENT) {
+                ++i; // The two characters of a block comment opener.
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     private void alignGroup(List<Line> block, int[] comments, int[] codeEnds, int first, int last, int column) {

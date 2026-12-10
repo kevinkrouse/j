@@ -39,6 +39,20 @@ public class ClojureVimIndentTest extends VimIndentExamples {
     }
 
     @Test
+    public void thePreferencesLeaveARegexLiteralAlone() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        vim("(f\na ; one\n#\"  ( ; )  \"\nb) ; two").keys("=-");
+        // The regex text stays as it is and its ';' is no comment: the
+        // literal is an ordinary code line, the widest, so it sets the
+        // column the two comments align to.
+        is("(f\n"
+                + " a             ; one\n"
+                + " #\"  ( ; )  \"\n"
+                + " b)            ; two");
+    }
+
+    @Test
     public void doubledEqualsWithTheFormatterOwnRules() {
         vim("(defn f []\n  (let [x 1]\n        x))").cursor(2, 8).keys("==");
         is("(defn f []\n  (let [x 1]\n    x))");

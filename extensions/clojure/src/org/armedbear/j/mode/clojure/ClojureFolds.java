@@ -107,7 +107,8 @@ final class ClojureFolds {
 
     // The body lines of each top-level form that spans lines, or of each
     // comment form, in one walk of the lines alongside the forms, which are
-    // in source order.
+    // in source order. The outline takes the root's children whole, so a
+    // #_-discarded form folds too; a metadata descriptor is not a form.
     private static List<Line[]> bodies(Buffer buffer, boolean commentsOnly) {
         final ClojureIndex index = currentIndex(buffer);
         if (index == null)
@@ -118,10 +119,10 @@ final class ClojureFolds {
                 return;
             Line line = buffer.getFirstLine();
             int lineStart = 0;
-            for (ClojureForm form : index.topLevelForms()) {
+            for (ClojureForm form : index.root().children()) {
                 if (line == null)
                     break;
-                if (commentsOnly && !isComment(index, form))
+                if (form.isMetadataDescriptor() || commentsOnly && !isComment(index, form))
                     continue;
                 while (line.next() != null && lineStart + line.length() < form.start()) {
                     lineStart += line.length() + 1;

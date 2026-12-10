@@ -7,6 +7,7 @@ import static org.armedbear.j.Constants.*;
 
 import org.armedbear.j.Buffer;
 import org.armedbear.j.Line;
+import org.armedbear.j.Mode;
 import org.armedbear.j.Position;
 import org.armedbear.j.Property;
 import org.armedbear.j.util.Utilities;
@@ -46,6 +47,33 @@ final class SchemeIndentation {
         "unless",
         "when" };
 
+    /**
+     * The scope a command indents under: a line starting inside a string
+     * (unless indentStrings is set) or inside a block comment keeps the
+     * indentation it has, as its text belongs to that string or comment.
+     */
+    static Mode.IndentationScope scope(Buffer buffer) {
+        return new Mode.IndentationScope() {
+            @Override
+            public boolean preserve(Line line) {
+                return isLiteral(line, buffer);
+            }
+
+            @Override
+            public int getCorrectIndentation(Line line, Buffer requested) {
+                return isLiteral(line, requested)
+                        ? requested.getIndentation(line)
+                        : SchemeIndentation.getCorrectIndentation(line, requested);
+            }
+        };
+    }
+
+    private static boolean isLiteral(Line line, Buffer buffer) {
+        if (SchemeLexical.commentDepth(line.flags()) > 0)
+            return true;
+        return line.flags() == STATE_QUOTE && !buffer.getBooleanProperty(Property.INDENT_STRINGS);
+    }
+
     static int getCorrectIndentation(Line line, Buffer buffer) {
         final Line model = findModel(line);
         if (model == null)
@@ -77,7 +105,7 @@ final class SchemeIndentation {
         if (posFirst.equals(here))
             return buffer.getCol(pos) + 1;
         final char firstChar = posFirst.getChar();
-        if (firstChar == '(' || firstChar == ',') {
+        if (firstChar == '(' || firstChar == '[' || firstChar == ',') {
             // First element of containing sexp is a list or an unquote.
             return buffer.getCol(posFirst);
         }
@@ -158,11 +186,13 @@ final class SchemeIndentation {
         while (c.prev()) {
             switch (c.get()) {
                 case ')':
+                case ']':
                     ++parenCount;
                     break;
                 case '(':
+                case '[':
                     if (parenCount == 0)
-                        return c.position(); // Found unmatched '('.
+                        return c.position(); // Found unmatched opener.
                     --parenCount;
                     break;
                 default:
@@ -175,11 +205,12 @@ final class SchemeIndentation {
     /** The first element of the list opening at start; null if it has none. */
     private static Position downList(Position start) {
         final Cursor c = new Cursor(start);
-        if (c.get() != '(' || !c.next())
+        final char open = c.get();
+        if (open != '(' && open != '[' || !c.next())
             return null;
         c.skipBlank();
         final char ch = c.get();
-        return ch == ')' || c.atEnd() ? null : c.position();
+        return ch == ')' || ch == ']' || c.atEnd() ? null : c.position();
     }
 
     /** Just past the element at or after start; null at the list's end. */
@@ -187,27 +218,27 @@ final class SchemeIndentation {
         final Cursor c = new Cursor(start);
         c.skipBlank();
         char ch = c.get();
-        if (ch == ')' || c.atEnd())
+        if (ch == ')' || ch == ']' || c.atEnd())
             return null; // "Containing expression ends prematurely."
-        if (ch == '(') {
+        if (ch == '(' || ch == '[') {
             int parenCount = 1;
             while (parenCount > 0) {
                 if (!c.next())
                     return null;
                 ch = c.get();
-                if (ch == '(')
+                if (ch == '(' || ch == '[')
                     ++parenCount;
-                else if (ch == ')')
+                else if (ch == ')' || ch == ']')
                     --parenCount;
             }
             return c.next() ? c.position() : null;
         }
-        // An atom or string: masked string text is neither blank nor a paren.
+        // An atom or string: masked string text is neither blank nor a delimiter.
         while (true) {
             if (!c.next())
                 return null;
             ch = c.get();
-            if (ch <= ' ' || ch == '(' || ch == ')')
+            if (ch <= ' ' || ch == '(' || ch == ')' || ch == '[' || ch == ']')
                 return c.position();
         }
     }

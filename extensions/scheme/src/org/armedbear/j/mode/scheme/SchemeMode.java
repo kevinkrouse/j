@@ -142,6 +142,11 @@ public final class SchemeMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public IndentationScope prepareIndentation(Buffer buffer) {
+        return SchemeIndentation.scope(buffer);
+    }
+
+    @Override
     public int getCorrectIndentation(Line line, Buffer buffer) {
         return SchemeIndentation.getCorrectIndentation(line, buffer);
     }

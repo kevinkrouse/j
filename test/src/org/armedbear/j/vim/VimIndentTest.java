@@ -209,4 +209,28 @@ public class VimIndentTest {
                 + "    int ccc;  // three\n"
                 + "}");
     }
+
+    @Test
+    public void aFullLineBlockCommentDoesNotSetTheColumn() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        // The javadoc between the two commented lines is full-line: it
+        // neither moves nor counts, so the comments stay two after the code.
+        java("class A {\nint a; // one\n/** A rather long javadoc comment for the field b, yes indeed. */\nint b; // two\n}").keys("=G");
+        is("class A {\n"
+                + "    int a;  // one\n"
+                + "    /** A rather long javadoc comment for the field b, yes indeed. */\n"
+                + "    int b;  // two\n"
+                + "}");
+    }
+
+    @Test
+    public void aOneLineRegionCleansUpToo() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        java("class A {\n  int x;   \n}");
+        h.cursor(1, 2);
+        h.editor().setMark(h.editor().getDot().copy());
+        IndentCommands.indentRegion(h.editor());
+        is("class A {\n    int x;\n}");
+        assertEquals(4, h.offset(), "the caret stays on its character");
+    }
 }
