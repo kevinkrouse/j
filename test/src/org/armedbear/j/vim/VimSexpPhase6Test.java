@@ -63,7 +63,7 @@ public class VimSexpPhase6Test {
     @Test
     void headAndTailInsertionRowsEnterInsertModeInsideTheForm() {
         lisp("(a b)").cursor(0, 3);
-        h.keys("\\h");
+        h.keys("<I");
         assertSame(VimMode.INSERT, h.vimState().getMode());
         h.assertText("( a b)\n");
         h.assertCursorAt(0, 1);
