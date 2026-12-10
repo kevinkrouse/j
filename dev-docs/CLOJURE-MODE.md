@@ -32,9 +32,26 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
 | 7 | 4b — jack-in, reload and test runner | Accepted — slices 1–4 and phase-level review complete | Clojure evaluation keys in both edit modes, owned nREPL launch/restart, CIDER reload, and current-test/namespace/project runs with failure navigation. Scoped JVM, CIDER and Babashka verification and remaining review notes are recorded below. |
 | 8 | 2 — structural editing | Accepted — two independent reviews complete | Shared form transformations, Vim form motions, strict deletion and literal repair in Clojure, EDN, Lisp and Scheme files and live Clojure REPL code. 1,085 focused tests, 25 guide examples, and editor drives in Clojure, Lisp and Scheme pass. Remaining P3: redoing a wrap restores its text but not its selection. |
-| 9 | 6 — polish | Not started | Requires the preceding feature phases. |
+| 9 | 6 — polish | Implemented — focused and real-runtime tests pass; independent review pending | Vim structural keys after vim-sexp (layered tables, `vimSexpMappings` opt-out), element motions and text objects, form-aware `=`/`==`/`=-` with whitespace-cleanup and comment-alignment preferences, wrap/raise/drag arguments, `expandSelection`, Scheme indentation, inline eval results, `(comment ...)` folding, and ClojureScript evaluation through shadow-cljs. Optional clj-kondo diagnostics and Parinfer remain deferred. |
 
 ### Review record
+
+- **Phase 6 — implemented, review pending:** commits `509e067` (plan),
+  `31cb3ee` (Vim structural keys, motions, text objects, indentation,
+  Scheme indentation), `b62c517` (inline results, comment folds) and
+  `1ee9b45` (ClojureScript). Focused checks after the last edit: core vim,
+  fold, doc and Lisp structural tests (1,103 + 44 + 28), Clojure focused
+  suites (476 + 131 + 78), Scheme 173, `bb check-core` clean, and
+  `RealShadowCljsTest` against shadow-cljs 3.6 with a node runtime.
+  - Choices that differ from vim-sexp: comments are not elements; `vie`
+    on `^` takes the metadata with its datum; repeated Visual `ae` extends;
+    `dif` on `()` and `dis` on `""` change nothing.
+  - Shadow-cljs 3.6 has no `ctx` field or `cljs-eval` op; a cloned
+    session is switched with `shadow.cljs.devtools.api/nrepl-select`.
+  - Recorded gaps: the Lisp shell has no reader snapshot, so its element
+    keys and text objects keep their core meaning; a Clojure map holding
+    `#_x` reads as having odd entries, so structural queries refuse inside
+    it; changing `foldCommentForms` does not re-fold open buffers.
 
 - **5a — accepted:** both independent reviews are complete. Repaired
   Java snapshot scanning so unfinished ordinary quotes reset at the next
