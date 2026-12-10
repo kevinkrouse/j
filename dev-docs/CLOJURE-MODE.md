@@ -32,7 +32,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
 | 7 | 4b — jack-in, reload and test runner | Accepted — slices 1–4 and phase-level review complete | Clojure evaluation keys in both edit modes, owned nREPL launch/restart, CIDER reload, and current-test/namespace/project runs with failure navigation. Scoped JVM, CIDER and Babashka verification and remaining review notes are recorded below. |
 | 8 | 2 — structural editing | Accepted — two independent reviews complete | Shared form transformations, Vim form motions, strict deletion and literal repair in Clojure, EDN, Lisp and Scheme files and live Clojure REPL code. 1,085 focused tests, 25 guide examples, and editor drives in Clojure, Lisp and Scheme pass. Remaining P3: redoing a wrap restores its text but not its selection. |
-| 9 | 6 — polish | Accepted — independent review complete | Vim structural keys after vim-sexp (layered tables, `vimSexpMappings` opt-out), element motions and text objects, form-aware `=`/`==`/`=-` with whitespace-cleanup and comment-alignment preferences, wrap/raise/drag arguments, `expandSelection`, Scheme indentation, quoted insert, inline eval results, `(comment ...)` folding, and ClojureScript evaluation through shadow-cljs. A four-part review found 4 P1, about 15 P2 and about 20 P3 findings; all are fixed with regression tests. Optional clj-kondo diagnostics and Parinfer remain deferred. |
+| 9 | 6 — polish | Accepted — two independent reviews complete | Vim structural keys after vim-sexp (layered tables, `vimSexpMappings` opt-out), element motions and text objects, form-aware `=`/`==`/`=-` with whitespace-cleanup and comment-alignment preferences, wrap/raise/drag arguments, `expandSelection`, Scheme indentation, quoted insert, inline eval results, `(comment ...)` folding, and ClojureScript evaluation through shadow-cljs. The first four-part review found 4 P1, about 15 P2 and about 20 P3 findings; the second found 14 P1, about 20 P2 and 11 P3. All are fixed with regression tests. Optional clj-kondo diagnostics and Parinfer remain deferred. |
 
 ### Review record
 
@@ -69,6 +69,33 @@ merely narrate the code, restate names or duplicate nearby documentation.
     under the opt-out, line joining, and the Vim keys for drags and
     insertion. After the fixes: core focused tests 1,287, Clojure 2,076,
     Scheme 203, `RealShadowCljsTest` and `bb check-core` pass.
+  - Second independent review, same four parts, over the whole phase;
+    fixes in `dd1c873`, `432a121`, `e7416ae` and `ae36aa7`. P1s: an
+    element drag could join the swapped elements (`(a@b)` to `(@ba)`),
+    threw with no datum, and moved a live element from a discard in a
+    prefix chain; an `insert` wrap left its selection to be typed over;
+    Clojure checked a wrap before adding head space (a duplicate map key
+    got through); a top-level metadata map was not the target;
+    argument-taking commands edited the current editor, not the given one;
+    a refused `.` of a wrap ran the recorded insert text as Normal-mode
+    keys; `d]e` beside an unclosed form deleted to the end of the file;
+    `V]ed` deleted the line; a blockwise wrap took whole lines; `E` stopped
+    inside a surrogate pair; the indent cleanup changed JavaScript template
+    strings and regexes and Perl regexes. Main P2s: `expandSelection` could
+    drop part of a selection, misread `;` in Java, stalled on a
+    one-character Visual selection, and split `#_` from its form; counted
+    Vim edits took several undo steps; a refused `=-` lost the last change;
+    Vim quoted insert lost AltGr characters, ignored Tab and survived a
+    click; the cleanup ignored the mode's bracket pairs (XML and HTML text
+    changed). The indent preferences now run only in Java, Python, Lisp,
+    Clojure, EDN and Scheme, whose lexical contexts cover every literal. A
+    `.cljc` load answered after a dialect switch is discarded like an eval.
+    After the fixes: core focused tests 1,325, Clojure 2,063, Scheme 220,
+    `RealShadowCljsTest` and `bb check-core` pass.
+  - Out of scope, noted by the review: Lisp `=` reindents the continuation
+    lines of multi-line strings (Lisp has no preserve scope; predates the
+    phase); `foldAll` on `^{:doc …}` then `(defn …)` shows only the
+    metadata line.
   - Choices that differ from vim-sexp: comments are not elements; `vie`
     on `^` takes the metadata with its datum; repeated Visual `ae` extends;
     `dif` on `()` and `dis` on `""` change nothing.
