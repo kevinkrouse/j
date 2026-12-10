@@ -8280,7 +8280,9 @@ rules inside comments and strings.
 With the argument <code>form</code>, wraps the enclosing form rather than the
 element or selection; with <code>tail</code>, the caret goes before the new
 closer; with <code>insert</code>, a space follows the opener when an element
-follows it.
+follows it. In Clojure and EDN, braces make a map, which needs an even number
+of forms: wrapping an odd number is refused, except with <code>insert</code>,
+which leaves the caret in the map to type the missing key or value.
 </dl><!--<hr>-->
 
 <a name="wrapBrackets">wrapBrackets</a><dl><dd>

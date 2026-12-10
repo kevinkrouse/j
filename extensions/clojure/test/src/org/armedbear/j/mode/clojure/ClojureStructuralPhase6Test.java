@@ -30,6 +30,10 @@ final class ClojureStructuralPhase6Test {
         "wrapParens form insert → (a ^b c) → ( (a b c)) → 1",
         "wrapParens form tail → (a ^b c) → ((a b c)) → 8",
         "wrapBrackets insert → (a ^b c) → (a [ b] c) → 4",
+        "wrapBraces insert → (a ^b c) → (a { b} c) → 4",
+        "wrapBraces tail insert → (a ^b c) → (a {b} c) → 5",
+        "wrapBraces form insert → (a ^b c) → { (a b c)} → 1",
+        "wrapBraces form tail insert → (a ^b c) → {(a b c)} → 8",
         "raiseSexp form → (1 (2 ^3) 4) → (2 3) → 0",
         "dragSexpForward → (1 (^2 3) 4) → (1 (3 2) 4) → 6",
         "dragSexpForward form → (1 (^2 3) 4) → (1 4 (2 3)) → 5",
@@ -98,6 +102,52 @@ final class ClojureStructuralPhase6Test {
             assertEquals("(inner a\n   b)", Region.ofSelection(h.editor()).toString());
             h.editor().executeCommand("expandSelection");
             assertEquals("(outer\n  (inner a\n   b)) ; keep\n", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void bracesAroundAnOddCountAreRefusedSayingSoUnlessTypingFollows() throws Exception {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = open("(a ^b c)", edn);
+            try {
+                h.editor().execute("wrapBraces", null);
+                h.assertText("(a b c)\n");
+                assertEquals("Wrapping in {} would make a map with an odd number of forms", h.status());
+                h.editor().execute("wrapBraces", "form");
+                h.assertText("(a b c)\n");
+                assertEquals("Wrapping in {} would make a map with an odd number of forms", h.status());
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void otherWrapRefusalsKeepTheirMessage() throws Exception {
+        EditorHarness h = open("(a (b^ c))", false);
+        try {
+            // From a into (b: the selection ends inside a form.
+            h.editor().setMark(0, 1);
+            h.editor().execute("wrapBraces", "insert");
+            h.assertText("(a (b c))\n");
+            assertEquals("Selection is not a complete reader or literal boundary", h.status());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void vimBraceWrapLeavesTheCaretToTypeTheKey() {
+        EditorHarness h = EditorHarness.create().mode(ClojureMode.create(90645)).vim().value("(a b c)");
+        try {
+            h.cursor(0, 3).keys("\\{:k<Esc>");
+            h.assertText("{:k (a b c)}\n");
+            h.keys("u");
+            h.assertText("(a b c)\n");
+            h.cursor(0, 3).keys("\\e} :v<Esc>");
+            h.assertText("(a {b :v} c)\n");
         } finally {
             h.close();
         }

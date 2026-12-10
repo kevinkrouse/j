@@ -204,7 +204,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
             }
             wrap(editor, source, source.offset(selection.getBegin()), source.offset(selection.getEnd()),
                     opener, closer, true, source.offset(editor.getMark()) <= caret, words.tail(),
-                    words.insert() && !words.tail());
+                    words.insert() && !words.tail(), words.insert());
             return;
         }
 
@@ -224,7 +224,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
                 return;
             }
             wrap(editor, source, form.start(), form.end(), opener, closer, false, true, words.tail(),
-                    words.insert() && !words.tail() && form.open().end() < form.close().start());
+                    words.insert() && !words.tail() && form.open().end() < form.close().start(), words.insert());
             return;
         }
         ClojureForms.Value value = null;
@@ -244,7 +244,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return;
         }
         wrap(editor, source, value.start(), value.end(), opener, closer, false, true, words.tail(),
-                words.insert() && !words.tail());
+                words.insert() && !words.tail(), words.insert());
     }
 
     @Override
@@ -337,16 +337,20 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return refuse(editor, "Reader context is unavailable; wrapping refused");
         int caret = snapshot.offset(editor.getDot()), anchor = snapshot.offset(editor.getMark());
         wrap(editor, snapshot, Math.min(caret, anchor), Math.max(caret, anchor), opener, closer, true,
-                anchor < caret, false, false);
+                anchor < caret, false, false, false);
         return true;
     }
 
+    /** insert: the caret is left in the wrapper to type into, so a new map may lack its key or value. */
     private static void wrap(Editor editor, Source source, int begin, int end, char opener, char closer,
-            boolean selected, boolean forward, boolean tail, boolean headSpace) {
-        ClojureWrapping.Result result = ClojureWrapping.prepare(source.index(), begin, end, opener, closer);
-        if (result == null) {
-            refuse(editor, "Selection is not a complete reader or literal boundary");
-            return;
+            boolean selected, boolean forward, boolean tail, boolean headSpace, boolean insert) {
+        ClojureWrapping.Result result;
+        switch (ClojureWrapping.prepare(source.index(), begin, end, opener, closer, insert)) {
+            case ClojureWrapping.Result prepared -> result = prepared;
+            case ClojureWrapping.Refusal refusal -> {
+                refuse(editor, refusal.reason());
+                return;
+            }
         }
         String space = headSpace ? " " : "";
         int innerStart = begin + result.prefixLength() + space.length();

@@ -3,31 +3,44 @@
 package org.armedbear.j.mode.clojure;
 
 final class ClojureWrapping {
-    record Result(String text, int prefixLength, int contentLength) {}
+    /** A wrap's text, or why it is refused. */
+    sealed interface Prepared permits Result, Refusal {}
+
+    record Result(String text, int prefixLength, int contentLength) implements Prepared {}
+
+    record Refusal(String reason) implements Prepared {}
+
+    static final Refusal NOT_A_BOUNDARY = new Refusal("Selection is not a complete reader or literal boundary");
+    static final Refusal ODD_MAP = new Refusal("Wrapping in {} would make a map with an odd number of forms");
 
     private ClojureWrapping() {}
 
-    static Result prepare(ClojureIndex index, int begin, int end, char opener, char closer) {
+    /**
+     * The wrap of begin..end in opener and closer. allowOddMap accepts a new
+     * map with an odd number of forms, as when the caret is left in it to
+     * type the missing key or value; nothing else may become invalid.
+     */
+    static Prepared prepare(ClojureIndex index, int begin, int end, char opener, char closer, boolean allowOddMap) {
         if (begin < 0 || begin >= end || end > index.length())
-            return null;
+            return NOT_A_BOUNDARY;
         ClojureToken first = index.tokenAt(begin), last = index.tokenAt(end - 1);
         if (first == null || last == null)
-            return null;
+            return NOT_A_BOUNDARY;
         boolean same = first.start() == last.start() && first.end() == last.end();
         if (same && first.role() == ClojureTokenRole.COMMENT && begin >= commentBody(index, first)) {
             Result result = literal(index.source().text(begin, end), opener, closer);
-            return sameLiteralExtent(index, first, begin, end, result) ? result : null;
+            return sameLiteralExtent(index, first, begin, end, result) ? result : NOT_A_BOUNDARY;
         }
         if (same && first.role() == ClojureTokenRole.STRING
                 && begin > first.start() && end < first.end()) {
             if (first.isInvalid() || first.isProvisional() || !ClojureStrings.escapeBoundaries(first, begin, end))
-                return null;
+                return NOT_A_BOUNDARY;
             String selected = index.source().text(begin, end);
             Result result = opener == '"' && closer == '"'
                     ? new Result("\\\"" + selected + "\\\"", 2, selected.length())
                     : literal(selected, opener, closer);
             if (!sameLiteralExtent(index, first, begin, end, result))
-                return null;
+                return NOT_A_BOUNDARY;
             // The wrapped string is a new value: an enclosing map or set can gain a duplicate.
             ClojureForm scope = outermostMapAncestor(index.formAt(first.start()));
             if (scope != null) {
@@ -36,12 +49,12 @@ final class ClojureWrapping {
                         candidate(index, scopeBegin, scope.end(), begin, end, result.text()));
                 if (!ClojureStructuralValidation.distinctEntries(index, candidate, scopeBegin, begin, end,
                         result.text().length()))
-                    return null;
+                    return NOT_A_BOUNDARY;
             }
             return result;
         }
         if (!boundary(index, begin) || !boundary(index, end) || last.role() == ClojureTokenRole.COMMENT)
-            return null;
+            return NOT_A_BOUNDARY;
         ClojureToken preceding = index.tokenAt(begin);
         if (preceding.start() == begin)
             preceding = index.tokenEndingAt(begin);
@@ -56,13 +69,13 @@ final class ClojureWrapping {
             parent = index.root();
         int limit = parent.close() == null ? parent.end() : parent.close().start();
         if (end > limit || !forms.validSpan(begin, end))
-            return null;
+            return NOT_A_BOUNDARY;
         ClojureForms.Cursor values = forms.cursor(parent);
         int contextBegin = begin, pendingBegin = begin;
         for (ClojureForms.Value value; (value = values.nextRaw()) != null;) {
             if (value.start() < end && value.end() > begin
                     && (value.start() < begin || value.end() > end || !value.complete()))
-                return null;
+                return NOT_A_BOUNDARY;
             if (value.start() < begin) {
                 contextBegin = value.start();
                 if (!value.complete())
@@ -71,7 +84,7 @@ final class ClojureWrapping {
         }
         contextBegin = Math.min(contextBegin, pendingBegin);
         if (!preservesSplicedMapParity(forms, parent, begin, end, opener))
-            return null;
+            return NOT_A_BOUNDARY;
         String selected = index.source().text(begin, end);
         Result result;
         if (opener == '"' && closer == '"') {
@@ -102,13 +115,22 @@ final class ClojureWrapping {
         // Discards owned outside the reparsed scope are invisible there; compare with the reparsed parent.
         ClojureForm reparsed = parent.open() == null ? null : candidate.formAt(parent.open().start() - scopeBegin);
         if (!ownsWrapper(candidate, begin - scopeBegin, opener, reparsed != null && reparsed.isDiscarded()))
-            return null;
+            return NOT_A_BOUNDARY;
         if (!ClojureStructuralValidation.distinctEntries(index, candidate, scopeBegin, begin, end, result.text().length()))
-            return null;
+            return NOT_A_BOUNDARY;
         if (candidate.isInputComplete() && !candidate.hasErrors())
             return result;
+        // The wrapper's opener ends its prefix.
+        ClojureForm wrapper = candidate.formAt(begin - scopeBegin + result.prefixLength() - 1);
+        ClojureForm tolerated = null;
+        if (wrapper != null && wrapper.open() != null && wrapper.isOddMapEntries()) {
+            if (!allowOddMap || !wrapper.isComplete() || wrapper.isError())
+                return ODD_MAP;
+            tolerated = wrapper;
+        }
         return preservesConditionalOperands(parent, forms, begin, end, opener)
-                && preservesDefects(index, candidate, scopeBegin, begin, end, result.text().length()) ? result : null;
+                && preservesDefects(index, candidate, scopeBegin, begin, end, result.text().length(), tolerated)
+                ? result : NOT_A_BOUNDARY;
     }
 
     /** The wrapper must be a new unprefixed value: no pending prefix, dispatch or comment may absorb it. */
@@ -224,7 +246,7 @@ final class ClojureWrapping {
     }
 
     private static boolean preservesDefects(ClojureIndex original, ClojureIndex candidate,
-            int scopeBegin, int begin, int end, int inserted) {
+            int scopeBegin, int begin, int end, int inserted, ClojureForm tolerated) {
         // Existing defects must retain their source owners, not merely their total count.
         for (ClojureToken token : candidate.tokens()) {
             boolean stray = token.role() == ClojureTokenRole.CLOSE && strayCloser(candidate, token);
@@ -239,7 +261,7 @@ final class ClojureWrapping {
                 return false;
         }
         for (ClojureForm form : candidate.forms()) {
-            if (form.open() == null || form.isComplete() && !form.isOddMapEntries())
+            if (form.open() == null || form.isComplete() && !form.isOddMapEntries() || form == tolerated)
                 continue;
             int opening = originalOffset(form.open().start(), scopeBegin, begin, end, inserted);
             ClojureForm prior = opening < 0 ? null : original.formAt(opening);
