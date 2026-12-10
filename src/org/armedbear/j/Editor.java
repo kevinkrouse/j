@@ -1513,7 +1513,7 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
     }
 
     private boolean canTrackAutomaticEdit() {
-        if (caretPopup != null || insertingKeyText || isPairingSuppressed() || requestedKeyMap != null
+        if (caretPopup != null || insertingKeyText || quotedInsert || isPairingSuppressed() || requestedKeyMap != null
                 || buffer == null || dot == null || mark != null || !getMode().completesAsYouType()
                 || buffer.isReadOnly() || buffer.isBusy() || buffer.isWriteLocked()
                 || !buffer.getEditInputPolicy().allowsAssists())
@@ -1598,6 +1598,9 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
         char keyChar = event.getKeyChar();
         int keyCode = event.getKeyCode();
         int modifiers = event.getModifiers();
+        // quotedInsert takes the next key before any binding, modal ones included.
+        if (quotedInsert)
+            return EditCommands.quotedInsertKey(this, event);
         if (insertingKeyText) {
             EditCommands.insertKeyTextInternal(this, keyChar, keyCode, modifiers);
             return true;
@@ -3840,6 +3843,12 @@ public final class Editor extends JPanel implements ComponentListener, MouseWhee
 
     void setInsertingKeyText(boolean b) {
         insertingKeyText = b;
+    }
+
+    private boolean quotedInsert;
+
+    void setQuotedInsert(boolean b) {
+        quotedInsert = b;
     }
 
     static void runStartupScript() {

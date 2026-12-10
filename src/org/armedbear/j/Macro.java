@@ -103,7 +103,8 @@ public final class Macro {
     }
 
     // These commands record the resolved action, not the key or prompt that invoked it.
-    private static final Set<String> SELF_RECORDING = Set.of("completeAtPoint", "forceBackspace", "forceDelete");
+    private static final Set<String> SELF_RECORDING = Set.of("completeAtPoint", "forceBackspace", "forceDelete",
+            "quotedInsert");
 
     /** The Alt-X prompt entry awaiting the force deletion it runs, or null. */
     private String promptEntry;
@@ -183,6 +184,14 @@ public final class Macro {
         list.add(c);
     }
 
+    /** A character quotedInsert put in as itself, so playback skips pairing too. */
+    private record Literal(char c) {}
+
+    static synchronized void recordLiteral(Editor editor, char c) {
+        if (macro != null && macro.getEditor() == editor)
+            macro.list.add(new Literal(c));
+    }
+
     private synchronized void playback() {
         final Editor editor = Editor.currentEditor();
         final Buffer buffer = editor.getBuffer();
@@ -198,6 +207,8 @@ public final class Macro {
                     scriptFunction.invoke();
                 } else if (object instanceof Character c) {
                     EditCommands.insertNormalChar(editor, c.charValue());
+                } else if (object instanceof Literal literal) {
+                    EditCommands.insertLiteral(editor, literal.c());
                 } else if (object instanceof CompletionCommands.PrefixReplacement replacement) {
                     replacement.apply(editor);
                 }

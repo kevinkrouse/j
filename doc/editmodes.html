@@ -95,7 +95,10 @@ commands, counts, registers, marks and the dot command:
     stopping once where typing began and joining lines at the start of
     one; in replace mode they put back what was typed over.
     <code>Ctrl R</code> and a register name types the register's text, and
-    <code>.</code> types the same text again. <code>Ctrl O</code> runs one
+    <code>.</code> types the same text again. <code>Ctrl V</code> or
+    <code>Ctrl Q</code> and a character types that character as itself,
+    with no pairing, as in <a href="structural-editing.html#quoted-insert">inserting
+    a delimiter anyway</a>. <code>Ctrl O</code> runs one
     normal-mode command, shown as <code>-- (insert) --</code>, and comes
     back. An arrow key or <code>Ctrl O</code> splits the insert, as in
     vim: <code>u</code> undoes each side separately, and <code>.</code>

@@ -44,6 +44,11 @@ public final class Help {
         help(null);
     }
 
+    /** A help argument with "page#anchor" spelled as the help finder's "page.html#anchor". */
+    static String target(String arg) {
+        return arg != null && arg.matches("[\\w-]+#[\\w.-]+") ? arg.replaceFirst("#", ".html#") : arg;
+    }
+
     public static void help(String arg) {
         final Editor editor = Editor.currentEditor();
         final Frame frame = editor.getFrame();
@@ -54,6 +59,7 @@ public final class Help {
         try {
             String fileName = "contents.html";
             String ref = null;
+            arg = target(arg);
             if (arg == null || arg.length() == 0)
                 ;
             else if (arg.matches("[\\w.-]+\\.html#[\\w.-]+")) {

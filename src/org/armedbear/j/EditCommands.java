@@ -23,6 +23,7 @@ package org.armedbear.j;
 
 import static org.armedbear.j.Constants.*;
 
+import java.awt.event.KeyEvent;
 import java.io.UnsupportedEncodingException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -567,6 +568,7 @@ public final class EditCommands {
                             wrapSelection(editor, decision.pair().opener(), decision.pair().closer());
                             break;
                         case SUPPRESS:
+                            editor.status(closerHint(editor, c));
                             break;
                         default:
                             insertTypedChar(editor, c, true);
@@ -846,6 +848,67 @@ public final class EditCommands {
                 editor.endCompoundEdit(compoundEdit);
             }
         });
+    }
+
+    /** Arms the next key to be inserted as itself; {@link #quotedInsertKey} takes it. */
+    public static void quotedInsert(Editor editor) {
+        if (!editor.checkReadOnly())
+            return;
+        editor.setQuotedInsert(true);
+        editor.status("Quoted insert: type the character to insert");
+    }
+
+    /**
+     * The key after quotedInsert: its character goes in as itself, with no pairing,
+     * type-over, closer suppression or electric behavior. Tab inserts a tab; Escape
+     * and any other key without a character cancel. True when the key is used up.
+     */
+    static boolean quotedInsertKey(Editor editor, JEvent event) {
+        final char c = event.getKeyChar();
+        final int modifiers = event.getModifiers();
+        if (event.getID() == JEvent.KEY_PRESSED) {
+            if (event.getKeyCode() == KeyEvent.VK_TAB && modifiers == 0) {
+                editor.setQuotedInsert(false);
+                insertQuoted(editor, '\t');
+                return true;
+            }
+            // The typed event that follows says which character it is.
+            if (event.getKeyCode() != KeyEvent.VK_ESCAPE && c != KeyEvent.CHAR_UNDEFINED
+                    && !Character.isISOControl(c) && (modifiers & ~SHIFT_MASK) == 0)
+                return false;
+            editor.setQuotedInsert(false);
+            editor.status("Quoted insert cancelled");
+            return true;
+        }
+        if (event.getID() != JEvent.KEY_TYPED)
+            return false;
+        editor.setQuotedInsert(false);
+        if (c != KeyEvent.CHAR_UNDEFINED && !Character.isISOControl(c))
+            insertQuoted(editor, c);
+        return true;
+    }
+
+    private static void insertQuoted(Editor editor, char c) {
+        if (Editor.isRecordingMacro())
+            Macro.recordLiteral(editor, c);
+        insertLiteral(editor, c);
+    }
+
+    /** Inserts c as itself: read-only and protected input still refuse it. */
+    static void insertLiteral(Editor editor, char c) {
+        editor.getBuffer().withWriteLock(() -> {
+            editor.getBuffer().clearProvisionalDelimiter();
+            if (editor.checkEditAllowed())
+                plainInsert(editor, c);
+        });
+        editor.moveCaretToDotCol();
+    }
+
+    /** Why a typed closer went in as nothing, and how to insert it anyway. */
+    private static String closerHint(Editor editor, char closer) {
+        final boolean vim = editor.getInputHandler() != null;
+        return "A closer already waits here; " + (vim ? "Ctrl-V " : "Alt Q ") + closer
+                + " inserts one anyway (see " + (vim ? ":" : "Alt X ") + "help structural-editing#quoted-insert)";
     }
 
     public static void whatChar(Editor editor) {

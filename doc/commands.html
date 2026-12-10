@@ -5207,6 +5207,22 @@ another window or buffer becomes current.
 <br><br>
 </dl><!--<hr>-->
 
+<a name="quotedInsert">quotedInsert</a><dl><dd>
+Inserts the next character you type as itself: no typed pairs, typing over a
+closer, or suppression of a closer that already waits. Tab inserts a tab;
+Escape or a key without a character cancels. Read-only buffers and protected
+input still refuse it. See
+<a href="structural-editing.html#quoted-insert">Inserting a Delimiter Anyway</a>.
+In Vim insert mode, <code>Ctrl V</code> or <code>Ctrl Q</code> and a character
+does the same.
+<p>
+<b>Default key mapping:</b> Alt Q
+<p>
+<b>See also:</b> <a href="#forceBackspace">forceBackspace</a>,
+<a href="#forceDelete">forceDelete</a>
+<br><br>
+</dl><!--<hr>-->
+
 <a name="quit">quit</a><dl><dd>
 <p>
 Shuts down the editor. You will be prompted for confirmation if there are any

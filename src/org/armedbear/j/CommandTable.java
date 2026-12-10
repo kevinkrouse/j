@@ -264,6 +264,7 @@ public class CommandTable {
             add("insertByte", EditCommands::insertByte);
             add("insertChar", Editor::insertChar);
             add("insertKeyText", EditCommands::insertKeyText);
+            add("quotedInsert", EditCommands::quotedInsert);
             add("insertParentheses", ElectricCommands::insertParentheses);
             add("insertString", null, (e, s) -> e.insertString(s));
             add("insertTab", IndentCommands::insertTab);

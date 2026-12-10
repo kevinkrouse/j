@@ -84,6 +84,7 @@ public final class VimActions {
         register("insertShift", VimActions::insertShift);
         register("insertDeleteBack", VimActions::insertDeleteBack);
         register("insertRegister", VimActions::insertRegister);
+        register("insertLiteral", VimActions::insertLiteral);
         register(
             "insertOneCommand",
             ctx -> ctx.handler.runOneCommand(ctx.editor)
@@ -452,6 +453,18 @@ public final class VimActions {
             VimRegisters.getInstance().get(name);
         if (register != null)
             ctx.handler.typeLiteralText(ctx.editor, register.text());
+    }
+
+    /**
+     * CTRL-V or CTRL-Q in insert mode: the next character, typed as itself, with
+     * no pairing, type-over or closer suppression. Printable characters only; a
+     * key that is not one, like Tab, is ignored.
+     */
+    private static void insertLiteral(MotionContext ctx) {
+        final int c = ctx.codePointArg();
+        if (c == 0 || Character.isISOControl(c))
+            return;
+        ctx.handler.typeLiteralText(ctx.editor, new String(Character.toChars(c)));
     }
 
     /**

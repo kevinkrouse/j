@@ -214,5 +214,25 @@ set <a href="preferences.html#strictStructuralEditing"><code>strictStructuralEdi
 to false for the mode, for example <code>ClojureMode.strictStructuralEditing=false</code>.
 The other mode names are <code>EdnMode</code>, <code>LispMode</code>,
 <code>SchemeMode</code> and <code>ClojureReplMode</code>.
+
+<h3><a name="quoted-insert">Inserting a Delimiter Anyway</a></h3>
+<p>
+Typing a closer where the same closer is under the caret steps over it, and
+typing one where a closer already waits at that nesting level inserts
+nothing, so balanced code stays balanced; the status line says so. To put a
+closer in anyway, for instance to repair unbalanced code, press Alt Q
+(<a href="commands.html#quotedInsert">quotedInsert</a>) and then the
+character, or in Vim insert mode <code>Ctrl V</code> or <code>Ctrl Q</code>
+and then the character. It goes in as itself, with no pairing, like
+<a href="commands.html#forceBackspace">forceBackspace</a> deleting without
+protection. Read-only buffers and protected input still refuse it.
+<table cellpadding="4">
+<thead><tr><th>Before</th><th>Keys</th><th>After</th></tr></thead>
+<tbody>
+<tr><td><code>(foo (bar| baz)</code></td><td><code>)</code></td><td><code>(foo (bar| baz)</code>, nothing inserted</td></tr>
+<tr><td><code>(foo (bar| baz)</code></td><td>Alt Q <code>)</code></td><td><code>(foo (bar)| baz)</code></td></tr>
+<tr><td><code>(foo (bar|)</code></td><td>Vim insert <code>Ctrl V )</code></td><td><code>(foo (bar)|)</code></td></tr>
+</tbody>
+</table>
 </body>
 </html>

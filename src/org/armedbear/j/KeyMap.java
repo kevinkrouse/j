@@ -356,6 +356,7 @@ public final class KeyMap {
         // Help menu.
         mapKey(KeyEvent.VK_F1, 0, "help");
         mapKey(KeyEvent.VK_K, ALT_MASK, "describeKey");
+        mapKey(KeyEvent.VK_Q, ALT_MASK, "quotedInsert");
 
         mapKey(KeyEvent.VK_SLASH, ALT_MASK, "expand");
 

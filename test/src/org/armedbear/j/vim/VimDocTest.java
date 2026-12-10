@@ -92,6 +92,8 @@ public class VimDocTest {
         KEY_MODES.put("insert <C-w>", I);
         KEY_MODES.put("insert <C-u>", I);
         KEY_MODES.put("insert <C-r>", I);
+        KEY_MODES.put("insert <C-v>", I);
+        KEY_MODES.put("insert <C-q>", I);
         KEY_MODES.put("insert <C-o>", I);
         KEY_MODES.put("changes <C-a>", NV);
         KEY_MODES.put("changes <C-x>", NV);
