@@ -59,4 +59,12 @@ public class VimIndentLispTest extends VimIndentExamples {
                 + " #| a long full-line block comment here |#\n"
                 + " b)  ; two");
     }
+
+    @Test
+    public void bracesAreNotLispBrackets() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        // Lisp's pairs are () and []: a brace is a constituent character.
+        vim("(f {  a  } (  b  ))").keys("=-");
+        is("(f {  a  } (b))");
+    }
 }

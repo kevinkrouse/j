@@ -99,7 +99,8 @@ level, the element) without moving the caret, and takes a count to go further
 out; <code>=-</code> indents the whole top-level form. In a mode without reader
 forms, <code>==</code> indents lines as Vim does.
 <p>
-Two preferences change what indenting does, in every mode:
+Two preferences change what indenting a range does, in Java, Python and the
+reader modes, where j recognizes every string and comment:
 <a href="preferences.html#indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a>
 also strips trailing whitespace and whitespace just inside delimiters, and
 joins lines here: a closer alone on its line moves up to the element before

@@ -21,18 +21,20 @@ import org.armedbear.j.util.Utilities;
  * end-of-line comments of each block of lines.
  *
  * <p>Both go by the mode's lexical contexts, so strings and block comments are
- * never changed. They run under the buffer's write lock, inside the indent's
- * compound edit, and the positions they are given keep to their text.
+ * never changed; IndentCommands runs them only where the mode says those
+ * contexts cover every literal. They run under the buffer's write lock,
+ * inside the indent's compound edit, and the positions they are given keep
+ * to their text.
  */
 final class IndentCleanup {
-    private static final String OPENERS = "([{";
-    private static final String CLOSERS = ")]}";
     /** The blank lines in a row that stay, as vim-sexp's g:sexp_cleanup_keep_empty_lines=2. */
     private static final int KEPT_BLANK_LINES = 2;
 
     private final Editor editor;
     private final Buffer buffer;
     private final Mode mode;
+    /** The mode's bracket pairs; quotes, which open and close alike, are not brackets. */
+    private final PairTable pairs;
     private final List<Position> follow;
     /** Each line's contexts from the formatter in one pass, or null where it cannot say in bulk. */
     private final Map<Line, LexicalContext[]> contexts = new HashMap<>();
@@ -56,6 +58,7 @@ final class IndentCleanup {
         this.editor = editor;
         this.buffer = editor.getBuffer();
         this.mode = buffer.getMode();
+        this.pairs = mode.getPairTable();
         this.follow = follow;
     }
 
@@ -108,8 +111,8 @@ final class IndentCleanup {
         final int length = text.length();
         for (int i = 0; i < length; i++) {
             final char c = text.charAt(i);
-            final boolean opener = OPENERS.indexOf(c) >= 0;
-            if (!opener && CLOSERS.indexOf(c) < 0)
+            final boolean opener = pairs.isOpener(c) && pairs.closerFor(c) != c;
+            if (!opener && !(pairs.isCloser(c) && !pairs.isOpener(c)))
                 continue;
             if (context(line, i) != LexicalContext.NEUTRAL || escaped(text, i))
                 continue;
@@ -274,9 +277,10 @@ final class IndentCleanup {
             final String text = line.getText();
             final int comment = commentStart(line);
             final int code = codeEnd(text, comment < 0 ? text.length() : comment);
-            comments[i] = code == 0 ? -1 : comment;
-            codeEnds[i] = code;
             widths[i] = code == 0 || !hasCode(line, code) ? -1 : buffer.getCol(line, code);
+            // A line of comments alone neither sets the column nor moves.
+            comments[i] = widths[i] < 0 ? -1 : comment;
+            codeEnds[i] = code;
         }
         final int wrap = buffer.getIntegerProperty(Property.WRAP_COL);
         int first = -1;

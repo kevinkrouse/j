@@ -137,6 +137,13 @@ public class JavaMode extends AbstractMode implements Mode {
         return true;
     }
 
+    // C, C++, JavaScript and PHP share the Java formatter's contexts, which
+    // know neither raw strings, template strings, regexes nor heredocs.
+    @Override
+    public boolean lexicalContextsCoverLiterals() {
+        return getClass() == JavaMode.class;
+    }
+
     @Override
     public SyntaxIterator getSyntaxIterator(Position pos) {
         return new JavaSyntaxIterator(pos);

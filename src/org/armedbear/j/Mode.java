@@ -570,6 +570,16 @@ public interface Mode extends Folds {
     }
 
     /**
+     * Whether the mode's lexical contexts mark every string, character,
+     * regex and comment, so text edited around them by context alone stays
+     * outside them. The indent preferences indentRemovesExtraWhitespace and
+     * indentAlignsComments apply only where this holds.
+     */
+    default boolean lexicalContextsCoverLiterals() {
+        return false;
+    }
+
+    /**
      * Returns a string that signifies the end of a comment for the
      * given mode, or <code>null</code> if the concept of comments is
      * not applicable to this mode or the comment does not require an

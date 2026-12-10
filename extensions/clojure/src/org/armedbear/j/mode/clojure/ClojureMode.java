@@ -201,6 +201,11 @@ public final class ClojureMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean lexicalContextsCoverLiterals() {
+        return true;
+    }
+
+    @Override
     public IndentationScope prepareIndentation(Buffer buffer) {
         if (!buffer.isWriteLocked())
             throw new IllegalStateException("Indentation preparation requires the buffer write lock");

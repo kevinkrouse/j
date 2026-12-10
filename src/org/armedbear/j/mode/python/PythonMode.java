@@ -56,6 +56,11 @@ public final class PythonMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean lexicalContextsCoverLiterals() {
+        return true;
+    }
+
+    @Override
     public boolean canIndentPaste() {
         return false;
     }

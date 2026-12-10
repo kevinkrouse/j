@@ -107,4 +107,27 @@ public class SchemeVimIndentTest extends VimIndentExamples {
         ClipboardCommands.paste(h.editor(), "(define s \"a\n   b\")\n#|\n   Usage:\n     (foo 1)\n|#\n");
         is("x\n(define s \"a\n   b\")\n#|\n   Usage:\n     (foo 1)\n|#\n(g)\n");
     }
+
+    @Test
+    public void aLineOfCommentsAloneKeepsItsPlace() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        vim("(foo a ; c\n#| a much longer block comment |# ; y\nbb) ; d").cursor(0, 0).keys("=-");
+        is("(foo a    ; c\n     #| a much longer block comment |# ; y\n     bb)  ; d");
+    }
+
+    @Test
+    public void argumentsAlignPastInlineComments() {
+        vim("(foo #| ( |# a\nb)").cursor(0, 0).keys("=-");
+        is("(foo #| ( |# a\n             b)");
+        vim("(foo #;x a\nb)").cursor(0, 0).keys("=-");
+        is("(foo #;x a\n         b)");
+        vim("(foo #;(bar baz) a\nb)").cursor(0, 0).keys("=-");
+        is("(foo #;(bar baz) a\n                 b)");
+    }
+
+    @Test
+    public void doFindsItsVariableListPastAComment() {
+        vim("(do #| c |# ((i 0 (+ i 1)))\n((= i 3))\n(display i))").cursor(0, 0).keys("=-");
+        is("(do #| c |# ((i 0 (+ i 1)))\n            ((= i 3))\n  (display i))");
+    }
 }

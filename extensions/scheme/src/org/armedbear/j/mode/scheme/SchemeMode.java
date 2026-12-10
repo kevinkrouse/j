@@ -142,6 +142,11 @@ public final class SchemeMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean lexicalContextsCoverLiterals() {
+        return true;
+    }
+
+    @Override
     public IndentationScope prepareIndentation(Buffer buffer) {
         return SchemeIndentation.scope(buffer);
     }

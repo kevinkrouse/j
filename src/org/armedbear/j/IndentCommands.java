@@ -199,8 +199,10 @@ public final class IndentCommands {
             return null;
         if (!editor.checkReadOnly())
             return null;
-        final boolean clean = mode.getBooleanProperty(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
-        final boolean align = mode.getBooleanProperty(Property.INDENT_ALIGNS_COMMENTS);
+        // Both edit around literals, so only where the contexts know every one.
+        final boolean literals = mode.lexicalContextsCoverLiterals();
+        final boolean clean = literals && mode.getBooleanProperty(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        final boolean align = literals && mode.getBooleanProperty(Property.INDENT_ALIGNS_COMMENTS);
         final List<Position> follow = new ArrayList<>(2);
         follow.add(dot);
         if (editor.getMark() != null)

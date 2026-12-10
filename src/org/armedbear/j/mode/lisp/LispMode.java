@@ -435,6 +435,11 @@ public class LispMode extends AbstractMode implements Mode {
         return true;
     }
 
+    @Override
+    public boolean lexicalContextsCoverLiterals() {
+        return true;
+    }
+
     private final String[] specials = new String[] {
         "block",
         "case",

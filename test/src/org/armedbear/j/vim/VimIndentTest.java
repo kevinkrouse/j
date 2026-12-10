@@ -12,12 +12,18 @@
 package org.armedbear.j.vim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.IndentCommands;
+import org.armedbear.j.Mode;
 import org.armedbear.j.Property;
+import org.armedbear.j.mode.html.HtmlMode;
 import org.armedbear.j.mode.java.JavaMode;
+import org.armedbear.j.mode.js.JavaScriptMode;
+import org.armedbear.j.mode.perl.PerlMode;
+import org.armedbear.j.mode.xml.XmlMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -232,5 +238,46 @@ public class VimIndentTest {
         IndentCommands.indentRegion(h.editor());
         is("class A {\n    int x;\n}");
         assertEquals(4, h.offset(), "the caret stays on its character");
+    }
+
+    @Test
+    public void aLineOfCommentsAloneKeepsItsPlace() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        // A block comment wider than the column, then a line comment: moving
+        // it would take the space before the line comment.
+        java("class A {\nint a; // one\n/* a long full-line block comment here */ // two\nint b; // three\n}").keys("=G");
+        is("class A {\n"
+                + "    int a;  // one\n"
+                + "    /* a long full-line block comment here */ // two\n"
+                + "    int b;  // three\n"
+                + "}");
+    }
+
+    private void in(Mode mode, String text) {
+        if (h != null)
+            h.close();
+        h = EditorHarness.create().mode(mode).vim().value(text);
+        h.keys("=G");
+    }
+
+    @Test
+    public void thePreferencesLeaveLiteralsTheModeCannotSeeAlone() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        // JavaScript's template strings and regexes read as code to j.
+        final String js = "var re = /[ ]/;\nvar t = `(  x  )`;\nvar u = `http://x`; // c\nvar longer = 1; // d";
+        in(JavaScriptMode.getMode(), js);
+        is(js);
+        in(PerlMode.getMode(), "$s =~ s/(  a)/b/;");
+        is("$s =~ s/(  a)/b/;");
+    }
+
+    @Test
+    public void markupTextIsNotCleanedInsideParentheses() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        in(XmlMode.getMode(), "<doc>\n<p>Use the form (  see below  ) here.</p>\n<pre>[  a  ]</pre>\n</doc>");
+        assertTrue(h.value().contains("(  see below  )") && h.value().contains("<pre>[  a  ]</pre>"), h.value());
+        in(HtmlMode.getMode(), "<pre>  x = [  1,  2  ]  </pre>");
+        assertTrue(h.value().contains("[  1,  2  ]  </pre>"), h.value());
     }
 }

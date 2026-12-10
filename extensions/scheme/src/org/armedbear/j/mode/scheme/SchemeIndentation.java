@@ -113,8 +113,8 @@ final class SchemeIndentation {
         if (token.equals("do")) {
             Position p1 = forwardSexp(posFirst);
             if (p1 != null) {
-                // Skip whitespace to get to opening '(' of variable list.
-                p1.skipWhitespace();
+                // Past comments to the opening '(' of the variable list.
+                p1 = skipSpace(p1);
                 // Skip past variable list, then past the end test clause.
                 Position p2 = forwardSexp(p1);
                 if (p2 != null) {
@@ -136,9 +136,10 @@ final class SchemeIndentation {
         // list, if the second element is on the same line as the first.
         final Position posSecond = forwardSexp(posFirst);
         if (posSecond != null) {
-            posSecond.skipWhitespace();
-            if (posSecond.getChar() != ';' && posSecond.getLine() == pos.getLine())
-                return buffer.getCol(posSecond);
+            // A comment ending the line takes the next one, which fails the test.
+            final Position second = skipSpace(posSecond);
+            if (second.getLine() == pos.getLine())
+                return buffer.getCol(second);
         }
         return buffer.getCol(pos) + 1;
     }
@@ -208,7 +209,7 @@ final class SchemeIndentation {
         final char open = c.get();
         if (open != '(' && open != '[' || !c.next())
             return null;
-        c.skipBlank();
+        c.skipSpace();
         final char ch = c.get();
         return ch == ')' || ch == ']' || c.atEnd() ? null : c.position();
     }
@@ -216,31 +217,14 @@ final class SchemeIndentation {
     /** Just past the element at or after start; null at the list's end. */
     private static Position forwardSexp(Position start) {
         final Cursor c = new Cursor(start);
-        c.skipBlank();
-        char ch = c.get();
-        if (ch == ')' || ch == ']' || c.atEnd())
-            return null; // "Containing expression ends prematurely."
-        if (ch == '(' || ch == '[') {
-            int parenCount = 1;
-            while (parenCount > 0) {
-                if (!c.next())
-                    return null;
-                ch = c.get();
-                if (ch == '(' || ch == '[')
-                    ++parenCount;
-                else if (ch == ')' || ch == ']')
-                    --parenCount;
-            }
-            return c.next() ? c.position() : null;
-        }
-        // An atom or string: masked string text is neither blank nor a delimiter.
-        while (true) {
-            if (!c.next())
-                return null;
-            ch = c.get();
-            if (ch <= ' ' || ch == '(' || ch == ')' || ch == '[' || ch == ']')
-                return c.position();
-        }
+        return c.skipDatum() ? c.position() : null;
+    }
+
+    /** The first element at or after start, past blanks and comments of every kind. */
+    private static Position skipSpace(Position start) {
+        final Cursor c = new Cursor(start);
+        c.skipSpace();
+        return c.position();
     }
 
     private static String gatherToken(Position start) {
@@ -310,14 +294,62 @@ final class SchemeIndentation {
             return true;
         }
 
-        /** Past blanks and what comments leave visible: ';' and the '#' of '#|'. */
+        /** Past blanks and what comments leave visible: ';' and the '#|' opening a block. */
         void skipBlank() {
             while (true) {
                 char ch = get();
                 boolean blank = ch <= ' ' || ch == ';'
-                        || ch == '#' && SchemeLexical.blockDelta(line.getText(), offset) == 1;
+                        || ch == '#' && SchemeLexical.blockDelta(line.getText(), offset) == 1
+                        || ch == '|' && offset > 0 && SchemeLexical.blockDelta(line.getText(), offset - 1) == 1;
                 if (!blank || !next())
                     return;
+            }
+        }
+
+        /** Past blanks, comments, and each #; datum comment with its datum. */
+        void skipSpace() {
+            while (true) {
+                skipBlank();
+                if (!SchemeLexical.pair(line.getText(), offset, '#', ';'))
+                    return;
+                next();
+                next();
+                if (!skipDatum())
+                    return;
+            }
+        }
+
+        /** Past the datum at or after here, with its prefixes; false at a list's end. */
+        boolean skipDatum() {
+            skipSpace();
+            char ch = get();
+            while ("'`,@".indexOf(ch) >= 0 || ch == '#' && SchemeLexical.pair(line.getText(), offset, '#', '(')) {
+                if (!next())
+                    return false;
+                ch = get();
+            }
+            if (ch == ')' || ch == ']' || atEnd())
+                return false; // "Containing expression ends prematurely."
+            if (ch == '(' || ch == '[') {
+                int parenCount = 1;
+                while (parenCount > 0) {
+                    if (!next())
+                        return false;
+                    ch = get();
+                    if (ch == '(' || ch == '[')
+                        ++parenCount;
+                    else if (ch == ')' || ch == ']')
+                        --parenCount;
+                }
+                return next();
+            }
+            // An atom or string: masked string text is neither blank nor a delimiter.
+            while (true) {
+                if (!next())
+                    return false;
+                ch = get();
+                if (ch <= ' ' || ch == '(' || ch == ')' || ch == '[' || ch == ']')
+                    return true;
             }
         }
 

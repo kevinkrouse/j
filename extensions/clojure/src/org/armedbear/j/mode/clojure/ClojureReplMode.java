@@ -268,6 +268,11 @@ public final class ClojureReplMode extends AbstractMode implements Mode {
     }
 
     @Override
+    public boolean lexicalContextsCoverLiterals() {
+        return true;
+    }
+
+    @Override
     public IndentationScope prepareIndentation(Buffer buffer) {
         // Only live CODE continuation lines are reindented; transcript, the
         // prompt line and raw stdin keep their text. The source view is read
