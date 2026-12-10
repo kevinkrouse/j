@@ -238,4 +238,45 @@ public abstract class VimIndentExamples {
                 + " c    ; three\n"
                 + " dd)  ; four");
     }
+
+    @Test
+    public void linesOutsideTheCommentedSpanDoNotCount() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        // A docstring above the comments and a long line after them, as in a
+        // defn: vim-sexp aligns only from the first comment to the last.
+        String docstring = "\"" + "d".repeat(90) + "\"";
+        vim("(f\n" + docstring + "\na ; one\nbb ; two\nccc ; three\na-long-trailing-uncommented-line)").keys("=-");
+        is("(f\n"
+                + " " + docstring + "\n"
+                + " a    ; one\n"
+                + " bb   ; two\n"
+                + " ccc  ; three\n"
+                + " a-long-trailing-uncommented-line)");
+    }
+
+    @Test
+    public void aLineReachingTheWrapColumnSplitsTheGroup() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        // From nvim with vim-sexp, which splits these comments around the
+        // long string too, rather than pushing both past it.
+        String string = "\"" + "s".repeat(80) + "\"";
+        vim("(f\na ; one\n" + string + "\nbb ; two\nccc) ; three").keys("=-");
+        is("(f\n"
+                + " a  ; one\n"
+                + " " + string + "\n"
+                + " bb    ; two\n"
+                + " ccc)  ; three");
+    }
+
+    @Test
+    public void aCommentedLinePastTheWrapColumnAlignsAlone() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        String wide = "x".repeat(80);
+        vim("(f\na ; one\n" + wide + " ; two\nbb ; three\nc)").keys("=-");
+        is("(f\n"
+                + " a  ; one\n"
+                + " " + wide + "  ; two\n"
+                + " bb  ; three\n"
+                + " c)");
+    }
 }

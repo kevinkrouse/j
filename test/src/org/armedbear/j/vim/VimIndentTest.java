@@ -183,4 +183,30 @@ public class VimIndentTest {
                 + "    int dd;  // four\n"
                 + "}");
     }
+
+    @Test
+    public void linesOutsideTheCommentedSpanDoNotCount() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        String doc = "String doc = \"" + "d".repeat(80) + "\";";
+        java("class A {\n" + doc + "\nint a; // one\nint bb; // two\nint trailingUncommentedButLong = 1234567;\n}").keys("=G");
+        is("class A {\n"
+                + "    " + doc + "\n"
+                + "    int a;   // one\n"
+                + "    int bb;  // two\n"
+                + "    int trailingUncommentedButLong = 1234567;\n"
+                + "}");
+    }
+
+    @Test
+    public void aLineReachingTheWrapColumnSplitsTheGroup() {
+        prefer(Property.INDENT_ALIGNS_COMMENTS);
+        String wide = "String s = \"" + "s".repeat(80) + "\";";
+        java("class A {\nint a; // one\n" + wide + "\nint bb; // two\nint ccc; // three\n}").keys("=G");
+        is("class A {\n"
+                + "    int a;  // one\n"
+                + "    " + wide + "\n"
+                + "    int bb;   // two\n"
+                + "    int ccc;  // three\n"
+                + "}");
+    }
 }

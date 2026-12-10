@@ -1686,9 +1686,12 @@ If true, the next line after a line that ends with '{' is indented, like this:
 <dl>
 <dd>
 If true, the indentation commands and the Vim <code>=</code> operator also
-align the end-of-line comments of each block in the indented range to a single
-column, two spaces after the block's longest code line. Lines without a
-comment count toward that length; a block ends at a blank line. Full-line
+align the end-of-line comments of each group in the indented range to a single
+column, two spaces after the group's longest code line. Only lines from the
+group's first comment to its last count, so a docstring above the comments
+does not push them out; uncommented lines between them do. A blank line ends
+a group, and so does a line that would put the column at or past
+<a href="#wrapCol">wrapCol</a>: that line counts for neither side. Full-line
 comments are not moved. Comment starts inside strings are not comments. This
 applies in every mode, using the mode's line-comment syntax.
 <p>

@@ -3525,12 +3525,15 @@ features.
     `g:sexp_indent_does_clean` does the same, except that it keeps one blank
     line.
   - `indentAlignsComments` (default false) makes indenting align the
-    end-of-line comments of each block in the range to one column, two
-    spaces after the block's longest code line; lines without a comment
-    count. A block ends at a blank line. vim-sexp's
-    `g:sexp_indent_aligns_comments` reaches the same column for one block
-    but groups by cost, splits at gaps of more than seven lines, leaves one
-    space after an uncommented line and rounds to even columns.
+    end-of-line comments of each group in the range to one column, two
+    spaces after the group's longest code line. Only lines from the group's
+    first comment to its last count, as in vim-sexp, so a `defn` docstring
+    above the comments does not push them out. A blank line ends a group, as
+    does a line that would put the column at or past `wrapCol`; that line
+    counts for neither side. vim-sexp reaches the same column for one group
+    but splits by cost (shift, group count, `textwidth`), splits at gaps of
+    more than seven lines, leaves one space after an uncommented line and
+    rounds to even columns.
   - Both preferences apply in every mode: delimiters are the mode's bracket
     pairs and comments its line-comment syntax. Strings and block comments
     are never changed.

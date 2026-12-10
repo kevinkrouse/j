@@ -241,9 +241,12 @@ final class IndentCleanup {
     // ------------------------------------------------------------ comments
 
     /**
-     * Gives the end-of-line comments of each block of first..last one column,
-     * two spaces after the block's longest code line; a blank line ends a
-     * block. Full-line comments neither move nor count.
+     * Gives the end-of-line comments of each group in first..last one
+     * column, two spaces after the group's longest code line. A blank line
+     * ends a group. Only lines from a group's first comment to its last set
+     * the column, as vim-sexp's groups do, so a docstring above them does not;
+     * a line that would push the column past wrapCol ends the group and
+     * counts for neither side. Full-line comments neither move nor count.
      */
     void alignComments(Line first, Line last) {
         contexts.clear();
@@ -265,8 +268,7 @@ final class IndentCleanup {
         final int size = block.size();
         final int[] comments = new int[size];
         final int[] codeEnds = new int[size];
-        int widest = -1;
-        boolean any = false;
+        final int[] widths = new int[size];
         for (int i = 0; i < size; i++) {
             final Line line = block.get(i);
             final String text = line.getText();
@@ -274,15 +276,43 @@ final class IndentCleanup {
             final int code = codeEnd(text, comment < 0 ? text.length() : comment);
             comments[i] = code == 0 ? -1 : comment;
             codeEnds[i] = code;
-            if (code == 0)
-                continue;
-            any |= comment >= 0;
-            widest = Math.max(widest, buffer.getCol(line, code));
+            widths[i] = code == 0 ? -1 : buffer.getCol(line, code);
         }
-        if (!any)
-            return;
-        final int column = widest + 2;
+        final int wrap = buffer.getIntegerProperty(Property.WRAP_COL);
+        int first = -1;
+        int last = -1;
+        int widest = -1;
+        // The widest uncommented line since the group's last comment: it
+        // counts only once another comment follows it.
+        int pending = -1;
         for (int i = 0; i < size; i++) {
+            if (widths[i] < 0)
+                continue;
+            final boolean commented = comments[i] >= 0;
+            if (first >= 0 && wrap > 0 && Math.max(widest, Math.max(pending, widths[i])) + 2 >= wrap) {
+                alignGroup(block, comments, codeEnds, first, last, widest + 2);
+                first = -1;
+            }
+            if (first < 0) {
+                if (commented) {
+                    first = last = i;
+                    widest = widths[i];
+                    pending = -1;
+                }
+            } else if (commented) {
+                last = i;
+                widest = Math.max(widest, Math.max(pending, widths[i]));
+                pending = -1;
+            } else {
+                pending = Math.max(pending, widths[i]);
+            }
+        }
+        if (first >= 0)
+            alignGroup(block, comments, codeEnds, first, last, widest + 2);
+    }
+
+    private void alignGroup(List<Line> block, int[] comments, int[] codeEnds, int first, int last, int column) {
+        for (int i = first; i <= last; i++) {
             if (comments[i] < 0)
                 continue;
             final Line line = block.get(i);
