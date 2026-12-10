@@ -3573,12 +3573,11 @@ features.
     With Clojure's identifier characters, `viw` on `foo-bar` selects
     `foo-bar`, and on `(` just `(`.
 - **Cursor insertion**: new `insertAtHead` and `insertAtTail` commands,
-  bound to `<LocalLeader>h` and `<LocalLeader>l` and to `<I` and `>I`,
-  move to the head or tail of the enclosing form and enter insert mode. At
-  the head, a space follows the opener when an element follows: on `b` in
-  `(a b)`, `<I` gives `(| a b)` and `>I` gives `(a b|)`. `\l` is also the
-  start of Conjure's `\ls` and `\lv` rows, so it waits for the next key;
-  `>I` does not.
+  bound to `<I` and `>I` (and `<LocalLeader>h` for the head), move to the
+  head or tail of the enclosing form and enter insert mode. At the head, a
+  space follows the opener when an element follows: on `b` in `(a b)`, `<I`
+  gives `(| a b)` and `>I` gives `(a b|)`. vim-sexp's `<LocalLeader>l` is
+  not bound: it would shadow Conjure's `\ls` and `\lv` in Clojure buffers.
 - **Structural splicing**, existing commands newly bound except the drags:
   - `<LocalLeader>@`, `spliceSexp`: `(1 (2 3) 4)` → `(1 2 3 4)`.
   - `<LocalLeader>o`, `raiseSexp form`, replaces the parent with the

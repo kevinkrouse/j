@@ -68,7 +68,7 @@ public class VimSexpPhase6Test {
         h.assertText("( a b)\n");
         h.assertCursorAt(0, 1);
         h.keys("<Esc>");
-        h.keys("\\l");
+        h.keys(">I");
         assertSame(VimMode.INSERT, h.vimState().getMode());
         h.assertCursorAt(0, 5);
         h.keys("z");
