@@ -32,17 +32,43 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
 | 7 | 4b — jack-in, reload and test runner | Accepted — slices 1–4 and phase-level review complete | Clojure evaluation keys in both edit modes, owned nREPL launch/restart, CIDER reload, and current-test/namespace/project runs with failure navigation. Scoped JVM, CIDER and Babashka verification and remaining review notes are recorded below. |
 | 8 | 2 — structural editing | Accepted — two independent reviews complete | Shared form transformations, Vim form motions, strict deletion and literal repair in Clojure, EDN, Lisp and Scheme files and live Clojure REPL code. 1,085 focused tests, 25 guide examples, and editor drives in Clojure, Lisp and Scheme pass. Remaining P3: redoing a wrap restores its text but not its selection. |
-| 9 | 6 — polish | Implemented — focused and real-runtime tests pass; independent review pending | Vim structural keys after vim-sexp (layered tables, `vimSexpMappings` opt-out), element motions and text objects, form-aware `=`/`==`/`=-` with whitespace-cleanup and comment-alignment preferences, wrap/raise/drag arguments, `expandSelection`, Scheme indentation, inline eval results, `(comment ...)` folding, and ClojureScript evaluation through shadow-cljs. Optional clj-kondo diagnostics and Parinfer remain deferred. |
+| 9 | 6 — polish | Accepted — independent review complete | Vim structural keys after vim-sexp (layered tables, `vimSexpMappings` opt-out), element motions and text objects, form-aware `=`/`==`/`=-` with whitespace-cleanup and comment-alignment preferences, wrap/raise/drag arguments, `expandSelection`, Scheme indentation, quoted insert, inline eval results, `(comment ...)` folding, and ClojureScript evaluation through shadow-cljs. A four-part review found 4 P1, about 15 P2 and about 20 P3 findings; all are fixed with regression tests. Optional clj-kondo diagnostics and Parinfer remain deferred. |
 
 ### Review record
 
-- **Phase 6 — implemented, review pending:** commits `509e067` (plan),
+- **Phase 6 — accepted:** commits `509e067` (plan),
   `31cb3ee` (Vim structural keys, motions, text objects, indentation,
   Scheme indentation), `b62c517` (inline results, comment folds) and
   `1ee9b45` (ClojureScript). Focused checks after the last edit: core vim,
   fold, doc and Lisp structural tests (1,103 + 44 + 28), Clojure focused
   suites (476 + 131 + 78), Scheme 173, `bb check-core` clean, and
   `RealShadowCljsTest` against shadow-cljs 3.6 with a node runtime.
+  Follow-ups before review: `9ce1173` (comment alignment spans),
+  `642f242` (odd-map brace wraps under `insert`), `b77ae57`/`d6a7a68`
+  (`\l`/`\h` removed), `cbbe5d9` (caret on an opener targets that form),
+  `c6eee7e` (quoted insert).
+  - Independent review in four parts (structural edits, Vim layer,
+    indentation and folds, runtime and quoted insert); fixes in `5ccc144`,
+    `fb6e128`, `8d2daeb` and `5ffa410`. P1s: Lisp/Scheme element drags on
+    an opener threw; the Java/Lisp-shell `expandSelection` bracket
+    fallback selected wrong ranges; Lisp/Scheme `form` wraps of a
+    selection skipped the selection check; `.` after a repeated
+    `thenInsert` row did nothing; Scheme indentation rewrote multi-line
+    strings and `#| |#` comments, including line paste. Main P2s: Clojure
+    visual wraps ignored head/tail and `form` wraps ignored a prefixed or
+    dispatch form; `expandSelection` on an opener or after a closer took
+    the parent; Clojure refused top-level drags; a drag on a discard moved
+    another element; Vim structural rows did not count for `.`; a refused
+    Visual wrap kept the selection; `ae` and `==` misbehaved at the REPL
+    prompt; Scheme ignored `[ ]` lists; full-line block comments moved the
+    alignment column; quoted insert wrote into read-only buffers, bypassed
+    Vim under Alt Q, and was cancelled by AltGr and dead keys. P3s fixed
+    too: replaced CLJS sessions are closed, a result discarded after a
+    dialect switch no longer reaches the REPL, `foldAll` folds `#_` forms,
+    the Lisp shell keeps core `<`/`>`/`=`, and the docs now cover `=-`
+    under the opt-out, line joining, and the Vim keys for drags and
+    insertion. After the fixes: core focused tests 1,287, Clojure 2,076,
+    Scheme 203, `RealShadowCljsTest` and `bb check-core` pass.
   - Choices that differ from vim-sexp: comments are not elements; `vie`
     on `^` takes the metadata with its datum; repeated Visual `ae` extends;
     `dif` on `()` and `dis` on `""` change nothing.
