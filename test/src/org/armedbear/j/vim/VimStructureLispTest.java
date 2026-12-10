@@ -66,5 +66,8 @@ public class VimStructureLispTest extends VimStructureExamples {
         org.junit.jupiter.api.Assertions.assertSame(VimMode.NORMAL, h.vimState().getMode());
         h.cursor(1, 1).keys("dae");
         is("(1 (a b))\n(d (c d) 2)");
+        // The shift operator is the core one, not a structural row.
+        h.cursor(0, 0).keys(">j");
+        is("  (1 (a b))\n  (d (c d) 2)");
     }
 }

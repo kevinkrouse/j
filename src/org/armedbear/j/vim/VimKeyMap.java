@@ -368,8 +368,10 @@ public final class VimKeyMap {
 
     private VimKeyMap readModeTable(org.armedbear.j.Mode mode) {
         final String resource = mode.getVimKeyMapResource();
+        // The element reader, not mere sexp movement: a backend without one
+        // (the Lisp shell) would take these rows and refuse every one.
         final boolean structural =
-                mode.getStructuralEditing().supports(org.armedbear.j.StructuralEditing.Operation.FORWARD_SEXP);
+                mode.getStructuralEditing().supports(org.armedbear.j.StructuralEditing.Operation.ELEMENTS);
         if (resource == null && !structural)
             return null;
         final StringBuilder text = new StringBuilder();

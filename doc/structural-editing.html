@@ -75,7 +75,8 @@ count. In a comment, inside a string and on REPL transcript lines,
 <code>W</code>, <code>B</code>, <code>E</code> and <code>gE</code> are the
 usual WORD motions and <code>[[</code> and <code>]]</code> the usual section
 motions. The <a href="preferences.html#vimSexpMappings">vimSexpMappings</a>
-preference keeps the usual meaning of all six everywhere.
+preference keeps the usual meaning of all six, and of <code>=-</code>,
+everywhere.
 <p>
 The text objects work after an operator and in Visual mode; <code>iw</code>
 and <code>aw</code> keep their usual meaning.
@@ -179,7 +180,8 @@ With the caret on a form's opening delimiter or a reader prefix before it,
 The <code>&gt;</code> and <code>&lt;</code> pairs replace the shift operators
 for these motions; <code>&gt;j</code> and the like still shift lines. The
 <a href="preferences.html#vimSexpMappings">vimSexpMappings</a> preference
-keeps the shift operators everywhere.
+keeps the shift operators everywhere, and with them <code>=-</code>, which
+otherwise re-indents the top-level form.
 
 <h2><a name="deletion">Backspace, Delete, and Repairs</a></h2>
 <p>

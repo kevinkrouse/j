@@ -2,8 +2,11 @@
  * Licensed under the GNU General Public License, version 2 or later. */
 package org.armedbear.j.mode.clojure;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Property;
+import org.armedbear.j.extension.clojure.ClojureReplBuffer;
 import org.armedbear.j.vim.VimIndentExamples;
 import org.junit.jupiter.api.Test;
 
@@ -42,5 +45,28 @@ public class ClojureVimIndentTest extends VimIndentExamples {
         at(2, 4);
         vim("(defn f []\n(let [x 1]\nx))").cursor(2, 0).keys("2==");
         is("(defn f []\n  (let [x 1]\n    x))");
+    }
+
+    // Every REPL form starts on the prompt line: == checks edit permission
+    // from the input origin, and the mode's indentation scope keeps the
+    // prompt's own text, so only the input's continuation lines move.
+    @Test
+    public void doubledEqualsOnThePromptLineReindentsTheInput() {
+        h = EditorHarness.create().vim();
+        ClojureReplBuffer repl = new ClojureReplBuffer("vim-indent");
+        repl.setMode(ClojureReplMode.create(90911));
+        repl.setProperty(Property.EDIT_MODE, "vim");
+        h.showBuffer(repl);
+        repl.showPrompt("user");
+        h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+        h.editor().insertString("(a\nb)");
+        assertEquals("", h.status());
+        h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+        h.keys("==");
+        // The source view's columns include the prompt: b lands one past the
+        // opener's column, as replTab puts it.
+        assertEquals("user=> (a", repl.promptLine().getText());
+        assertEquals("        b)", repl.promptLine().next().getText());
+        assertEquals("", h.status());
     }
 }

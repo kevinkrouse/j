@@ -116,6 +116,15 @@ public abstract class VimIndentExamples {
         at(2, 2);
     }
 
+    // A reader that cannot read the caret's form says so, as the other
+    // structural refusals do.
+    @Test
+    public void doubledEqualsOnAnIncompleteFormRefusesWithAMessage() {
+        vim("(defn f []\n(let [a 1]\n a)").cursor(0, 0).keys("==");
+        is("(defn f []\n(let [a 1]\n a)");
+        assertEquals("No complete form to reindent", h.status());
+    }
+
     @Test
     public void equalsMinusAtTheTopLevelTakesTheElement() {
         vim("  x\n(a\nb)").cursor(0, 2).keys("=-");

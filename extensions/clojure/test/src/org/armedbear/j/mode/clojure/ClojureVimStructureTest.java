@@ -3,10 +3,15 @@
 package org.armedbear.j.mode.clojure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Property;
 import org.armedbear.j.extension.clojure.ClojureReplBuffer;
+import org.armedbear.j.vim.KeyNotation;
+import org.armedbear.j.vim.KeyStrokeTrie;
+import org.armedbear.j.vim.MappingMode;
+import org.armedbear.j.vim.VimKeyMap;
 import org.armedbear.j.vim.VimStructureExamples;
 import org.junit.jupiter.api.Test;
 
@@ -89,6 +94,35 @@ public class ClojureVimStructureTest extends VimStructureExamples {
         selected("c d");
         h.keys("<Esc>").cursor(1, 1).keys("]e");
         selected("(c d)");
+        // The opt-out drops exactly the rows that shadow core keys: the
+        // < and > pairs, <I and >I, and =-, which falls back to = plus -.
+        // The local-leader rows stay.
+        final VimKeyMap local = VimKeyMap.getShared().forMode(mode);
+        for (String keys : new String[] {"=-", ">f", "<f", ">e", "<e", ">)", "<(", "<)", ">(", "<I", ">I"})
+            assertSame(KeyStrokeTrie.Status.NONE,
+                    local.getTrie(MappingMode.NORMAL).match(KeyNotation.tokenize(keys)).status, keys);
+        for (String keys : new String[] {"\\@", "\\o", "\\O", "\\w", "\\i"})
+            assertSame(KeyStrokeTrie.Status.FULL,
+                    local.getTrie(MappingMode.NORMAL).match(KeyNotation.tokenize(keys)).status, keys);
+    }
+
+    // The blanks ae takes are counted in source offsets, so the prompt's own
+    // space is never part of the element: a lone input deletes alone.
+    @Test
+    public void aeAtThePromptTakesTheInputElementNotThePromptSpace() {
+        h = EditorHarness.create().vim();
+        ClojureReplBuffer repl = new ClojureReplBuffer("vim-structure");
+        repl.setMode(ClojureReplMode.create(90075));
+        repl.setProperty(Property.EDIT_MODE, "vim");
+        h.showBuffer(repl);
+        repl.showPrompt("user");
+        h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+        h.editor().insertString("x");
+        h.editor().setDot(repl.promptLine(), repl.promptOrigin());
+        h.keys("vae");
+        selected("x");
+        h.keys("<Esc>dae");
+        assertEquals("user=> ", repl.promptLine().getText());
     }
 
     @Test

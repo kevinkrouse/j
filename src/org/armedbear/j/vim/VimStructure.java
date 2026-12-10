@@ -205,6 +205,20 @@ final class VimStructure {
     }
 
     /**
+     * == and =- on a top-level comment: the comment's own line. A comment is
+     * no element, so the form queries would take the next form instead.
+     */
+    static VimRange topLevelComment(MotionContext ctx, Position from) {
+        return select(ctx.editor.getBuffer(), from, s -> {
+            final Element literal = s.literal();
+            if (literal == null || literal.kind() != ElementKind.COMMENT || s.levels().size() > 1)
+                return null;
+            return VimRange.lines(s.position().apply(literal.start()).getLine(),
+                    s.position().apply(literal.end() - 1).getLine());
+        });
+    }
+
+    /**
      * Visual = -- the selection grown to take whole the elements it takes part
      * of, among the children of the innermost form holding both its ends, as
      * vim-sexp's does; null to take the selection as it is.
@@ -348,12 +362,16 @@ final class VimStructure {
             return range(s, start, trail);
         if (blanksAfter > 0)
             return range(s, start, end + Math.min(blanksAfter, trail - end));
+        // The blanks counted in source offsets, so a REPL prompt's own space
+        // is never taken: they go with the element only where a non-blank
+        // source character precedes them on the element's line, which also
+        // leaves the indentation of an element that starts its line alone.
         final Position head = s.position().apply(start);
-        final String text = head.getLine().getText();
-        final int blanksBefore = blanks(text, head.getOffset(), -1);
-        // Not the indentation of an element that starts its line.
-        if (blanksBefore > 0 && blanksBefore < head.getOffset())
-            start -= blanksBefore;
+        int lead = start;
+        while (lead > 0 && s.space().test(lead - 1))
+            --lead;
+        if (lead > 0 && s.position().apply(lead - 1).getLine() == head.getLine())
+            start = lead;
         return range(s, start, end);
     }
 

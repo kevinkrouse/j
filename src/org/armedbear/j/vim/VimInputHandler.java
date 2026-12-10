@@ -22,6 +22,7 @@ import java.util.function.BooleanSupplier;
 import javax.swing.undo.CompoundEdit;
 import org.armedbear.j.Block;
 import org.armedbear.j.Buffer;
+import org.armedbear.j.CommandInterpreterBuffer;
 import org.armedbear.j.CommandTable;
 import org.armedbear.j.CompletionCommands;
 import org.armedbear.j.Constants;
@@ -1772,9 +1773,16 @@ public final class VimInputHandler implements InputHandler {
             return false;
         final VimCommand reindent = VimKeyMap.parse("n == operator reindent keepCaret");
         final MotionContext ctx = new MotionContext(this, editor, state, count, true, reindent, null, true);
-        final VimRange form = top ? VimStructure.topLevelForm(ctx, from, false) : VimStructure.form(ctx, from, false);
-        if (form != null)
-            applyOperator(editor, reindent, VimRange.lines(form.start.getLine(), form.lastLine()), count, true, null);
+        // A top-level comment is no element, so the form queries would take
+        // the next form instead: the comment's own line is what to reindent.
+        final VimRange comment = VimStructure.topLevelComment(ctx, from);
+        final VimRange form = comment != null ? comment
+                : top ? VimStructure.topLevelForm(ctx, from, false) : VimStructure.form(ctx, from, false);
+        if (form == null) {
+            editor.status("No complete form to reindent");
+            return true;
+        }
+        applyOperator(editor, reindent, VimRange.lines(form.start.getLine(), form.lastLine()), count, true, null);
         return true;
     }
 
@@ -1897,6 +1905,23 @@ public final class VimInputHandler implements InputHandler {
         editor.updateDotLine();
     }
 
+    /**
+     * A linewise selection trimmed to its text: the first non-blank of its
+     * first non-blank line to the end of its last, so a wrap takes the code
+     * rather than the indentation and the newline. All blank: as it is.
+     */
+    private static VimRange trimLinewise(VimRange range) {
+        Line first = range.start.getLine();
+        Line last = range.lastLine();
+        while (first != null && first != last && first.isBlank())
+            first = first.nextVisible();
+        while (last != null && last != first && last.isBlank())
+            last = last.previousVisible();
+        if (first == null || last == null || first.isBlank())
+            return range;
+        return new VimRange(new Position(first, VimMotions.firstNonBlank(first)), new Position(last, last.length()));
+    }
+
     private void run(Editor editor, VimCommand command, int count, boolean countGiven, String character, int depth) {
         final MotionContext ctx = new MotionContext(this, editor, state, count, countGiven, command, character);
         switch (command.getKind()) {
@@ -1930,16 +1955,26 @@ public final class VimInputHandler implements InputHandler {
                 // command that refuses reports on the status line; the empty session
                 // closes again and nothing was changed.
                 final boolean thenInsert = command.getBoolean("thenInsert") && !state.getMode().isInsert();
+                final boolean isEdit = isEdit(command);
+                Position visualHead = null;
                 if (thenInsert) {
                     if (state.getMode().isVisual()) {
+                        visualHead = new Position(editor.getDot());
                         final VimRange selection = VimVisual.take(editor, state);
                         if (selection != null) {
-                            editor.setMark(selection.start);
-                            editor.getDot().moveTo(selection.end);
+                            // A linewise selection wraps its text, not its
+                            // indentation and newline.
+                            final VimRange taken = selection.linewise ? trimLinewise(selection) : selection;
+                            editor.setMark(taken.start);
+                            editor.getDot().moveTo(taken.end);
                         }
                     }
                     editor.status("");
                     state.beginInsert(editor, VimMode.INSERT);
+                } else if (isEdit) {
+                    // A refusal reports on the status line; clearing it first
+                    // is what makes an empty one mean the command ran.
+                    editor.status("");
                 }
                 boolean ran = true;
                 try {
@@ -1953,12 +1988,24 @@ public final class VimInputHandler implements InputHandler {
                     if (!ran || !editor.getLastStatus().isEmpty()) {
                         state.endInsert(editor);
                         state.setMode(editor, VimMode.NORMAL);
+                        // The take left the selection and moved the caret to
+                        // its end; a refusal gives both back.
+                        if (visualHead != null) {
+                            editor.unmark();
+                            editor.setDot(visualHead.getLine(), visualHead.getOffset());
+                            editor.moveCaretToDotCol();
+                        }
                     } else {
                         // The command is the change: '.' repeats it with the text.
-                        edited = true;
+                        if (!replaying)
+                            edited = true;
                         if (editor.getMark() != null)
                             editor.unmark();
                     }
+                } else if (ran && isEdit && !replaying && editor.getLastStatus().isEmpty()) {
+                    // A structural command is the change too, as vim-sexp's
+                    // repeat.vim makes it.
+                    edited = true;
                 }
                 // One that moved the caret sets the column j and k aim for,
                 // as zt's start does, unless its row keeps it.
@@ -2118,7 +2165,18 @@ public final class VimInputHandler implements InputHandler {
             return VimOperators.deleteAllowed(editor, range);
         if (operator.getCommand().equals("indent") || operator.getCommand().equals("reindent")) {
             Line last = range.lastLine();
-            return editAllowed(editor, range.start.getLine(), 0, last, last.length());
+            // Reindenting a prompt line means reindenting the input that
+            // starts on it: the mode's indentation scope keeps the prompt's
+            // own text, so permission is checked from the input origin.
+            // A shift takes the whole line and is refused there.
+            Position start = range.start;
+            if (operator.getCommand().equals("reindent")
+                    && editor.getBuffer() instanceof CommandInterpreterBuffer interpreter) {
+                final Position input = interpreter.getReadlineInputStart();
+                if (input != null && input.getLine() == start.getLine() && start.getOffset() < input.getOffset())
+                    start = input;
+            }
+            return editAllowed(editor, start.getLine(), start.getOffset(), last, last.length());
         }
         return editAllowed(editor, range);
     }
