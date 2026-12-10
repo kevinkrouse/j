@@ -3,6 +3,7 @@
 package org.armedbear.j.mode.clojure;
 
 import java.util.List;
+import org.armedbear.j.StructuralEditing.Args;
 import org.armedbear.j.StructuralEditing.Operation;
 import org.armedbear.j.mode.clojure.ClojureForms.Cursor;
 import org.armedbear.j.mode.clojure.ClojureForms.Value;
@@ -12,18 +13,18 @@ final class ClojureCollectionEdits {
     private ClojureCollectionEdits() {}
 
     static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation) {
-        return plan(index, caret, operation, ClojureEditArgs.NONE);
+        return plan(index, caret, operation, Args.NONE);
     }
 
-    static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation, ClojureEditArgs words) {
+    static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation, Args words) {
         if (caret < 0 || caret > index.length())
             return null;
         ClojureForms forms = index.logicalForms();
         ClojureForm f = forms.containingCollection(caret);
+        boolean dragging = operation == Operation.DRAG_SEXP_FORWARD || operation == Operation.DRAG_SEXP_BACKWARD;
         // A form-scoped operation, or insertion at a head or tail, takes the form whose
         // opener or reader prefix the caret is on as itself, as vim-sexp and lispy do.
-        boolean formScoped = words.form() && (operation == Operation.RAISE_SEXP
-                || operation == Operation.DRAG_SEXP_FORWARD || operation == Operation.DRAG_SEXP_BACKWARD);
+        boolean formScoped = words.form() && (operation == Operation.RAISE_SEXP || dragging);
         if (formScoped || operation == Operation.INSERT_AT_HEAD || operation == Operation.INSERT_AT_TAIL) {
             ClojureForm opened = openedAt(forms, f, caret);
             if (opened != null) {
@@ -37,17 +38,21 @@ final class ClojureCollectionEdits {
                 };
             }
         }
+        if (!dragging || !words.form()) {
+            // A descriptor/discard nested inside a prefix is not a sibling of the decorated value.
+            ClojureForm at = index.formAt(caret);
+            if (!formScoped && at != null && at.formIndex() != f.formIndex() && at.open() != null
+                    && at.open().start() < caret)
+                return null;
+        }
+        if (operation == Operation.RAISE_SEXP || dragging) {
+            ClojureToken token = index.tokenAt(caret);
+            if (token != null && token.role() == ClojureTokenRole.COMMENT)
+                return null;
+        }
         if (f.open() == null || !f.isComplete() || f.close() == null)
-            return null;
-        // A descriptor/discard nested inside a prefix is not a sibling of the decorated value.
-        ClojureForm at = index.formAt(caret);
-        if (!formScoped && at != null && at.formIndex() != f.formIndex() && at.open().start() < caret)
-            return null;
-        ClojureToken token = index.tokenAt(caret);
-        if ((operation == Operation.RAISE_SEXP || operation == Operation.DRAG_SEXP_FORWARD
-                || operation == Operation.DRAG_SEXP_BACKWARD)
-                && token != null && token.role() == ClojureTokenRole.COMMENT)
-            return null;
+            return dragging && !words.form() ? dragElement(index, f, caret, operation == Operation.DRAG_SEXP_FORWARD)
+                    : null;
         return switch (operation) {
             case SLURP_FORWARD, SLURP_BACKWARD -> slurp(index, f, caret, operation == Operation.SLURP_FORWARD);
             case BARF_FORWARD, BARF_BACKWARD -> barf(index, f, caret, operation == Operation.BARF_FORWARD);
@@ -61,8 +66,16 @@ final class ClojureCollectionEdits {
         };
     }
 
-    /** The collection in parent whose opener, or a reader prefix before it, the caret is on; else null. */
-    private static ClojureForm openedAt(ClojureForms forms, ClojureForm parent, int caret) {
+    /**
+     * The collection in parent whose opener, or a reader prefix before it, the caret is on;
+     * else null. A form's own opener wins over the value it decorates, so a caret on a
+     * discarded form's {@code #_} or on a metadata map's {@code {} takes that form.
+     */
+    static ClojureForm openedAt(ClojureForms forms, ClojureForm parent, int caret) {
+        ClojureForm at = parent.open() == null ? null : forms.index().formAt(caret);
+        if (at != null && at.formIndex() != parent.formIndex() && at.open() != null
+                && at.start() <= caret && caret <= at.open().start())
+            return at;
         for (Value v : forms.values(parent)) {
             if (v.start() > caret)
                 break;
@@ -77,8 +90,18 @@ final class ClojureCollectionEdits {
     /**
      * Swaps the element at or beside the caret with its next or previous sibling, keeping
      * the text between them where it is and putting the caret at the head of the moved text.
+     * A discarded value is no element: one under the caret refuses rather than moving another.
      */
     private static ClojureStructuralEdit dragElement(ClojureIndex index, ClojureForm f, int caret, boolean forward) {
+        for (Cursor cursor = index.logicalForms().cursor(f);;) {
+            Value v = cursor.nextRaw();
+            if (v == null)
+                break;
+            if (v.start() > caret)
+                break;
+            if (v.hasPrefix(ClojureTokenRole.DISCARD) && caret < v.end())
+                return null;
+        }
         List<Value> children = index.logicalForms().values(f);
         Value selected = null;
         for (Value v : children) {
@@ -93,10 +116,12 @@ final class ClojureCollectionEdits {
         return selected == null ? null : swap(index, children, children.indexOf(selected), forward);
     }
 
-    /** Swaps the enclosing form with its next or previous sibling in the parent. */
+    /** Swaps the enclosing form with its next or previous sibling in the parent, the root included. */
     private static ClojureStructuralEdit drag(ClojureIndex index, ClojureForm parent, ClojureForm f, int caret,
             boolean forward) {
-        if (parent == null || parent.open() == null || !parent.isComplete() || parent.close() == null)
+        if (parent == null)
+            parent = index.root();
+        if (!parent.isComplete() || parent.open() != null && parent.close() == null)
             return null;
         List<Value> siblings = index.logicalForms().values(parent);
         int i = 0;

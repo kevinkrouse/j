@@ -4,10 +4,14 @@ package org.armedbear.j;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.armedbear.j.mode.java.JavaMode;
 import org.armedbear.j.mode.lisp.LispMode;
 import org.armedbear.j.mode.text.PlainTextMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class SexpCommandsTest {
@@ -56,6 +60,59 @@ public class SexpCommandsTest {
         } finally {
             h.close();
         }
+    }
+
+    /** Each further expandSelection in Java, from the caret at ^, selects the next text. */
+    private static void assertJavaGrowth(String marked, String... selections) {
+        int at = marked.indexOf('^');
+        String source = marked.replace("^", "");
+        int line = (int) source.substring(0, at).chars().filter(c -> c == '\n').count();
+        EditorHarness h = EditorHarness.create(source).mode(JavaMode.getMode())
+                .cursor(line, at - source.lastIndexOf('\n', at - 1) - 1);
+        try {
+            h.buffer().getFormatter().parseBuffer();
+            for (String selection : selections) {
+                h.editor().executeCommand("expandSelection");
+                assertEquals(selection, Region.ofSelection(h.editor()).toString());
+            }
+            h.editor().executeCommand("expandSelection");
+            assertEquals("No form to select", h.status());
+            assertEquals(selections[selections.length - 1], Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+        "f(a + ^b); | b → a + b → (a + b)",
+        "f(a +^ b); | a + b → (a + b)",
+        "f(a, ^(b), c); | a, (b), c → (a, (b), c)",
+        "g(f(a + ^b)); | b → a + b → (a + b) → f(a + b) → (f(a + b))",
+        "foo(new int[] {1, ^2}); | 2 → 1, 2 → {1, 2} → new int[] {1, 2} → (new int[] {1, 2})",
+        "f(\")\", ^x); | x → \")\", x → (\")\", x)"
+    }, delimiter = '|', quoteCharacter = '%')
+    void javaExpandSelectionGrowsFromTheWordThroughEachGroupsContentsToTheGroup(String marked, String selections) {
+        assertJavaGrowth(marked.strip(), java.util.Arrays.stream(selections.split("→")).map(String::strip)
+                .toArray(String[]::new));
+    }
+
+    @Test
+    void javaExpandSelectionTakesTheWholeIdentifierAtTheCaret() {
+        EditorHarness h = EditorHarness.create("    int x_1 = 1;").mode(JavaMode.getMode()).cursor(0, 8);
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertEquals("x_1", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void javaExpandSelectionTakesWholeLinesWhenTheGroupOwnsThem() {
+        assertJavaGrowth("void m() {\n    {\n        int ^x = 1;\n    }\n}",
+                "x", "\n        int x = 1;\n    ", "    {\n        int x = 1;\n    }\n",
+                "\n    {\n        int x = 1;\n    }\n", "{\n    {\n        int x = 1;\n    }\n}");
     }
 
     @Test

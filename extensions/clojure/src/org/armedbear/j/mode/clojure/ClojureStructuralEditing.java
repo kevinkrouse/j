@@ -158,11 +158,6 @@ final class ClojureStructuralEditing implements StructuralEditing {
     }
 
     @Override
-    public void edit(Editor editor, Operation operation) {
-        edit(editor, operation, null);
-    }
-
-    @Override
     public void edit(Editor editor, Operation operation, String args) {
         Source source = Source.capture(editor.getBuffer());
         int caret = source == null ? -1 : source.offset(editor.getDot());
@@ -170,7 +165,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
             refuse(editor, "Structural editing needs a Clojure form in editable code");
             return;
         }
-        ClojureEditArgs words = ClojureEditArgs.parse(args);
+        Args words = Args.parse(args);
         switch (operation) {
             case WRAP_PARENS -> wrapForm(editor, source, caret, '(', ')', words);
             case WRAP_BRACKETS -> wrapForm(editor, source, caret, '[', ']', words);
@@ -194,7 +189,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
     }
 
     private static void wrapForm(Editor editor, Source source, int caret, char opener, char closer,
-            ClojureEditArgs words) {
+            Args words) {
         if (editor.getMark() != null) {
             // A selection is wrapped as it stands; form has no extra meaning there.
             Region selection = Region.ofSelection(editor);
@@ -202,8 +197,11 @@ final class ClojureStructuralEditing implements StructuralEditing {
                 refuse(editor, "Wrapping requires a contiguous selection of complete forms or literal text");
                 return;
             }
+            // Vim's visual selection is always forward, so with a word tail alone tells
+            // head from tail; without one the caret keeps the direction-derived place.
+            boolean forward = source.offset(editor.getMark()) <= caret;
             wrap(editor, source, source.offset(selection.getBegin()), source.offset(selection.getEnd()),
-                    opener, closer, true, source.offset(editor.getMark()) <= caret, words.tail(),
+                    opener, closer, true, forward, words.any() ? words.tail() : forward,
                     words.insert() && !words.tail(), words.insert());
             return;
         }
@@ -216,15 +214,16 @@ final class ClojureStructuralEditing implements StructuralEditing {
         ClojureForms forms = source.index().logicalForms();
         ClojureForm parent = forms.containingCollection(caret);
         if (words.form()) {
-            // The enclosing form itself is wrapped; the caret may sit on its opener.
-            ClojureForm at = source.index().formAt(caret);
-            ClojureForm form = at != null && at.open() != null && at.open().start() == caret ? at : parent;
+            // The enclosing form itself is wrapped; the caret may sit on its opener or
+            // on a reader prefix before it.
+            ClojureForm opened = ClojureCollectionEdits.openedAt(forms, parent, caret);
+            ClojureForm form = opened != null ? opened : parent;
             if (form.open() == null || !form.isComplete() || form.close() == null) {
                 refuse(editor, "No complete form to wrap");
                 return;
             }
             wrap(editor, source, form.start(), form.end(), opener, closer, false, true, words.tail(),
-                    words.insert() && !words.tail() && form.open().end() < form.close().start(), words.insert());
+                    words.insert() && !words.tail(), words.insert());
             return;
         }
         ClojureForms.Value value = null;
@@ -255,18 +254,29 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return null;
         ClojureForms forms = source.index().logicalForms();
         if (mark == null || mark.equals(dot)) {
-            // First use: the innermost form containing the caret, or the form beside it
-            // when the caret sits between top-level forms.
-            ClojureForm form = forms.containingCollection(caret);
+            // First use: the form whose opener or prefix the caret is on, else the form
+            // just closed before it, else the innermost form containing it, else the
+            // top-level form after it.
+            ClojureForm parent = forms.containingCollection(caret);
+            ClojureForm form = ClojureCollectionEdits.openedAt(forms, parent, caret);
+            if (form == null) {
+                for (ClojureForms.Value v : forms.values(parent)) {
+                    if (v.end() == caret && v.form() != null)
+                        form = v.form();
+                    else if (v.end() > caret)
+                        break;
+                }
+            }
+            if (form == null)
+                form = parent;
             if (form.open() == null) {
-                ClojureForm before = source.index().formBefore(caret);
                 ClojureForm next = null;
                 for (ClojureForm child : source.index().root().children())
                     if (child.open() != null && child.end() > caret) {
                         next = child;
                         break;
                     }
-                form = next != null ? next : before;
+                form = next != null ? next : source.index().formBefore(caret);
                 if (form == null || form.open() == null)
                     return null;
             }
@@ -337,13 +347,13 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return refuse(editor, "Reader context is unavailable; wrapping refused");
         int caret = snapshot.offset(editor.getDot()), anchor = snapshot.offset(editor.getMark());
         wrap(editor, snapshot, Math.min(caret, anchor), Math.max(caret, anchor), opener, closer, true,
-                anchor < caret, false, false, false);
+                anchor < caret, anchor < caret, false, false);
         return true;
     }
 
     /** insert: the caret is left in the wrapper to type into, so a new map may lack its key or value. */
     private static void wrap(Editor editor, Source source, int begin, int end, char opener, char closer,
-            boolean selected, boolean forward, boolean tail, boolean headSpace, boolean insert) {
+            boolean selected, boolean forward, boolean caretAfterCloser, boolean headSpace, boolean insert) {
         ClojureWrapping.Result result;
         switch (ClojureWrapping.prepare(source.index(), begin, end, opener, closer, insert)) {
             case ClojureWrapping.Result prepared -> result = prepared;
@@ -356,8 +366,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
         int innerStart = begin + result.prefixLength() + space.length();
         int innerEnd = innerStart + result.contentLength();
         // At the head, the caret sits between the opener and the separating space.
-        int caret = selected ? forward ? innerEnd : begin + result.prefixLength()
-                : tail ? innerEnd : begin + result.prefixLength();
+        int caret = caretAfterCloser ? innerEnd : begin + result.prefixLength();
         int anchor = !selected ? -1 : forward ? innerStart : innerEnd;
         apply(editor, source, begin, end, result.text().substring(0, result.prefixLength()) + space
                 + result.text().substring(result.prefixLength()), caret, anchor);

@@ -2064,7 +2064,8 @@ Swaps the form at the caret with its previous sibling, keeping the caret on the
 moved text. With the argument <code>form</code>, swaps the enclosing form
 instead. Refuses when there is no sibling in that direction.
 <p>
-<b>Default key mapping:</b> None
+<b>Default key mapping:</b> <code>&lt;e</code>, or <code>&lt;f</code> with the
+argument <code>form</code>, in <a href="editmodes.html">vim edit mode</a>
 <br><br>
 <b>See also:</b> <a href="#dragSexpForward">dragSexpForward</a>,
 <a href="#raiseSexp">raiseSexp</a>
@@ -2076,7 +2077,8 @@ Swaps the form at the caret with its next sibling, keeping the caret on the
 moved text. With the argument <code>form</code>, swaps the enclosing form
 instead. Refuses when there is no sibling in that direction.
 <p>
-<b>Default key mapping:</b> None
+<b>Default key mapping:</b> <code>&gt;e</code>, or <code>&gt;f</code> with the
+argument <code>form</code>, in <a href="editmodes.html">vim edit mode</a>
 <br><br>
 <b>See also:</b> <a href="#dragSexpBackward">dragSexpBackward</a>,
 <a href="#raiseSexp">raiseSexp</a>
@@ -2405,7 +2407,7 @@ expansion can be cancelled by pressing Escape.
 
 <a name="expandSelection">expandSelection</a><dl><dd>
 Selects the reader form at or beside the caret, and each further use the
-enclosing form. As the form owns whole lines, the selection grows to whole
+enclosing form. When the form owns whole lines, the selection grows to whole
 lines. In modes without a reader, it works through the mode's bracket
 matching: the word, then the bracket contents, then the bracketed group.
 <p>
@@ -3392,7 +3394,8 @@ Applies j's idea of correct indentation to the marked region.
 Moves the caret just inside the opener of the enclosing form. A space follows
 the opener when an element follows it, so typing lands clear of it.
 <p>
-<b>Default key mapping:</b> None
+<b>Default key mapping:</b> <code>&lt;I</code> in
+<a href="editmodes.html">vim edit mode</a>
 <br><br>
 <b>See also:</b> <a href="#insertAtTail">insertAtTail</a>
 <br><br>
@@ -3401,7 +3404,8 @@ the opener when an element follows it, so typing lands clear of it.
 <a name="insertAtTail">insertAtTail</a><dl><dd>
 Moves the caret just before the closer of the enclosing form.
 <p>
-<b>Default key mapping:</b> None
+<b>Default key mapping:</b> <code>&gt;I</code> in
+<a href="editmodes.html">vim edit mode</a>
 <br><br>
 <b>See also:</b> <a href="#insertAtHead">insertAtHead</a>
 <br><br>

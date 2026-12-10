@@ -14,6 +14,32 @@ public interface StructuralEditing {
 
     StructuralEditing NONE = operation -> false;
 
+    /** The command's space-separated words: {@code form tail insert}. */
+    record Args(boolean form, boolean tail, boolean insert) {
+        public static final Args NONE = new Args(false, false, false);
+
+        /** Whether the command passed any word at all; without one the caret keeps its old place. */
+        public boolean any() {
+            return form || tail || insert;
+        }
+
+        public static Args parse(String args) {
+            if (args == null || args.isBlank())
+                return NONE;
+            boolean form = false, tail = false, insert = false;
+            for (String word : args.split("\\s+")) {
+                switch (word) {
+                    case "form" -> form = true;
+                    case "tail" -> tail = true;
+                    case "insert" -> insert = true;
+                    default -> {
+                    }
+                }
+            }
+            return new Args(form, tail, insert);
+        }
+    }
+
     boolean supports(Operation operation);
 
     /** Queries run under the owning buffer's read lock and must not mutate the supplied position. */
@@ -26,17 +52,12 @@ public interface StructuralEditing {
         return false;
     }
 
-    /** Runs under the buffer's write lock; the backend owns validation and undo. */
-    default void edit(Editor editor, Operation operation) {
-        edit(editor, operation, null);
-    }
-
     /**
-     * {@link #edit(Editor, Operation)} with the command's space-separated argument words,
-     * such as {@code form tail}: {@code form} acts on the enclosing form rather than the
-     * element or selection, {@code tail} leaves the caret before the new closer, and
-     * {@code insert} readies the caret for typing. A backend that knows no words ignores
-     * the argument.
+     * Runs under the buffer's write lock; the backend owns validation and undo. The
+     * command's space-separated argument words, such as {@code form tail}, may be null:
+     * {@code form} acts on the enclosing form rather than the element or selection,
+     * {@code tail} leaves the caret before the new closer, and {@code insert} readies the
+     * caret for typing. A backend that knows no words ignores the argument.
      */
     default void edit(Editor editor, Operation operation, String args) {
         throw new UnsupportedOperationException(operation.toString());

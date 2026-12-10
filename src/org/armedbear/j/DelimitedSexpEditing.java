@@ -184,10 +184,18 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
             return null;
         int at = buffer.getAbsoluteOffset(dot);
         if (mark == null || mark.equals(dot)) {
-            // First use: the innermost form containing the caret, or the form beside it
-            // when the caret sits between top-level forms.
-            Context context = collection(reader, at, false);
-            Datum form = context != null ? context.form() : nextTopLevel(reader, at);
+            // First use: the form whose opener or prefix the caret is on, else the form
+            // just closed before the caret, else the innermost form containing it, else
+            // the top-level form after it.
+            Context context = collection(reader, at, true);
+            Datum form = context != null && context.form().open() >= at ? context.form() : null;
+            if (form == null) {
+                List<? extends Datum> siblings = context == null ? reader.roots() : context.form().children();
+                int next = after(siblings, at);
+                Datum before = next > 0 ? siblings.get(next - 1) : null;
+                form = before != null && before.end() == at && before.open() >= 0 ? before
+                        : context != null ? context.form() : next < siblings.size() ? siblings.get(next) : null;
+            }
             if (form == null)
                 return null;
             return new StructuralEditing.Selection(buffer.getPosition(form.start()), buffer.getPosition(form.end()));
@@ -215,13 +223,6 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         }
         return best != null && !(buffer.getAbsoluteOffset(best.begin()) == begin
                 && buffer.getAbsoluteOffset(best.end()) == end) ? best : null;
-    }
-
-    /** The first top-level form ending after the caret, or null. */
-    private static Datum nextTopLevel(Reader reader, int at) {
-        List<? extends Datum> roots = reader.roots();
-        int next = after(roots, at);
-        return next < roots.size() ? roots.get(next) : null;
     }
 
     @Override
@@ -262,11 +263,6 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
     }
 
     @Override
-    public final void edit(Editor editor, Operation operation) {
-        edit(editor, operation, null);
-    }
-
-    @Override
     public final void edit(Editor editor, Operation operation, String args) {
         Buffer buffer = editor.getBuffer();
         Reader reader = snapshot(buffer);
@@ -275,7 +271,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
             return;
         }
         int at = buffer.getAbsoluteOffset(editor.getDot());
-        DelimitedSexpTransform.Args words = DelimitedSexpTransform.Args.parse(args);
+        Args words = Args.parse(args);
         switch (operation) {
             case WRAP_PARENS -> wrap(editor, reader, at, '(', ')', words);
             case WRAP_BRACKETS -> wrap(editor, reader, at, '[', ']', words);
@@ -305,13 +301,11 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         if (reader == null)
             editor.status("Reader context unavailable; wrapping refused");
         else
-            wrap(editor, reader, editor.getBuffer().getAbsoluteOffset(editor.getDot()), opener, closer,
-                    DelimitedSexpTransform.Args.NONE);
+            wrap(editor, reader, editor.getBuffer().getAbsoluteOffset(editor.getDot()), opener, closer, Args.NONE);
         return true;
     }
 
-    private void wrap(Editor editor, Reader reader, int at, char opener, char closer,
-            DelimitedSexpTransform.Args words) {
+    private void wrap(Editor editor, Reader reader, int at, char opener, char closer, Args words) {
         Region selection = Region.ofSelection(editor);
         if (editor.getMark() != null && selection == null) {
             editor.status("Wrapping requires a contiguous selection");
@@ -337,7 +331,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
             start = form.start();
             end = form.end();
         }
-        Change change = wrapPlan(reader, selection != null && !words.form(), forward,
+        Change change = wrapPlan(reader, selection != null, forward,
                 words.any() ? words.tail() : forward, words.insert() && !words.tail() && end > start,
                 start, end, opener, closer);
         if (!validChange(reader, change)) {

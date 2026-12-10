@@ -34,7 +34,13 @@ final class LispStructuralPhase6Test {
         "dragSexpBackward form → (1 (^2 3) 4) → ((2 3) 1 4) → 1",
         "dragSexpBackward → (1 (2 ^3) 4) → (1 (3 2) 4) → 4",
         "insertAtHead → (a ^b) → ( a b) → 1",
-        "insertAtTail → (a ^b) → (a b) → 4"
+        "insertAtTail → (a ^b) → (a b) → 4",
+        "dragSexpForward → (a ^(b c) d) → (a d (b c)) → 5",
+        "dragSexpBackward → (a ^(b c) d) → ((b c) a d) → 1",
+        "dragSexpForward → (x ^'(a b) (c d)) → (x (c d) '(a b)) → 9",
+        "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6",
+        "dragSexpBackward → (a b) ^(c d) → (c d) (a b) → 0",
+        "dragSexpForward form → (^a b) (c d) → (c d) (a b) → 6"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -56,7 +62,7 @@ final class LispStructuralPhase6Test {
     @CsvSource(value = {
         "dragSexpForward → (1 2 ^3)", "dragSexpBackward → (^1 2 3)",
         "dragSexpForward form → (1 (2 3)^)", "dragSexpBackward form → (^1 (2 3))",
-        "wrapParens form → ^a b"
+        "wrapParens form → ^a b", "dragSexpForward → (^)", "dragSexpForward → (a) ^(b)"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixRefusalsLeaveTextAndCaretAlone(String command, String marked) throws Exception {
         EditorHarness h = lisp(marked);
@@ -80,6 +86,52 @@ final class LispStructuralPhase6Test {
             assertEquals("(inner x)", Region.ofSelection(h.editor()).toString());
             h.editor().executeCommand("expandSelection");
             assertEquals("(outer (inner x) tail)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+        "(a ^(b c) d) → (b c)", "(a (b c)^ d) → (b c)", "(a ^'(b c) d) → '(b c)",
+        "(a)\\n(b)^ → (b)", "(a) (b)^ → (b)", "^(a) (b) → (a)"
+    }, delimiter = '→', quoteCharacter = '%')
+    void expandSelectionFirstTakesTheFormAtOrBesideTheCaret(String marked, String expected) {
+        EditorHarness h = lisp(marked.replace("\\n", "\n"));
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertEquals(expected, Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"wrapParens form insert", "wrapParens form tail", "wrapParens form"})
+    void aFormWrapOfASelectionChecksTheSelectionAsItStands(String command) throws Exception {
+        EditorHarness h = lisp("(a (b^ c) d)");
+        try {
+            // From a into (b: the selection ends inside a form.
+            h.editor().setMark(0, 1);
+            String[] words = command.split(" ", 2);
+            h.editor().execute(words[0], words[1]);
+            assertFalse(h.status().isEmpty(), "refusal must be reported");
+            h.assertText("(a (b c) d)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void vimVisualFormWrapRefusesAPartialSelectionAndWrapsAWholeOneAtItsHead() {
+        EditorHarness h = EditorHarness.create().mode(LispMode.getMode()).vim().value("(a (b c) d)");
+        try {
+            h.cursor(0, 3).keys("vw\\i");
+            assertFalse(h.status().isEmpty(), "refusal must be reported");
+            h.keys("<Esc>");
+            h.assertText("(a (b c) d)\n");
+            h.cursor(0, 3).keys("v%\\ix<Esc>");
+            h.assertText("(a (x (b c)) d)\n");
         } finally {
             h.close();
         }

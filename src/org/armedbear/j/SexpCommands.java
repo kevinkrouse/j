@@ -142,55 +142,52 @@ public final class SexpCommands {
      * the selection, then the bracketed group, each use one step further out.
      */
     private static Position[] expandBracketSelection(Editor editor, Position dot, Position mark) {
-        if (mark == null) {
+        if (mark == null || mark.equals(dot)) {
             Position[] word = wordAt(editor, dot);
             if (word != null)
                 return word;
+            mark = dot;
         }
-        final Position start = mark == null ? dot : (mark.isBefore(dot) ? mark : dot);
-        final Position end = mark == null ? dot : (mark.isBefore(dot) ? dot : mark);
-        Position opener = CaretCommands.findUnmatched(editor, start, '(', false);
-        if (opener == null)
-            opener = CaretCommands.findUnmatched(editor, start, '[', false);
-        if (opener == null)
-            opener = CaretCommands.findUnmatched(editor, start, '{', false);
-        if (opener == null)
-            return null;
-        Position closer = CaretCommands.findMatchInternal(editor, opener, 0);
-        if (closer == null)
-            return null;
-        Position contentsEnd = closer.copy();
-        contentsEnd.prev();
-        if (mark == null && opener.isBefore(start) && contentsEnd.isAfter(end))
-            return new Position[] { opener.copy(), contentsEnd.copy() };
-        Position after = closer.copy();
-        after.next();
-        return new Position[] { opener.copy(), after };
+        final Position start = mark.isBefore(dot) ? mark : dot;
+        final Position end = mark.isBefore(dot) ? dot : mark;
+        // The innermost group: the nearest of the openers left unmatched before the selection.
+        java.util.List<Position> openers = new java.util.ArrayList<>();
+        for (char bracket : new char[] { '(', '[', '{' }) {
+            Position candidate = CaretCommands.findUnmatched(editor, start, bracket, false);
+            if (candidate != null)
+                openers.add(candidate);
+        }
+        openers.sort((a, b) -> a.isBefore(b) ? 1 : -1);
+        for (Position opener : openers) {
+            Position closer = CaretCommands.findMatchInternal(editor, opener, 0);
+            if (closer == null)
+                continue;
+            Position contents = opener.copy();
+            contents.next();
+            if (!contents.isAfter(start) && !closer.isBefore(end)
+                    && (contents.isBefore(start) || closer.isAfter(end)))
+                return new Position[] { contents, closer.copy() };
+            Position after = closer.copy();
+            after.next();
+            // A group that is the selection already grows nowhere: try the next opener out.
+            if (opener.isBefore(start) && after.isAfter(end))
+                return new Position[] { opener.copy(), after };
+        }
+        return null;
     }
 
-    /** The word at the caret, as the mode's syntax iterator sees it, or null. */
+    /** The identifier at the caret, as the mode spells identifiers, or null. */
     private static Position[] wordAt(Editor editor, Position dot) {
+        final Mode mode = editor.getMode();
         final String text = dot.getLine().getText();
-        if (dot.getOffset() >= text.length() || !Character.isLetterOrDigit(text.charAt(dot.getOffset())))
+        int begin = dot.getOffset(), end = begin;
+        if (end >= text.length() || !mode.isIdentifierPart(text.charAt(end)))
             return null;
-        final SyntaxIterator it = editor.getMode().getSyntaxIterator(dot);
-        if (it == null)
-            return null;
-        // The iterator starts on the caret's character: prevChar gives the one before it.
-        Position begin = dot.copy();
-        char c = it.prevChar();
-        while (c != SyntaxIterator.DONE && Character.isLetterOrDigit(c)) {
-            begin.prev();
-            c = it.prevChar();
-        }
-        Position end = dot.copy();
-        end.next();
-        c = it.nextChar();
-        while (c != SyntaxIterator.DONE && Character.isLetterOrDigit(c)) {
-            end.next();
-            c = it.nextChar();
-        }
-        return new Position[] { begin, end };
+        while (begin > 0 && mode.isIdentifierPart(text.charAt(begin - 1)))
+            --begin;
+        while (end < text.length() && mode.isIdentifierPart(text.charAt(end)))
+            ++end;
+        return new Position[] { new Position(dot.getLine(), begin), new Position(dot.getLine(), end) };
     }
 
     /**

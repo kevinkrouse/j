@@ -3,6 +3,7 @@
 package org.armedbear.j.mode.scheme;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
@@ -44,7 +45,11 @@ final class SchemeStructuralPhase6Test {
         "dragSexpForward form → (a ^'(w x) (y z)) → (a (y z) '(w x)) → 9",
         "raiseSexp form → (a ^(w x) (y z)) → (w x) → 0",
         "insertAtHead → (a ^(w x) (y z)) → (a ( w x) (y z)) → 4",
-        "insertAtTail → (a ^(w x) (y z)) → (a (w x) (y z)) → 7"
+        "insertAtTail → (a ^(w x) (y z)) → (a (w x) (y z)) → 7",
+        "dragSexpForward → (x ^(a b) y) → (x y (a b)) → 5",
+        "dragSexpForward → (x ^#(a b) y) → (x y #(a b)) → 5",
+        "dragSexpForward → (x ^[a b] y) → (x y [a b]) → 5",
+        "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -56,6 +61,35 @@ final class SchemeStructuralPhase6Test {
             h.assertCursorAt(0, caret);
             h.editor().executeCommand("undo");
             h.assertText(marked.replace("^", "") + "\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"dragSexpForward → (x ^#;a b c)", "dragSexpForward → (x) ^(y)"},
+            delimiter = '→', quoteCharacter = '%')
+    void phaseSixRefusalsLeaveTextAndCaretAlone(String command, String marked) throws Exception {
+        EditorHarness h = scheme(marked);
+        try {
+            String[] words = command.split(" ", 2);
+            h.editor().execute(words[0], words.length > 1 ? words[1] : null);
+            assertFalse(h.status().isEmpty(), "refusal must be reported");
+            h.assertText(marked.replace("^", "") + "\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+        "(a ^(b c) d) → (b c)", "(a (b c)^ d) → (b c)", "(a) (b)^ → (b)", "^(a) (b) → (a)"
+    }, delimiter = '→', quoteCharacter = '%')
+    void expandSelectionFirstTakesTheFormAtOrBesideTheCaret(String marked, String expected) {
+        EditorHarness h = scheme(marked);
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertEquals(expected, Region.ofSelection(h.editor()).toString());
         } finally {
             h.close();
         }

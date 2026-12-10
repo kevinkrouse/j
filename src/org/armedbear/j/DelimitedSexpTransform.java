@@ -5,40 +5,11 @@ package org.armedbear.j;
 import static org.armedbear.j.DelimitedSexpEditing.*;
 
 import java.util.List;
+import org.armedbear.j.StructuralEditing.Args;
 import org.armedbear.j.StructuralEditing.Operation;
 
 final class DelimitedSexpTransform {
     private DelimitedSexpTransform() {}
-
-    /** The command's space-separated words: {@code form tail insert}. */
-    record Args(boolean form, boolean tail, boolean insert) {
-        static final Args NONE = new Args(false, false, false);
-
-        /** Whether the command passed any word at all; without one the caret keeps its old place. */
-        boolean any() {
-            return form || tail || insert;
-        }
-
-        static Args parse(String args) {
-            if (args == null || args.isBlank())
-                return NONE;
-            boolean form = false, tail = false, insert = false;
-            for (String word : args.split("\\s+")) {
-                switch (word) {
-                    case "form" -> form = true;
-                    case "tail" -> tail = true;
-                    case "insert" -> insert = true;
-                    default -> {
-                    }
-                }
-            }
-            return new Args(form, tail, insert);
-        }
-    }
-
-    static Change plan(DelimitedSexpEditing mode, Reader reader, int at, Operation operation) {
-        return plan(mode, reader, at, operation, Args.NONE);
-    }
 
     static Change plan(DelimitedSexpEditing mode, Reader reader, int at, Operation operation, Args args) {
         if (reader.isDiscarded(at) || role(lexemeAt(reader, at)) == Role.COMMENT)
@@ -54,6 +25,8 @@ final class DelimitedSexpTransform {
             return new Change(token.start(), token.end(), source.substring(token.start(), at) + "\" \""
                     + source.substring(at, token.end()), at + 2);
         }
+        if (!args.form() && (operation == Operation.DRAG_SEXP_FORWARD || operation == Operation.DRAG_SEXP_BACKWARD))
+            return dragElement(reader, at, operation == Operation.DRAG_SEXP_FORWARD);
         // The killing splices splice the enclosing form and cut at the caret, so the caret
         // may sit on a child's opener: select the parent there, not the child under it.
         // A form-scoped operation takes the form whose opener the caret is on as itself.
@@ -79,8 +52,9 @@ final class DelimitedSexpTransform {
                 // The caret goes to the head of the raised form, as vim-sexp's does.
                 yield replaceWith(reader, outer, keep.start(), keep.end(), args.form() ? keep.start() : at);
             }
-            case DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD ->
-                    drag(reader, context, at, operation == Operation.DRAG_SEXP_FORWARD, args);
+            // With form, the enclosing form moves among its parent's children.
+            case DRAG_SEXP_FORWARD, DRAG_SEXP_BACKWARD -> swap(reader, context.siblings(), context.form(),
+                    context.index(), operation == Operation.DRAG_SEXP_FORWARD);
             case SPLICE_SEXP, SPLICE_KILLING_FORWARD, SPLICE_KILLING_BACKWARD -> {
                 int begin = form.open() + 1, end = form.close();
                 if (prefixed(reader, form))
@@ -116,26 +90,31 @@ final class DelimitedSexpTransform {
     }
 
     /**
-     * Swaps the moved datum with its next or previous sibling, keeping the text between
-     * them where it is and putting the caret at the head of the moved text. With
-     * {@code form} the enclosing form moves; otherwise the element at or beside the caret.
+     * Swaps the element at or beside the caret with its next or previous sibling, at top
+     * level among the top-level forms. The caret on a form's opener or prefix takes that
+     * form as the element. A discarded datum is no element: one under the caret refuses.
      */
-    private static Change drag(Reader reader, Context context, int at, boolean forward, Args args) {
+    private static Change dragElement(Reader reader, int at, boolean forward) {
+        // The caret on the discard itself: the discarded span covers the prefix's end.
+        if (reader.isDiscarded(at + 1))
+            return null;
+        Context context = collection(reader, at, false);
+        if (context != null && !context.form().complete())
+            return null;
+        List<? extends Datum> siblings = context == null ? reader.roots() : context.form().children();
+        Datum moved = current(reader, at);
+        return swap(reader, siblings, moved, siblings.indexOf(moved), forward);
+    }
+
+    /**
+     * Swaps the moved datum with its next or previous sibling, keeping the text between
+     * them where it is and putting the caret at the head of the moved text.
+     */
+    private static Change swap(Reader reader, List<? extends Datum> siblings, Datum moved, int index,
+            boolean forward) {
         String s = reader.source();
-        List<? extends Datum> siblings;
-        Datum moved;
-        int index;
-        if (args.form()) {
-            siblings = context.siblings();
-            moved = context.form();
-            index = context.index();
-        } else {
-            siblings = context.form().children();
-            moved = current(reader, at);
-            index = siblings.indexOf(moved);
-        }
         int other = forward ? index + 1 : index - 1;
-        if (moved == null || !moved.complete() || moved.dot() || other < 0 || other >= siblings.size())
+        if (moved == null || index < 0 || !moved.complete() || moved.dot() || other < 0 || other >= siblings.size())
             return null;
         Datum sibling = siblings.get(other);
         if (!sibling.complete() || sibling.dot())

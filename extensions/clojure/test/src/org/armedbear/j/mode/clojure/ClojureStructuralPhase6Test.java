@@ -46,7 +46,17 @@ final class ClojureStructuralPhase6Test {
         "dragSexpForward form → (a ^#{w x} (y z)) → (a (y z) #{w x}) → 9",
         "raiseSexp form → (a ^(w x) (y z)) → (w x) → 0",
         "insertAtHead → (a ^(w x) (y z)) → (a ( w x) (y z)) → 4",
-        "insertAtTail → (a ^(w x) (y z)) → (a (w x) (y z)) → 7"
+        "insertAtTail → (a ^(w x) (y z)) → (a (w x) (y z)) → 7",
+        "dragSexpForward → (a ^(b c) d) → (a d (b c)) → 5",
+        "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6",
+        "dragSexpForward form → (^a b) (c d) → (c d) (a b) → 6",
+        "dragSexpBackward → (a b) ^(c d) → (c d) (a b) → 0",
+        "wrapParens form insert → (a ^'(b c)) → (a ( '(b c))) → 4",
+        "wrapParens form insert → (a ^#{b c}) → (a ( #{b c})) → 4",
+        "wrapParens form insert → (a ^#?(:clj b)) → (a ( #?(:clj b))) → 4",
+        "wrapParens form insert → (a ^() c) → (a ( ()) c) → 4",
+        "wrapParens form insert → (a :m ^(b c)) → (a :m ( (b c))) → 7",
+        "insertAtHead → (x #_^(a b) y) → (x #_( a b) y) → 6"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -70,7 +80,8 @@ final class ClojureStructuralPhase6Test {
     @CsvSource(value = {
         "dragSexpForward → (1 2 ^3)", "dragSexpBackward → (^1 2 3)",
         "dragSexpForward form → (1 (2 3)^)", "dragSexpBackward form → (^1 (2 3))",
-        "wrapParens form → ^a b"
+        "wrapParens form → ^a b", "dragSexpForward → (a ^#_b c d)", "dragSexpForward → (a #_^b c d)",
+        "dragSexpForward → (^)", "dragSexpForward → (a) ^(b)"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixRefusalsLeaveTextAndCaretAlone(String command, String marked) throws Exception {
         EditorHarness h = open(marked, false);
@@ -94,6 +105,42 @@ final class ClojureStructuralPhase6Test {
             assertEquals("(inner x)", Region.ofSelection(h.editor()).toString());
             h.editor().executeCommand("expandSelection");
             assertEquals("(outer (inner x) tail)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+        "(a ^(b c) d) → (b c)", "(a (b c)^ d) → (b c)", "(a ^'(b c) d) → '(b c)",
+        "(a) (b)^ → (b)", "^(a) (b) → (a)"
+    }, delimiter = '→', quoteCharacter = '%')
+    void expandSelectionFirstTakesTheFormAtOrBesideTheCaret(String marked, String expected) {
+        EditorHarness h = open(marked, false);
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertEquals(expected, Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void vimVisualWrapPutsTheCaretAtTheHeadAndRefusesAPartialSelection() {
+        EditorHarness h = EditorHarness.create().mode(ClojureMode.create(90647)).vim().value("(a b c)");
+        try {
+            h.cursor(0, 3).keys("vw\\ix<Esc>");
+            h.assertText("(a (x b c))\n");
+        } finally {
+            h.close();
+        }
+        h = EditorHarness.create().mode(ClojureMode.create(90648)).vim().value("(a (b c) d)");
+        try {
+            // The selection stops inside (b c): wrapping it would break the form.
+            h.cursor(0, 3).keys("vw\\i");
+            assertFalse(h.status().isEmpty(), "refusal must be reported");
+            h.keys("<Esc>");
+            h.assertText("(a (b c) d)\n");
         } finally {
             h.close();
         }
