@@ -662,6 +662,56 @@ public class ClojureSourceCommandsTest {
     }
 
     @Test
+    void cljcLoadOnTheSelectedBuildDropsItsResultAfterSwitchingToClj(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.add("shadow-remote-init");
+        server.operations = Set.copyOf(ops);
+        try (Fixture f = new Fixture(directory, "src/shared.cljc", "(ns app.shared)\n\n(def x 1)\n", null, server)) {
+            f.run(() -> ClojureSourceCommands.setBufferDialect("cljs"));
+            f.run(() -> ClojureSourceCommands.selectCljsBuild("app"));
+            Map<String, Object> select = server.next("eval");
+            String cljs = (String) select.get("session");
+            done(server, select, "[:selected :app]");
+            f.awaitStatus("CLJS build :app selected");
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> load = server.next("load-file");
+            assertEquals(cljs, load.get("session"));
+            done(server, load, "LOADED");
+            f.awaitStatus("[cljs] Load shared.cljc => LOADED");
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> late = server.next("load-file");
+            assertEquals(cljs, late.get("session"));
+            f.run(() -> ClojureSourceCommands.setBufferDialect("clj"));
+            done(server, late, "LOADVALUE");
+            f.awaitStatus("[cljs] Load shared.cljc: result discarded; shared.cljc now evaluates as clj");
+            String transcript = f.runtime.replConsole(f.key).orElseThrow().getText();
+            assertTrue(transcript.contains("LOADED"), "an earlier load's value is there: " + transcript);
+            assertFalse(transcript.contains("LOADVALUE"), "the discarded value is not: " + transcript);
+        }
+    }
+
+    @Test
+    void cljcLoadOnTheJvmDropsItsResultAfterSwitchingToCljs(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory, "src/shared.cljc", "(ns app.shared)\n\n(def x 1)\n", null)) {
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> load = f.server.next("load-file");
+            assertEquals(FakeNreplServer.USER, load.get("session"));
+            done(f.server, load, "LOADED");
+            f.awaitStatus("[clj] Load shared.cljc => LOADED");
+            f.run(ClojureSourceCommands::loadFile);
+            Map<String, Object> late = f.server.next("load-file");
+            assertEquals(FakeNreplServer.USER, late.get("session"));
+            f.run(() -> ClojureSourceCommands.setBufferDialect("cljs"));
+            done(f.server, late, "LOADVALUE");
+            f.awaitStatus("[clj] Load shared.cljc: result discarded; shared.cljc now evaluates as cljs");
+            String transcript = f.runtime.replConsole(f.key).orElseThrow().getText();
+            assertTrue(transcript.contains("LOADED"), "an earlier load's value is there: " + transcript);
+            assertFalse(transcript.contains("LOADVALUE"), "the discarded value is not: " + transcript);
+        }
+    }
+
+    @Test
     void switchCapableUnknownSessionBlocksUntilDeclaredAndDeclarationLastsOneRequest(@TempDir Path directory)
             throws Exception {
         try (Fixture f = new Fixture(directory, "src/demo.clj", DEFN_SOURCE, null)) {
