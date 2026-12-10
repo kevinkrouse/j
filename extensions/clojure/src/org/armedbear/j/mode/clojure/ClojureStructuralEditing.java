@@ -250,8 +250,9 @@ final class ClojureStructuralEditing implements StructuralEditing {
     public Selection expandSelection(Buffer buffer, Position dot, Position mark) {
         Source source = Source.capture(buffer);
         int caret = source == null ? -1 : source.offset(dot);
+        // Transcript text, or input the reader cannot see, is the bracket fallback's.
         if (caret < 0)
-            return null;
+            throw new UnsupportedOperationException("No reader view at the caret");
         ClojureForms forms = source.index().logicalForms();
         if (mark == null || mark.equals(dot)) {
             // First use: the form whose opener or prefix the caret is on, else the form
@@ -270,6 +271,14 @@ final class ClojureStructuralEditing implements StructuralEditing {
             if (form == null)
                 form = parent;
             if (form.open() == null) {
+                // The top-level value under the caret, an atom included, before any later collection.
+                for (ClojureForms.Value v : forms.values(form)) {
+                    if (v.start() > caret)
+                        break;
+                    if (v.end() > caret)
+                        return v.complete() ? new Selection(source.position(v.start()), source.position(v.end()))
+                                : null;
+                }
                 ClojureForm next = null;
                 for (ClojureForm child : source.index().root().children())
                     if (child.open() != null && child.end() > caret) {
@@ -289,6 +298,8 @@ final class ClojureStructuralEditing implements StructuralEditing {
         // outermost form still containing its start is the fallback.
         int begin = source.offset(mark.isBefore(dot) ? mark : dot);
         int end = source.offset(mark.isBefore(dot) ? dot : mark);
+        if (begin < 0 || end < 0)
+            throw new UnsupportedOperationException("No reader view of the selection");
         Selection best = null;
         for (int probe = begin;;) {
             ClojureForm form = forms.containingCollection(probe);
@@ -355,21 +366,20 @@ final class ClojureStructuralEditing implements StructuralEditing {
     private static void wrap(Editor editor, Source source, int begin, int end, char opener, char closer,
             boolean selected, boolean forward, boolean caretAfterCloser, boolean headSpace, boolean insert) {
         ClojureWrapping.Result result;
-        switch (ClojureWrapping.prepare(source.index(), begin, end, opener, closer, insert)) {
+        switch (ClojureWrapping.prepare(source.index(), begin, end, opener, closer, insert, headSpace)) {
             case ClojureWrapping.Result prepared -> result = prepared;
             case ClojureWrapping.Refusal refusal -> {
                 refuse(editor, refusal.reason());
                 return;
             }
         }
-        String space = headSpace ? " " : "";
-        int innerStart = begin + result.prefixLength() + space.length();
+        // The prepared text holds the separating space; at the head, the caret sits before it.
+        int innerStart = begin + result.prefixLength() + (headSpace ? 1 : 0);
         int innerEnd = innerStart + result.contentLength();
-        // At the head, the caret sits between the opener and the separating space.
         int caret = caretAfterCloser ? innerEnd : begin + result.prefixLength();
-        int anchor = !selected ? -1 : forward ? innerStart : innerEnd;
-        apply(editor, source, begin, end, result.text().substring(0, result.prefixLength()) + space
-                + result.text().substring(result.prefixLength()), caret, anchor);
+        // insert readies the caret for typing, so the selection is consumed: only the caret remains.
+        int anchor = !selected || insert ? -1 : forward ? innerStart : innerEnd;
+        apply(editor, source, begin, end, result.text(), caret, anchor);
     }
 
     private static void apply(Editor editor, Source source, int begin, int end, String replacement,

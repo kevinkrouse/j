@@ -72,7 +72,7 @@ final class ClojureCollectionEdits {
      * discarded form's {@code #_} or on a metadata map's {@code {} takes that form.
      */
     static ClojureForm openedAt(ClojureForms forms, ClojureForm parent, int caret) {
-        ClojureForm at = parent.open() == null ? null : forms.index().formAt(caret);
+        ClojureForm at = forms.index().formAt(caret);
         if (at != null && at.formIndex() != parent.formIndex() && at.open() != null
                 && at.start() <= caret && caret <= at.open().start())
             return at;
@@ -93,6 +93,11 @@ final class ClojureCollectionEdits {
      * A discarded value is no element: one under the caret refuses rather than moving another.
      */
     private static ClojureStructuralEdit dragElement(ClojureIndex index, ClojureForm f, int caret, boolean forward) {
+        // Physical ownership first: a discard nested in a live value's prefix chain, as in
+        // ' #_x a, belongs to no sibling the logical values below would offer.
+        ClojureToken token = caret < index.length() ? index.tokenAt(caret) : null;
+        if (token != null && (token.isDiscarded() || token.role() == ClojureTokenRole.DISCARD))
+            return null;
         for (Cursor cursor = index.logicalForms().cursor(f);;) {
             Value v = cursor.nextRaw();
             if (v == null)
@@ -141,12 +146,15 @@ final class ClojureCollectionEdits {
         Value first = forward ? a : b, second = forward ? b : a;
         String gap = index.source().text(first.end(), second.start());
         String left = separator(index, first.start(), second.start());
+        // The swap puts the values' inner edges together: where the gap was empty, the
+        // boundary must separate them so they do not read as one token.
+        String middle = gap.isEmpty() ? separator(index, second.end(), first.start()) : gap;
         String right = separator(index, first.end(), second.end());
-        String text = left + index.source().text(second.start(), second.end()) + gap
+        String text = left + index.source().text(second.start(), second.end()) + middle
                 + index.source().text(first.start(), first.end()) + right;
         // The caret follows the moved text: at its head, after the sibling and the gap
         // when it moved forward, just after the left separator when it moved back.
-        int caret = forward ? first.start() + left.length() + (second.end() - second.start()) + gap.length()
+        int caret = forward ? first.start() + left.length() + (second.end() - second.start()) + middle.length()
                 : first.start() + left.length();
         return new ClojureStructuralEdit(first.start(), second.end(), text, caret);
     }

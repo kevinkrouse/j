@@ -78,8 +78,11 @@ public interface StructuralEditing {
 
     /**
      * The form to select for one use of {@code expandSelection}: the form at or beside the
-     * caret when nothing is selected, else the form enclosing the selection. Runs under the
-     * buffer's read lock and must not mutate the editor.
+     * caret when nothing is selected, else the form enclosing the selection. Null when the
+     * reader sees the text and declines: the selection stays. Throws
+     * UnsupportedOperationException where there is no reader view of the text, as on a
+     * REPL transcript; the caller then uses bracket matching. Runs under the buffer's
+     * read lock and must not mutate the editor.
      */
     default Selection expandSelection(Buffer buffer, Position dot, Position mark) {
         throw new UnsupportedOperationException("EXPAND_SELECTION");

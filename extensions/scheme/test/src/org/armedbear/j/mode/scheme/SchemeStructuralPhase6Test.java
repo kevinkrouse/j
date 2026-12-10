@@ -49,7 +49,8 @@ final class SchemeStructuralPhase6Test {
         "dragSexpForward → (x ^(a b) y) → (x y (a b)) → 5",
         "dragSexpForward → (x ^#(a b) y) → (x y #(a b)) → 5",
         "dragSexpForward → (x ^[a b] y) → (x y [a b]) → 5",
-        "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6"
+        "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6",
+        "dragSexpForward → (^a'b) → ('b a) → 4"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -104,6 +105,35 @@ final class SchemeStructuralPhase6Test {
             assertEquals("(inner x)", Region.ofSelection(h.editor()).toString());
             h.editor().executeCommand("expandSelection");
             assertEquals("(outer (inner x) tail)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void expandSelectionKeepsASelectionNoFormEncloses() {
+        EditorHarness h = scheme("(^a b) c");
+        try {
+            h.editor().setMark(0, 7);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("No form to select", h.status());
+            assertEquals("a b) c", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+        "\\[ → [x (a b c)]", "\\] → [(a b c)x]", "\\e[ → (a [x b] c)", "\\e] → (a [bx] c)"
+    }, delimiter = '→')
+    void vimBracketWrapsTakeTheFormOrElementAndInsertAtTheirHeadOrTail(String keys, String expected) {
+        EditorHarness h = EditorHarness.create().mode(SchemeMode.getMode()).vim().value("(a b c)");
+        try {
+            h.cursor(0, 3).keys(keys + "x<Esc>");
+            h.assertText(expected + "\n");
+            h.keys("u");
+            h.assertText("(a b c)\n");
         } finally {
             h.close();
         }

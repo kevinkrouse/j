@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.armedbear.j.mode.lisp.LispMode;
 import org.junit.jupiter.api.Test;
 
 public class CommandTableTest {
@@ -96,6 +97,32 @@ public class CommandTableTest {
         assertFalse(CommandTable.getCommand("bob").takesArgument());
         assertFalse(CommandTable.getCommand("replaceChar").takesNoArgument());
         assertTrue(CommandTable.getCommand("replaceChar").takesArgument());
+    }
+
+    // A command given an argument runs in the editor it was given, not the current one.
+    @Test
+    public void anArgumentFormRunsInTheEditorItIsGiven() throws Exception {
+        String[][] cases = {
+            {"wrapParens", "form", "0", "(one)", "((one))"},
+            {"dragSexpForward", "form", "0", "(one) (two)", "(two) (one)"},
+            {"raiseSexp", "form", "1", "((one))", "(one)"},
+            {"insertRegister", "a", "0", "(one)", "x(one)"},
+            {"ir", "a", "0", "(one)", "x(one)"},
+        };
+        for (String[] c : cases) {
+            EditorHarness given = EditorHarness.create(c[3]).mode(LispMode.getMode());
+            EditorHarness current = EditorHarness.create("(other)").mode(LispMode.getMode());
+            try {
+                Registers.setText("a", "x");
+                given.cursor(0, Integer.parseInt(c[2]));
+                assertTrue(given.editor().execute(c[0], c[1]), c[0]);
+                given.assertText(c[4] + "\n");
+                current.assertText("(other)\n");
+            } finally {
+                current.close();
+                given.close();
+            }
+        }
     }
 
     @Test

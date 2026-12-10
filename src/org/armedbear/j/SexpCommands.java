@@ -19,23 +19,23 @@ public final class SexpCommands {
     public static void barfForward(Editor editor) { edit(editor, BARF_FORWARD); }
     public static void barfBackward(Editor editor) { edit(editor, BARF_BACKWARD); }
     public static void raiseSexp(Editor editor) { edit(editor, RAISE_SEXP); }
-    public static void raiseSexp(String args) { edit(Editor.currentEditor(), RAISE_SEXP, args); }
+    public static void raiseSexp(Editor editor, String args) { edit(editor, RAISE_SEXP, args); }
     public static void spliceSexp(Editor editor) { edit(editor, SPLICE_SEXP); }
     public static void spliceKillingForward(Editor editor) { edit(editor, SPLICE_KILLING_FORWARD); }
     public static void spliceKillingBackward(Editor editor) { edit(editor, SPLICE_KILLING_BACKWARD); }
     public static void splitSexp(Editor editor) { edit(editor, SPLIT_SEXP); }
     public static void joinSexp(Editor editor) { edit(editor, JOIN_SEXP); }
     public static void wrapParens(Editor editor) { edit(editor, WRAP_PARENS); }
-    public static void wrapParens(String args) { edit(Editor.currentEditor(), WRAP_PARENS, args); }
+    public static void wrapParens(Editor editor, String args) { edit(editor, WRAP_PARENS, args); }
     public static void wrapBrackets(Editor editor) { edit(editor, WRAP_BRACKETS); }
-    public static void wrapBrackets(String args) { edit(Editor.currentEditor(), WRAP_BRACKETS, args); }
+    public static void wrapBrackets(Editor editor, String args) { edit(editor, WRAP_BRACKETS, args); }
     public static void wrapBraces(Editor editor) { edit(editor, WRAP_BRACES); }
-    public static void wrapBraces(String args) { edit(Editor.currentEditor(), WRAP_BRACES, args); }
+    public static void wrapBraces(Editor editor, String args) { edit(editor, WRAP_BRACES, args); }
     public static void wrapQuotes(Editor editor) { edit(editor, WRAP_QUOTES); }
     public static void dragSexpForward(Editor editor) { edit(editor, DRAG_SEXP_FORWARD); }
-    public static void dragSexpForward(String args) { edit(Editor.currentEditor(), DRAG_SEXP_FORWARD, args); }
+    public static void dragSexpForward(Editor editor, String args) { edit(editor, DRAG_SEXP_FORWARD, args); }
     public static void dragSexpBackward(Editor editor) { edit(editor, DRAG_SEXP_BACKWARD); }
-    public static void dragSexpBackward(String args) { edit(Editor.currentEditor(), DRAG_SEXP_BACKWARD, args); }
+    public static void dragSexpBackward(Editor editor, String args) { edit(editor, DRAG_SEXP_BACKWARD, args); }
     public static void insertAtHead(Editor editor) { edit(editor, INSERT_AT_HEAD); }
     public static void insertAtTail(Editor editor) { edit(editor, INSERT_AT_TAIL); }
 
@@ -73,9 +73,12 @@ public final class SexpCommands {
 
     /**
      * Grows the selection to the form at or beside the caret, or to the one enclosing it
-     * when a form is already selected. Where the mode has a reader, the form is the
-     * reader's; elsewhere the caret's word, then the bracket contents around it, then the
-     * bracketed group. A form that owns its lines is selected as whole lines.
+     * when a form is already selected. Where the reader sees the text, the form is the
+     * reader's, and a reader that finds none leaves the selection alone; elsewhere, as on a
+     * REPL transcript or in a mode without a reader, the caret's word, then the bracket
+     * contents around it, then the bracketed group. A form
+     * that owns its lines is selected as whole lines. The result always contains the
+     * whole selection it grows from.
      */
     public static void expandSelection(Editor editor) {
         final Position dot = editor.getDot();
@@ -83,58 +86,72 @@ public final class SexpCommands {
             return;
         final Buffer buffer = editor.getBuffer();
         final Position mark = editor.getMark();
-        final StructuralEditing.Selection form =
-                expandReaderSelection(buffer, dot, mark);
-        final Position[] pair = form != null
-                ? new Position[] { form.begin(), form.end() }
-                : expandBracketSelection(editor, dot, mark);
-        if (pair == null) {
+        // The selection as it stands, half open: Vim's one-character selection has its
+        // inclusive mark and dot equal.
+        final Region region = mark == null ? null : Region.ofSelection(editor);
+        final Position from = region != null ? region.getBegin() : mark == null || dot.isBefore(mark) ? dot : mark;
+        final Position to = region != null ? region.getEnd() : mark == null || dot.isBefore(mark) ? mark : dot;
+        final boolean selected = to != null && from.isBefore(to);
+        Position[] range = null;
+        if (!selected || mark.equals(dot))
+            range = asSelected(buffer, nextSelection(editor, buffer, dot, null));
+        // What the first use takes may be the one-character selection itself: grow from it instead.
+        if (selected && (range == null || !contains(range, from, to) || range[0].equals(from) && range[1].equals(to)))
+            range = asSelected(buffer, nextSelection(editor, buffer, to, from));
+        if (range == null || selected && !contains(range, from, to)) {
             editor.status("No form to select");
             return;
-        }
-        Position begin = pair[0], end = pair[1];
-        if (!begin.isBefore(end)) {
-            editor.status("No form to select");
-            return;
-        }
-        Position[] lines = wholeLines(buffer, begin, end);
-        if (lines != null) {
-            begin = lines[0];
-            end = lines[1];
         }
         editor.beginMotion();
         // Keep the caret on the end it had, so a further use grows from there.
         if (mark != null && mark.isBefore(dot))
-            Region.restore(editor, begin, end);
+            Region.restore(editor, range[0], range[1]);
         else
-            Region.restore(editor, end, begin);
+            Region.restore(editor, range[1], range[0]);
         editor.updateDotLine();
         editor.moveCaretToDotCol();
         if (editor.getDotLine() != editor.getMarkLine())
             editor.setUpdateFlag(REPAINT);
     }
 
-    /** The reader's form to select, or null where the mode has no reader or none fits. */
-    private static StructuralEditing.Selection expandReaderSelection(Buffer buffer, Position dot, Position mark) {
+    /**
+     * The next form to select: the reader's where it sees the text, else the bracket
+     * fallback's. Null when there is none, including when the reader declines.
+     */
+    private static Position[] nextSelection(Editor editor, Buffer buffer, Position dot, Position mark) {
         StructuralEditing backend = buffer.getMode().getStructuralEditing();
-        if (!backend.supports(StructuralEditing.Operation.CONTAINING_FORM))
+        if (backend.supports(StructuralEditing.Operation.CONTAINING_FORM)) {
+            try {
+                buffer.lockRead();
+            }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            try {
+                StructuralEditing.Selection form = backend.expandSelection(buffer, dot, mark);
+                return form == null ? null : new Position[] { form.begin(), form.end() };
+            }
+            catch (UnsupportedOperationException unsupported) {
+                // No reader view here: the brackets decide.
+            }
+            finally {
+                buffer.unlockRead();
+            }
+        }
+        return expandBracketSelection(editor, dot, mark);
+    }
+
+    /** The range as it is selected, whole lines where its form owns them; null when empty. */
+    private static Position[] asSelected(Buffer buffer, Position[] pair) {
+        if (pair == null || !pair[0].isBefore(pair[1]))
             return null;
-        try {
-            buffer.lockRead();
-        }
-        catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return null;
-        }
-        try {
-            return backend.expandSelection(buffer, dot, mark);
-        }
-        catch (UnsupportedOperationException unsupported) {
-            return null;
-        }
-        finally {
-            buffer.unlockRead();
-        }
+        Position[] lines = wholeLines(buffer, pair[0], pair[1]);
+        return lines != null ? lines : pair;
+    }
+
+    private static boolean contains(Position[] range, Position begin, Position end) {
+        return !begin.isBefore(range[0]) && !range[1].isBefore(end);
     }
 
     /**
@@ -150,15 +167,22 @@ public final class SexpCommands {
         }
         final Position start = mark.isBefore(dot) ? mark : dot;
         final Position end = mark.isBefore(dot) ? dot : mark;
-        // The innermost group: the nearest of the openers left unmatched before the selection.
-        java.util.List<Position> openers = new java.util.ArrayList<>();
-        for (char bracket : new char[] { '(', '[', '{' }) {
-            Position candidate = CaretCommands.findUnmatched(editor, start, bracket, false);
-            if (candidate != null)
-                openers.add(candidate);
-        }
-        openers.sort((a, b) -> a.isBefore(b) ? 1 : -1);
-        for (Position opener : openers) {
+        // The innermost group: the nearest of the openers left unmatched before the
+        // selection. One that does not reach past the selection gives way to the next
+        // opener of its kind further out.
+        final char[] brackets = { '(', '[', '{' };
+        final Position[] openers = new Position[brackets.length];
+        for (int i = 0; i < brackets.length; i++)
+            openers[i] = CaretCommands.findUnmatched(editor, start, brackets[i], false);
+        while (true) {
+            int nearest = -1;
+            for (int i = 0; i < openers.length; i++)
+                if (openers[i] != null && (nearest < 0 || openers[i].isAfter(openers[nearest])))
+                    nearest = i;
+            if (nearest < 0)
+                return null;
+            Position opener = openers[nearest];
+            openers[nearest] = CaretCommands.findUnmatched(editor, opener, brackets[nearest], false);
             Position closer = CaretCommands.findMatchInternal(editor, opener, 0);
             if (closer == null)
                 continue;
@@ -173,7 +197,6 @@ public final class SexpCommands {
             if (opener.isBefore(start) && after.isAfter(end))
                 return new Position[] { opener.copy(), after };
         }
-        return null;
     }
 
     /** The identifier at the caret, as the mode spells identifiers, or null. */
@@ -200,14 +223,32 @@ public final class SexpCommands {
             return null;
         if (!begin.getLine().substring(0, begin.getOffset()).trim().isEmpty())
             return null;
-        String after = end.getLine().substring(end.getOffset()).trim();
-        if (!after.isEmpty() && !after.startsWith(";"))
+        if (!onlyComments(buffer, end.getLine(), end.getOffset()))
             return null;
         Position first = new Position(begin.getLine(), 0);
         Position last = end.getNextLine() != null
                 ? new Position(end.getNextLine(), 0)
                 : new Position(end.getLine(), end.getLine().length());
         return new Position[] { first, last };
+    }
+
+    /** Whether the line holds only whitespace and comments from offset on, as the mode reads it. */
+    private static boolean onlyComments(Buffer buffer, Line line, int offset) {
+        final Mode mode = buffer.getMode();
+        char[] code = null;
+        for (int i = offset; i < line.length(); i++) {
+            if (Character.isWhitespace(line.charAt(i)))
+                continue;
+            if (code == null) {
+                buffer.refreshParse();
+                code = mode.getSyntaxIterator(null).hideSyntacticWhitespace(line);
+            }
+            // The mode hides strings as well as comments, and a string is code.
+            if (code[i] > ' ' || mode.isInQuote(buffer, new Position(line, i))
+                    || mode.isInQuote(buffer, new Position(line, i + 1)))
+                return false;
+        }
+        return true;
     }
 
     private static void move(Editor editor, StructuralEditing.Operation operation) {

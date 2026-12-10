@@ -181,7 +181,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
     public StructuralEditing.Selection expandSelection(Buffer buffer, Position dot, Position mark) {
         Reader reader = snapshot(buffer);
         if (reader == null)
-            return null;
+            throw new UnsupportedOperationException("No reader view of the buffer");
         int at = buffer.getAbsoluteOffset(dot);
         if (mark == null || mark.equals(dot)) {
             // First use: the form whose opener or prefix the caret is on, else the form
@@ -333,7 +333,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         }
         Change change = wrapPlan(reader, selection != null, forward,
                 words.any() ? words.tail() : forward, words.insert() && !words.tail() && end > start,
-                start, end, opener, closer);
+                words.insert(), start, end, opener, closer);
         if (!validChange(reader, change)) {
             editor.status("Wrapping requires complete forms or a selection within one literal");
             return;
@@ -342,7 +342,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
     }
 
     private Change wrapPlan(Reader reader, boolean selected, boolean forward, boolean caretAfterCloser,
-            boolean headSpace, int start, int end, char opener, char closer) {
+            boolean headSpace, boolean insert, int start, int end, char opener, char closer) {
         if (start >= end || reader.isDiscarded(start) || reader.isDiscarded(end - 1))
             return null;
         String source = reader.source();
@@ -368,9 +368,10 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         // and the caret sits between the opener and that space.
         String space = headSpace ? " " : "";
         int inside = start + left.length() + space.length(), outside = inside + text.length();
+        // insert readies the caret for typing, so the selection is consumed: only the caret remains.
         return new Change(start, end, left + space + text + right,
                 caretAfterCloser ? outside : start + left.length(),
-                !selected ? -1 : forward ? inside : outside);
+                !selected || insert ? -1 : forward ? inside : outside);
     }
 
     private static boolean completeSelection(Reader reader, int start, int end) {

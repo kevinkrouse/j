@@ -4,12 +4,14 @@ package org.armedbear.j.mode.clojure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Region;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The Phase 6 wrap arguments, drags, cursor insertion and expandSelection, in Clojure and EDN. */
 final class ClojureStructuralPhase6Test {
@@ -20,6 +22,14 @@ final class ClojureStructuralPhase6Test {
         EditorHarness h = EditorHarness.create(source)
                 .mode(edn ? EdnMode.create(90641) : ClojureMode.create(90642));
         h.cursor(line, at - source.lastIndexOf('\n', at - 1) - 1).editor().moveCaretToDotCol();
+        return h;
+    }
+
+    /** A one-line buffer with the caret at offset; for text whose own ^ is metadata. */
+    private static EditorHarness openAt(String source, int caret, boolean edn) {
+        EditorHarness h = EditorHarness.create(source)
+                .mode(edn ? EdnMode.create(90641) : ClojureMode.create(90642));
+        h.cursor(0, caret).editor().moveCaretToDotCol();
         return h;
     }
 
@@ -56,7 +66,9 @@ final class ClojureStructuralPhase6Test {
         "wrapParens form insert → (a ^#?(:clj b)) → (a ( #?(:clj b))) → 4",
         "wrapParens form insert → (a ^() c) → (a ( ()) c) → 4",
         "wrapParens form insert → (a :m ^(b c)) → (a :m ( (b c))) → 7",
-        "insertAtHead → (x #_^(a b) y) → (x #_( a b) y) → 6"
+        "insertAtHead → (x #_^(a b) y) → (x #_( a b) y) → 6",
+        "dragSexpForward → (^a@b) → (@b a) → 4",
+        "dragSexpBackward → (a^@b) → (@b a) → 1"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -230,6 +242,133 @@ final class ClojureStructuralPhase6Test {
             h.assertCursorAt(0, 3);
         } finally {
             h.close();
+        }
+    }
+
+    @Test
+    void insertAtHeadOnATopLevelMetadataMapEditsTheMap() throws Exception {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = openAt("^{:k 1} (a b)", 1, edn);
+            try {
+                h.editor().execute("insertAtHead", null);
+                h.assertText("^{ :k 1} (a b)\n");
+                h.assertCursorAt(0, 2);
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"(f ' #_x a b) → 7", "(f ^:k #_x (a) b) → 9"}, delimiter = '→', quoteCharacter = '%')
+    void anElementDragRefusesOnADiscardInsideAPrefixChain(String source, int caret) throws Exception {
+        for (String command : new String[] {"dragSexpForward", "dragSexpBackward"}) {
+            EditorHarness h = openAt(source, caret, false);
+            try {
+                h.editor().execute(command, null);
+                assertFalse(h.status().isEmpty(), "refusal must be reported");
+                h.assertText(source + "\n");
+                h.assertCursorAt(0, caret);
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anInsertWrapOfASelectionLeavesOnlyTheCaretToTypeAt(boolean backward) throws Exception {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = openAt("(a beta c)", backward ? 3 : 7, edn);
+            try {
+                h.editor().setMark(0, backward ? 7 : 3);
+                h.editor().execute("wrapParens", "insert");
+                h.assertText("(a ( beta) c)\n");
+                assertNull(h.editor().getMark());
+                h.keys("x");
+                h.assertText("(a (x beta) c)\n");
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void anInsertWrapChecksTheReplacementWithItsHeadSpace() throws Exception {
+        // ( a) would duplicate the first key, though (a) would not.
+        String source = "{\"( a)\" 1 \"a\" 2}";
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = openAt(source, 12, edn);
+            try {
+                h.editor().setMark(0, 11);
+                h.editor().execute("wrapParens", "insert");
+                assertFalse(h.status().isEmpty(), "refusal must be reported");
+                h.assertText(source + "\n");
+                assertEquals("a", Region.ofSelection(h.editor()).toString());
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void expandSelectionKeepsASelectionNoFormEncloses() {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = openAt("(a b) c", 1, edn);
+            try {
+                h.editor().setMark(0, 7);
+                h.editor().executeCommand("expandSelection");
+                assertEquals("No form to select", h.status());
+                assertEquals("a b) c", Region.ofSelection(h.editor()).toString());
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void expandSelectionTakesTheTopLevelAtomUnderTheCaret() {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = open("^alpha (x)", edn);
+            try {
+                h.editor().executeCommand("expandSelection");
+                assertEquals("alpha", Region.ofSelection(h.editor()).toString());
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void expandSelectionOnADiscardSelectsNothingRatherThanItsPrefix() {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = open("(a ^#_(b) c)", edn);
+            try {
+                h.editor().executeCommand("expandSelection");
+                assertEquals("No form to select", h.status());
+                assertNull(h.editor().getMark());
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+        "\\[ → [x (a b c)]", "\\] → [(a b c)x]", "\\e[ → (a [x b] c)", "\\e] → (a [bx] c)"
+    }, delimiter = '→')
+    void vimBracketWrapsTakeTheFormOrElementAndInsertAtTheirHeadOrTail(String keys, String expected) {
+        for (boolean edn : new boolean[] {false, true}) {
+            EditorHarness h = EditorHarness.create().mode(edn ? EdnMode.create(90649) : ClojureMode.create(90650))
+                    .vim().value("(a b c)");
+            try {
+                h.cursor(0, 3).keys(keys + "x<Esc>");
+                h.assertText(expected + "\n");
+                h.keys("u");
+                h.assertText("(a b c)\n");
+            } finally {
+                h.close();
+            }
         }
     }
 }

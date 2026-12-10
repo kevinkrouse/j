@@ -6,6 +6,7 @@ final class ClojureWrapping {
     /** A wrap's text, or why it is refused. */
     sealed interface Prepared permits Result, Refusal {}
 
+    /** The opener is text's first prefixLength characters; a head space, if any, follows it before the content. */
     record Result(String text, int prefixLength, int contentLength) implements Prepared {}
 
     record Refusal(String reason) implements Prepared {}
@@ -19,8 +20,11 @@ final class ClojureWrapping {
      * The wrap of begin..end in opener and closer. allowOddMap accepts a new
      * map with an odd number of forms, as when the caret is left in it to
      * type the missing key or value; nothing else may become invalid.
+     * headSpace puts a space after the opener; the result's text includes it,
+     * so every check sees the replacement as it will be.
      */
-    static Prepared prepare(ClojureIndex index, int begin, int end, char opener, char closer, boolean allowOddMap) {
+    static Prepared prepare(ClojureIndex index, int begin, int end, char opener, char closer, boolean allowOddMap,
+            boolean headSpace) {
         if (begin < 0 || begin >= end || end > index.length())
             return NOT_A_BOUNDARY;
         ClojureToken first = index.tokenAt(begin), last = index.tokenAt(end - 1);
@@ -28,7 +32,7 @@ final class ClojureWrapping {
             return NOT_A_BOUNDARY;
         boolean same = first.start() == last.start() && first.end() == last.end();
         if (same && first.role() == ClojureTokenRole.COMMENT && begin >= commentBody(index, first)) {
-            Result result = literal(index.source().text(begin, end), opener, closer);
+            Result result = spaced(literal(index.source().text(begin, end), opener, closer), headSpace);
             return sameLiteralExtent(index, first, begin, end, result) ? result : NOT_A_BOUNDARY;
         }
         if (same && first.role() == ClojureTokenRole.STRING
@@ -36,9 +40,9 @@ final class ClojureWrapping {
             if (first.isInvalid() || first.isProvisional() || !ClojureStrings.escapeBoundaries(first, begin, end))
                 return NOT_A_BOUNDARY;
             String selected = index.source().text(begin, end);
-            Result result = opener == '"' && closer == '"'
+            Result result = spaced(opener == '"' && closer == '"'
                     ? new Result("\\\"" + selected + "\\\"", 2, selected.length())
-                    : literal(selected, opener, closer);
+                    : literal(selected, opener, closer), headSpace);
             if (!sameLiteralExtent(index, first, begin, end, result))
                 return NOT_A_BOUNDARY;
             // The wrapped string is a new value: an enclosing map or set can gain a duplicate.
@@ -93,6 +97,7 @@ final class ClojureWrapping {
         } else {
             result = literal(selected, opener, closer);
         }
+        result = spaced(result, headSpace);
         // A splice branch list is valid only inside a collection, so parse it in its enclosing one.
         ClojureForm scope = parent;
         for (ClojureToken prefix : parent.prefixes())
@@ -296,6 +301,14 @@ final class ClojureWrapping {
     private static Result literal(String selected, char opener, char closer) {
         return new Result(new StringBuilder(selected.length() + 2).append(opener).append(selected).append(closer).toString(),
                 1, selected.length());
+    }
+
+    private static Result spaced(Result result, boolean headSpace) {
+        if (!headSpace)
+            return result;
+        String text = result.text();
+        return new Result(text.substring(0, result.prefixLength()) + " " + text.substring(result.prefixLength()),
+                result.prefixLength(), result.contentLength());
     }
 
     private static boolean boundary(ClojureIndex index, int offset) {

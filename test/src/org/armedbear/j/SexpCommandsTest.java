@@ -115,6 +115,56 @@ public class SexpCommandsTest {
                 "\n    {\n        int x = 1;\n    }\n", "{\n    {\n        int x = 1;\n    }\n}");
     }
 
+    /** The selection after uses of expandSelection in Java, from the caret at line and offset. */
+    private static String javaSelectionAfter(String text, int line, int offset, int uses) {
+        EditorHarness h = EditorHarness.create(text).mode(JavaMode.getMode()).cursor(line, offset);
+        try {
+            h.buffer().getFormatter().parseBuffer();
+            for (int i = 0; i < uses; i++)
+                h.editor().executeCommand("expandSelection");
+            return Region.ofSelection(h.editor()).toString();
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void javaGroupOwnsItsLinesWhenOnlyACommentFollowsIt() {
+        // In Java a ; is code, and // starts a comment.
+        assertEquals("{\n    1, 2\n   }",
+                javaSelectionAfter("int[] xs =\n   {\n    1, 2\n   }; consume(xs);\nnext();", 2, 4, 3));
+        assertEquals("   {\n    1, 2\n   } // ok\n",
+                javaSelectionAfter("g(\n   {\n    1, 2\n   } // ok\n);", 2, 4, 3));
+    }
+
+    @Test
+    void javaExpandSelectionGrowsFromAOneCharacterVisualSelection() {
+        EditorHarness h = EditorHarness.create("f(a + x);").mode(JavaMode.getMode()).vim();
+        try {
+            h.buffer().getFormatter().parseBuffer();
+            h.cursor(0, 6).keys("v");
+            h.editor().executeCommand("expandSelection");
+            assertEquals("a + x", Region.ofSelection(h.editor()).toString());
+            h.editor().executeCommand("expandSelection");
+            assertEquals("(a + x)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void javaExpandSelectionLooksPastAnInnerGroupThatEndsInsideTheSelection() {
+        EditorHarness h = EditorHarness.create("f((x) + y);").mode(JavaMode.getMode()).cursor(0, 8);
+        try {
+            h.buffer().getFormatter().parseBuffer();
+            h.editor().setMark(0, 3);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("(x) + y", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
     @Test
     void unsupportedModeDoesNotBorrowCommonLispOrDestroySelection() {
         EditorHarness h = EditorHarness.create("(alpha) tail").mode(PlainTextMode.getMode()).cursor(0, 2);

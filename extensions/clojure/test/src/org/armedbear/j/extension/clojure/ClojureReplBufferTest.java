@@ -522,6 +522,28 @@ public class ClojureReplBufferTest {
     }
 
     @Test
+    void expandSelectionOnTheTranscriptGrowsThroughItsBrackets() {
+        ClojureReplBuffer repl = newRepl();
+        EditorHarness h = EditorHarness.create();
+        try {
+            h.showBuffer(repl);
+            repl.showPrompt("user");
+            repl.transcriptWrite("{:a [1 2]}\n");
+            Editor editor = h.editor();
+            // Printed data has no reader view: the word, then each bracket's contents and group.
+            editor.setDot(repl.getFirstLine(), 5);
+            for (String expected : new String[] {"1", "1 2", "[1 2]", ":a [1 2]", "{:a [1 2]}"}) {
+                editor.executeCommand("expandSelection");
+                assertEquals(expected, org.armedbear.j.Region.ofSelection(editor).toString());
+            }
+            assertEquals("{:a [1 2]}\nuser=> ", text(repl), "the transcript is unchanged");
+        } finally {
+            h.close();
+            repl.dispose();
+        }
+    }
+
+    @Test
     void forceDeleteAcrossTranscriptBoundaryRefused() {
         ClojureReplBuffer repl = newRepl();
         EditorHarness h = EditorHarness.create();

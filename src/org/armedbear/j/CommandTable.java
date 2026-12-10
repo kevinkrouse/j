@@ -542,18 +542,18 @@ public class CommandTable {
             add("slurpBackward", SexpCommands::slurpBackward);
             add("barfForward", SexpCommands::barfForward);
             add("barfBackward", SexpCommands::barfBackward);
-            add("raiseSexp", SexpCommands::raiseSexp, (e, s) -> SexpCommands.raiseSexp(s));
+            add("raiseSexp", SexpCommands::raiseSexp, (e, s) -> SexpCommands.raiseSexp(e, s));
             add("spliceSexp", SexpCommands::spliceSexp);
             add("spliceKillingForward", SexpCommands::spliceKillingForward);
             add("spliceKillingBackward", SexpCommands::spliceKillingBackward);
             add("splitSexp", SexpCommands::splitSexp);
             add("joinSexp", SexpCommands::joinSexp);
-            add("wrapParens", SexpCommands::wrapParens, (e, s) -> SexpCommands.wrapParens(s));
-            add("wrapBrackets", SexpCommands::wrapBrackets, (e, s) -> SexpCommands.wrapBrackets(s));
-            add("wrapBraces", SexpCommands::wrapBraces, (e, s) -> SexpCommands.wrapBraces(s));
+            add("wrapParens", SexpCommands::wrapParens, (e, s) -> SexpCommands.wrapParens(e, s));
+            add("wrapBrackets", SexpCommands::wrapBrackets, (e, s) -> SexpCommands.wrapBrackets(e, s));
+            add("wrapBraces", SexpCommands::wrapBraces, (e, s) -> SexpCommands.wrapBraces(e, s));
             add("wrapQuotes", SexpCommands::wrapQuotes);
-            add("dragSexpForward", SexpCommands::dragSexpForward, (e, s) -> SexpCommands.dragSexpForward(s));
-            add("dragSexpBackward", SexpCommands::dragSexpBackward, (e, s) -> SexpCommands.dragSexpBackward(s));
+            add("dragSexpForward", SexpCommands::dragSexpForward, (e, s) -> SexpCommands.dragSexpForward(e, s));
+            add("dragSexpBackward", SexpCommands::dragSexpBackward, (e, s) -> SexpCommands.dragSexpBackward(e, s));
             add("insertAtHead", SexpCommands::insertAtHead);
             add("insertAtTail", SexpCommands::insertAtTail);
             add("expandSelection", SexpCommands::expandSelection);
@@ -668,7 +668,7 @@ public class CommandTable {
             add("imageZoomIn", e -> ImageMode.imageZoomIn());
             add("imageZoomOut", e -> ImageMode.imageZoomOut());
             add("incrementNumber", e -> NumberCommands.incrementNumber(), (e, s) -> NumberCommands.incrementNumber(s));
-            add("insertRegister", Finders::insertRegister, (e, s) -> Registers.insertRegister(s));
+            add("insertRegister", Finders::insertRegister, (e, s) -> Registers.insertRegister(s, e));
             add("jdkHelp", e -> JDKHelp.jdkHelp(), (e, s) -> JDKHelp.jdkHelp(s));
             add("jumps", Finders::jumps);
             add("jumpBack", e -> JumpList.jumpBack());
@@ -830,7 +830,7 @@ public class CommandTable {
 
             // Abbreviations.
             abbreviation("sr", e -> Registers.saveToRegister(), (e, s) -> Registers.saveToRegister(s));
-            abbreviation("ir", Finders::insertRegister, (e, s) -> Registers.insertRegister(s));
+            abbreviation("ir", Finders::insertRegister, (e, s) -> Registers.insertRegister(s, e));
             abbreviation("lr", e -> Registers.listRegisters());
             abbreviation("hs", e -> LispMode.hyperspec(), (e, s) -> LispMode.hyperspec(s));
             abbreviation("clhs", e -> LispMode.hyperspec(), (e, s) -> LispMode.hyperspec(s));

@@ -103,7 +103,8 @@ final class DelimitedSexpTransform {
             return null;
         List<? extends Datum> siblings = context == null ? reader.roots() : context.form().children();
         Datum moved = current(reader, at);
-        return swap(reader, siblings, moved, siblings.indexOf(moved), forward);
+        // No datum at the caret: no element to drag, not a search for one.
+        return moved == null ? null : swap(reader, siblings, moved, siblings.indexOf(moved), forward);
     }
 
     /**
@@ -122,12 +123,15 @@ final class DelimitedSexpTransform {
         Datum first = forward ? moved : sibling, second = forward ? sibling : moved;
         String gap = s.substring(first.end(), second.start());
         String left = separator(s, first.start() - 1, second.start());
+        // The swap puts the elements' inner edges together: where the gap was empty, the
+        // boundary must separate them so they do not lex as one token.
+        String middle = gap.isEmpty() ? separator(s, second.end() - 1, first.start()) : gap;
         String right = separator(s, first.end() - 1, second.end());
-        String text = left + s.substring(second.start(), second.end()) + gap
+        String text = left + s.substring(second.start(), second.end()) + middle
                 + s.substring(first.start(), first.end()) + right;
         // The caret follows the moved text: at its head, after the sibling and the gap
         // when it moved forward, just after the left separator when it moved back.
-        int caret = forward ? first.start() + left.length() + (second.end() - second.start()) + gap.length()
+        int caret = forward ? first.start() + left.length() + (second.end() - second.start()) + middle.length()
                 : first.start() + left.length();
         return new Change(first.start(), second.end(), text, caret);
     }

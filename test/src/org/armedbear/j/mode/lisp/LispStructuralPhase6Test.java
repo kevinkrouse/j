@@ -4,12 +4,14 @@ package org.armedbear.j.mode.lisp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.Region;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The Phase 6 wrap arguments, drags, cursor insertion and expandSelection, in Lisp. */
 final class LispStructuralPhase6Test {
@@ -40,7 +42,9 @@ final class LispStructuralPhase6Test {
         "dragSexpForward → (x ^'(a b) (c d)) → (x (c d) '(a b)) → 9",
         "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6",
         "dragSexpBackward → (a b) ^(c d) → (c d) (a b) → 0",
-        "dragSexpForward form → (^a b) (c d) → (c d) (a b) → 6"
+        "dragSexpForward form → (^a b) (c d) → (c d) (a b) → 6",
+        "dragSexpForward → (^a'b) → ('b a) → 4",
+        "dragSexpBackward → (a^'b) → ('b a) → 1"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
             throws Exception {
@@ -62,7 +66,8 @@ final class LispStructuralPhase6Test {
     @CsvSource(value = {
         "dragSexpForward → (1 2 ^3)", "dragSexpBackward → (^1 2 3)",
         "dragSexpForward form → (1 (2 3)^)", "dragSexpBackward form → (^1 (2 3))",
-        "wrapParens form → ^a b", "dragSexpForward → (^)", "dragSexpForward → (a) ^(b)"
+        "wrapParens form → ^a b", "dragSexpForward → (^)", "dragSexpForward → (a) ^(b)",
+        "dragSexpBackward → %(a)  ^%", "dragSexpForward → %(a)  ^%", "dragSexpBackward → ^"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixRefusalsLeaveTextAndCaretAlone(String command, String marked) throws Exception {
         EditorHarness h = lisp(marked);
@@ -146,6 +151,35 @@ final class LispStructuralPhase6Test {
             assertEquals("(inner a\n   b)", Region.ofSelection(h.editor()).toString());
             h.editor().executeCommand("expandSelection");
             assertEquals("(outer\n  (inner a\n   b)) ; keep\n", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anInsertWrapOfASelectionLeavesOnlyTheCaretToTypeAt(boolean backward) throws Exception {
+        EditorHarness h = lisp(backward ? "(a ^beta c)" : "(a beta^ c)");
+        try {
+            h.editor().setMark(0, backward ? 7 : 3);
+            h.editor().execute("wrapParens", "insert");
+            h.assertText("(a ( beta) c)\n");
+            assertNull(h.editor().getMark());
+            h.keys("x");
+            h.assertText("(a (x beta) c)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void expandSelectionKeepsASelectionNoFormEncloses() {
+        EditorHarness h = lisp("(^a b) c");
+        try {
+            h.editor().setMark(0, 7);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("No form to select", h.status());
+            assertEquals("a b) c", Region.ofSelection(h.editor()).toString());
         } finally {
             h.close();
         }
