@@ -1,10 +1,9 @@
 # Clojure mode: plan
 
-A Clojure language mode for j, as an extension: `extensions/clojure/`,
-following the scheme extension's shape for the mode and the abcl extension's
-shape for the runtime client. Lisp's editing machinery stays in core where it
-belongs; everything Clojure-specific lives in the extension, and the nREPL
-client is the piece j does not have and everything else hangs off.
+The Clojure mode lives in `extensions/clojure/`. It follows the Scheme
+extension for editing and the ABCL extension for the runtime client.
+Lisp editing stays in core; all Clojure-specific code stays in the
+extension. The runtime features need a client j doesn't yet have: nREPL.
 
 **Electric pairs** (`ELECTRIC-PAIRS.md`) provide typed-delimiter behavior
 in core. Reader-based structural commands enforce their own invariants
@@ -12,10 +11,9 @@ and can proceed independently. See Phase 0 and the dependency table.
 
 ## Phase progress
 
-Delivery follows this table rather than the original phase numbers. A
-phase is complete only when its acceptance checks and two independent,
-antagonistic code reviews have finished. Fix P1/P2 findings before closing
-the phase; record and report remaining P3 findings explicitly.
+Follow the order in the table. Before closing a phase, finish its acceptance
+checks and two independent reviews that look for defects. Fix P1 and P2
+findings; record and report any remaining P3s.
 
 Across all slices, comments are part of acceptance: keep only concise comments
 that explain a non-obvious reason, invariant or tradeoff. Remove comments that
@@ -96,17 +94,17 @@ merely narrate the code, restate names or duplicate nearby documentation.
     lines of multi-line strings (Lisp has no preserve scope; predates the
     phase); `foldAll` on `^{:doc …}` then `(defn …)` shows only the
     metadata line.
-  - Third independent review over the whole phase. GPT-6.2 Astra started the
-    review; Claude Opus finished after the runtime fell back on a Codex
-    usage limit. Fixes: `569dd72` (Vim), `3ecdc97` (structural edits),
-    `e8f18ef` (ClojureScript runtime), and `638f650` (indentation).
-    Text objects no longer take an unrelated newline after `$` or overflow
-    on large counts. Structural drags preserve token boundaries beside
-    discards, comments and escaped delimiters; non-insert wraps retain their
-    selections, and expanding a selection considers a form at its start.
-    Vim quote prefixes agree on non-character keys. Shadow-cljs replies
-    with stderr but no value are errors; queued `.cljc` requests do not go
-    out on a route the buffer has left.
+  - Third independent review of the whole phase. Claude Opus finished the
+    review after GPT-6.2 Astra reached its Codex usage limit. Fixes:
+    `569dd72` (Vim), `3ecdc97` (structural edits), `e8f18ef` (ClojureScript
+    runtime), and `638f650` (indentation). Vim text objects leave the next
+    newline alone after `$` and handle large counts without overflowing.
+    Drags keep tokens separate beside discards, comments and escaped
+    delimiters. Wraps without insert mode keep the selection, and selection
+    expansion checks for a form at its start. Vim quote prefixes handle
+    non-character keys the same way. Shadow-cljs reports an error if a reply
+    has stderr and no value. j drops queued `.cljc` requests if the buffer
+    has switched dialects.
   - The indent preferences now apply in Java, Lisp files, Clojure files and
     REPL input, EDN and Scheme. The Lisp shell lacks cross-line lexical
     contexts, and Python does not recognize nested quotes in modern
@@ -126,14 +124,13 @@ merely narrate the code, restate names or duplicate nearby documentation.
     `#_x` reads as having odd entries, so structural queries refuse inside
     it; changing `foldCommentForms` does not re-fold open buffers.
 
-- **5a — accepted:** both independent reviews are complete. Repaired
-  Java snapshot scanning so unfinished ordinary quotes reset at the next
-  line, while block comments/text blocks retain their state. Repaired
-  lost text-cache invalidation with revision-tagged cached snapshots.
-  The Java completion and concurrent text-cache regression tests cover
-  both findings; the later complete core run passed 3,317/3,317.
-  Actual-editor smoke showed `return` for `ret` with Ctrl-Space; Tab
-  accepted it and undo restored `ret`.
+- **5a (accepted):** both independent reviews are complete. The Java
+  snapshot scanner now resets unfinished ordinary quotes at the next line
+  but carries block comments and text blocks across lines. Revision tags
+  on cached snapshots fix missed text-cache invalidations. The Java
+  completion and concurrent text-cache tests cover both findings; the
+  later full core run passed 3,317/3,317. In the editor, Ctrl-Space
+  offered `return` for `ret`; Tab accepted it and undo restored `ret`.
 - **Phase 1, slice 1** (tolerant reader and core prerequisites). Numeric,
   escape and metadata rules are checked against Clojure 1.12.5's reader.
   - Round 1: `formAt` scanned siblings linearly against its contract;
@@ -252,11 +249,11 @@ merely narrate the code, restate names or duplicate nearby documentation.
     is enabled, splitting a line can briefly reuse stale preceding-line
     highlighting until idle parsing. Invalid reader prefixes retain the
     prefix face; reader diagnostics remain in the index.
-  - Round 3 (two fresh reviewers): both verdicts correct, no P1/P2.
-    Isolated accepted-tree retest: 3,317 core and 370 extension tests passed.
-    A real compare-buffer API
-    smoke observed STRING context and string faces on multiline docstring
-    and regex continuations on both sides, with literal parentheses masked.
+  - Round 3: both fresh reviewers accepted the changes with no P1/P2
+    findings. An isolated retest of the accepted tree passed 3,317 core
+    and 370 extension tests. On both sides of a real compare buffer, the
+    API check found STRING context and string faces on continuation lines
+    of multiline docstrings and regexes. Literal parentheses were masked.
   - Accepted P3: a Clojure formatter installed in a Web-mode source view
     does not carry multiline state. Slice 3 now guards metadata's ownership
     check and dirty-flag update with the formatter commit mutex.
@@ -345,8 +342,8 @@ merely narrate the code, restate names or duplicate nearby documentation.
     body, refer-all/test-form and directory-query API smokes also pass.
     Native Tab gives two spaces in the `.cljs` test body and four in the nested
     refer-all test body; both screenshots are visually checked.
-  - The fresh core and language follow-up reviewers both report correct,
-    with zero unresolved P1/P2. The combined-refer P3 is recorded above.
+  - Both new follow-up reviewers (core and language) accepted the changes
+    with no unresolved P1/P2 findings. The combined-refer P3 remains.
     Removed the flagged redundant sidebar-test comment and implied inequality
     assertion; the two exact-label assertions remain. All 658 affected checks
     pass again after that cleanup.
@@ -847,14 +844,14 @@ merely narrate the code, restate names or duplicate nearby documentation.
     also found the out-of-project directory association (spec 2140) was
     not implemented despite this slice's "associations" claim; the repair
     added `ClojureAssociations` and the connect-time directory prompt.
-  - Round 1 (two independent reviewers): two P1s and seven P2s. The
-    console lifecycle was broken — disposed consoles stayed in the buffer
-    list and a console on screen crashed the next repaint with a null
-    formatter, and once core killed a console the show commands failed for
-    the rest of the connection. Repaired with core's `FindInFiles`
-    pattern: `relink()` before show, `kill()` on live teardown. The
-    messages cursor could move backwards when the pump thread and a show
-    raced; `pumpMessages` is now `synchronized(connection)` and drains
+  - Round 1 (two independent reviewers): two P1s and seven P2s. Disposed
+    consoles stayed in the buffer list. If one was on screen, its null
+    formatter crashed the next repaint. Once core killed a console, the
+    show commands stopped working for the rest of the connection. The fix
+    follows core's `FindInFiles` pattern: `relink()` before show, `kill()`
+    on live teardown. The messages cursor could move backwards when the
+    pump thread raced with a show command; `pumpMessages` is now
+    `synchronized(connection)` and drains
     `dropped`/`hasMore`. `NreplClient.connect` returned the map value
     after the put (a racing disconnect returned null) and raced `close()`
     (a session leaked); all three methods are now `synchronized` and
@@ -885,13 +882,13 @@ merely narrate the code, restate names or duplicate nearby documentation.
     gross regressions (null handle, never-closed session) rather than
     deterministically catching the race.
   - Post-commit four-reviewer pass over `0bbad6073`: one P2 and several
-    P3s. The P2 was real — the coalescer's pending queue was bounded by
-    chunk count, not total characters, and session output bypasses the
-    journal, so a flood of large frames could queue gigabytes while the
-    EDT lagged (the earlier "journal cap bounds the steady state" claim
-    was wrong for the output console). Fixed: the coalescer now caps
-    pending characters as well as chunks, and `deliver` trims mid-batch
-    once the batch alone has added a full window. P3 repairs: a directory
+    P3s. The coalescer limited the number of pending chunks but not their
+    total size. Session output bypasses the journal, so large frames could
+    queue gigabytes while the EDT lagged. The earlier claim that the
+    "journal cap bounds the steady state" did not hold for the output
+    console. The coalescer now caps pending characters as well as chunks.
+    Once a batch has added a full window, `deliver` trims the output
+    without waiting for the batch to finish. P3 repairs: a directory
     buffer now keys from the directory itself (a marker in that directory
     is found); tooling-session events no longer print in the user's
     output console; the drop marker no longer glues onto a partial line
@@ -933,14 +930,13 @@ merely narrate the code, restate names or duplicate nearby documentation.
     interrupted without disconnecting. GUI drives in both standard and Vim
     input modes exercised repeated raw reads, blank input and Ctrl-D EOF;
     a Vim drive also replayed code-mode Ctrl-D at a raw-input prompt.
-    The phase-level gate found this overstated: the indentation matrix
-    (region indent, Vim `o`, `useTabs`, long prompts) and the history
-    matrix (multiline string entries, prompt-width changes, exact
-    resubmission) were untested, the Vim raw-read drive had no committed
-    script, and region indent / Vim `o` / newline-and-indent were in fact
-    no-ops in the REPL. The repair implemented the real indentation scope
-    in `ClojureReplMode.prepareIndentation`, added the REPL menu Newline
-    item, and added `ClojureReplIndentTest`, `ClojureReplEnterTest`,
+    Phase review found gaps in that verification. No tests covered region
+    indent, Vim `o`, `useTabs` or long prompts, or history with multiline
+    strings, prompt-width changes and exact resubmission. The Vim raw-read
+    drive had no committed script. Region indent, Vim `o` and
+    newline-and-indent did nothing in the REPL. The fix implemented the
+    indentation scope in `ClojureReplMode.prepareIndentation` and added the
+    Newline item to the REPL menu. `ClojureReplIndentTest`, `ClojureReplEnterTest`,
     `ClojureReplHistoryTest`, `ClojureReplUndoRebaseTest` and
     `ClojureReplFlagTest` covering those matrices plus undo rebasing per
     record kind and physical-flag survival.
@@ -970,11 +966,11 @@ merely narrate the code, restate names or duplicate nearby documentation.
     `(read-line)` form opening the raw prompt from a source command, and
     profile persistence across reconnects. Slice 4 is accepted; Phase 3
     remains open pending phase-level acceptance.
-- **Phase 3 — accepted:** the phase-level two-review gate over the whole
-  nREPL client and REPL buffer.
-  - The gate pair audited the spec's requirement lists and Tests paragraph
-    against the code and test tree. Both reviewers requested changes: ten
-    P2 gaps, none recorded as accepted P3s or deferred anywhere.
+- **Phase 3 (accepted):** two reviewers checked the whole nREPL client
+  and REPL buffer.
+  - Both compared the spec's requirement lists and Tests paragraph with
+    the implementation and tests. They requested changes for ten P2 gaps;
+    none had been accepted as a P3 or deferred.
   - Implementation repairs: `ClojureAssociations` plus the connect-time
     directory prompt implement the out-of-project association (spec 2140),
     with nearest-marker-or-association precedence and canonical-path
@@ -1346,10 +1342,10 @@ After each numbered slice, run three sequential antagonistic review rounds,
 with two independent reviewers in each round, before starting the next slice.
 Fix every P1/P2 finding, rerun behavioral checks and record accepted P3s.
 P1/P2 repairs after the last round require another independent review pair.
-These slice gates supplement rather than replace the phase-level two-review gate.
-Commit each accepted slice after its verification and review gates, before
-starting the next. Use a one-line summary and a four-to-five-sentence
-explanatory paragraph, without a `Co-Authored-By` trailer.
+The phase still needs its own two reviews. Once a slice passes its checks
+and reviews, commit it before starting the next. Use a one-line summary
+and a four-to-five-sentence explanatory paragraph, without a
+`Co-Authored-By` trailer.
 
 Do not advertise Phase 1 as delivered merely because its reader or initial
 syntax slice is available. Its pair table stays empty until Phase 1p.
@@ -1504,14 +1500,13 @@ from Emacs's own syntax table, paredit on top. `cider-mode` is a minor mode
 bound to it that talks nREPL: eval of form/region/file, completion, eldoc
 (arglist and doc in the echo area), go to definition, macroexpansion,
 testing, debugging (`#break` instrumentation), inspector, stacktrace
-analysis, hot reload (`tools.namespace` via `cider/refresh`). The split is
-the important design fact: the *mode* needs no runtime, and the *client*
-needs no mode. CIDER's features are only as good as the cider-nrepl
-middleware the user runs in their project. Bare nREPL includes `eval`,
-`load-file`, `stdin` and `interrupt`, and modern versions also supply
-`completions` and `lookup` (since 0.8). Discover the actual capabilities
-with `describe`; use those core operations where available and degrade
-individual missing features rather than requiring cider-nrepl wholesale.
+analysis, hot reload (`tools.namespace` via `cider/refresh`). The mode
+needs no runtime, and the client works without the mode. Available CIDER
+features depend on the project's cider-nrepl middleware. Bare nREPL
+includes `eval`, `load-file`, `stdin` and `interrupt`. Since 0.8 it also
+supplies `completions` and `lookup`. Use `describe` to discover which
+operations are available. Disable only features whose operations are
+missing; don't require cider-nrepl for operations the server already has.
 
 **nvim: conjure + vim-sexp / nvim-paredit + tree-sitter.** Conjure is the
 client: evaluate form/selection/file under a localleader prefix, results in
@@ -1525,35 +1520,33 @@ slurp, barf, raise, splice, split, wrap, structural backspace). Tree-sitter
 gives them a real parse tree; j has no tree-sitter, so this extension's
 source-span reader supplies structural information shared with its formatter.
 
-**IntelliJ: Cursive.** The IDE end of the spectrum: structural editing on
-its own PSI parse, rainbow parens, nREPL REPL with CLJ/CLJS sessions, a
-real debugger (JDI breakpoints, not reader-tag instrumentation), refac-
-toring, test runner. Most of it is out of scope for j; what's worth
-copying is the structural-editing command set and the REPL buffer's
-behavior (namespace tracking, `alt+enter`-style quick actions later).
+**IntelliJ: Cursive.** Cursive uses its own PSI parse for structural
+editing. It has rainbow parens, an nREPL REPL with CLJ/CLJS sessions,
+JDI breakpoints instead of reader-tag instrumentation, refactoring and
+a test runner. Most of that is out of scope for j. Copy the structural
+editing commands and the REPL's namespace tracking; consider
+`alt+enter`-style quick actions later.
 
-**VS Code: Calva.** CIDER distilled: Paredit, inline evaluation results,
-jack-in (launch the project's REPL for you), formatting via `zprint`,
-clojure-lsp for completion and navigation. Calva's jack-in is the model
-for "start the REPL from the editor" rather than requiring one already
-running.
+**VS Code: Calva.** Calva packages CIDER-style tooling with Paredit,
+inline evaluation results, `zprint` formatting and clojure-lsp completion
+and navigation. Its jack-in command starts the project's REPL from the
+editor, the model for j when no REPL is running.
 
 **parinfer.** Not a mode, a transformation: two pure functions over the
 buffer text. *Indent mode* takes indentation as authoritative and fixes
 the parens to match it; *paren mode* takes the parens as authoritative and
 fixes the indentation. Typing a close paren in indent mode closes the
-innermost open form at the caret's column. It makes balanced parens
-effortless without paredit's keybindings, at the cost of the user not
-fully controlling both columns. parinfer-rust is the maintained
-implementation, shipped as a native library with bindings for vim/emacs/
-sublime. It is deliberately *not* in the plan's core phases: it fights
-`newlineAndIndent` and the formatter's own state, and it only pays off
-once the mode's own editing is solid. Listed as a possible later layer.
+innermost open form at the caret's column. This keeps parens balanced
+without paredit's keybindings, though the user gives up some control
+over columns. The maintained implementation, parinfer-rust, ships as a
+native library with Vim, Emacs and Sublime bindings. Parinfer conflicts
+with `newlineAndIndent` and the formatter's state. Leave it out of the
+core phases and reconsider it once ordinary editing is stable.
 
 ## What j has today
 
-Core already carries a complete Common Lisp mode and an extension SPI that
-was built with exactly this in mind.
+Core already has a complete Common Lisp mode and an extension SPI
+designed for language clients like this one.
 
 - **`LispMode`** (`src/org/armedbear/j/mode/lisp/LispMode.java`):
   hand-written char-state highlighting (`LispFormatter`, no regex),
@@ -1602,14 +1595,13 @@ was built with exactly this in mind.
   go through `EditCommands.insertNormalChar`, so one hook under it
   covers both, as `ELECTRIC-PAIRS.md` assumes.
 
-Three gaps worth naming before the phases:
+Three gaps remain:
 
 1. **Finish typed-pair integration.** Accept the core behavior from
    `ELECTRIC-PAIRS.md` and test Clojure's character-literal exceptions.
    Structural commands remain independently implementable.
-2. **No nREPL client anywhere.** The `LanguageClient` SPI has one
-   implementation (embedded ABCL) and it is in-process, not socket, not
-   bencode.
+2. **nREPL client.** The only `LanguageClient` implementation, embedded
+   ABCL, runs in-process. j has no client for bencode over a socket.
 3. **Clojure completion integration.** The shared Phase 5a surface and
    initial Java provider now exist. Clojure candidates still need the
    reader, connection and namespace context from Phases 1, 3 and 4a.
@@ -1839,9 +1831,8 @@ The token decisions where Clojure's reader differs from CL's:
     `def`, `defonce`, `defn`, `defn-`, `defmacro`, `definline`,
     `defmulti`, `defprotocol`, `definterface`,
     `defrecord`, `deftype`, `defstruct`, `deftest`, `deftest-`,
-    `defproject`. Curated keeps the face honest: `def` and `defn` light
-    up, a random `deffoo` that isn't a known definer doesn't get a
-    false definition face.
+    `defproject`. Names defined with `def` and `defn` get the definition
+    face; names following an unknown `deffoo` do not.
   - `defmethod` has the shape `(defmethod multifn dispatch-value ... )`:
     the second element references the multimethod, and the third is
     the dispatch value. Give the multimethod reference its ordinary
@@ -2593,11 +2584,12 @@ here, only that the Clojure pair set is what the mode declares and that
 
 ### Phase 3: the nREPL client
 
-The core of the whole thing, and the piece with the most research behind
-it. nREPL is bencoded maps over a TCP socket; the client lifecycle per
-the spec: `clone` → session id, `describe` → capability map, then `eval`
-with `:session`, responses streamed (`out`, `value`, `err`, `status
-done`). Best practices the spec insists on, all adopted:
+The runtime features depend on the nREPL client, which took more research
+than any other part of the plan. nREPL sends bencoded maps over TCP. The
+client uses `clone` to get a session ID and `describe` to get the server's
+capabilities. It sends `eval` with `:session` and receives a stream of
+responses (`out`, `value`, `err`, `status
+done`). The client follows these protocol rules:
 
 - **Two sessions per project**: a *user session* for interactive eval
   (`*1`/`*e` accumulate) and a *tooling session* for completion/info so
@@ -2697,7 +2689,7 @@ socket cleanup and the termination observer. Message and termination
 observers run serially on connection workers and must return promptly;
 Swing consumers enqueue work on the EDT.
 
-`NreplSession.ready()` additionally requires separate user/tooling clones
+`NreplSession.ready()` also requires separate user/tooling clones
 and their capabilities. Namespace state comes only from server metadata;
 internal clone/describe replies do not become user completion events.
 `Bencode` owns framing and `NreplJournal` owns bounded diagnostics/output;
@@ -3404,13 +3396,13 @@ fake-server success is not evidence of these server semantics.
 
 ### Phase 5b: Clojure completion, eldoc, navigation
 
-The features that make the REPL interactive *from the buffer*. Phase 5a
-delivers the shared completion infrastructure first. This Clojure integration
-depends on Phase 4's buffer-namespace resolution and explicit initialization
-action as well as Phase 3's connection and capability support; it does not
-wait for jack-in, reload or the test runner. Completion/info/eldoc requests
-use the captured buffer namespace on the tooling session, not its last
-bootstrap namespace or whichever REPL prompt happens to be visible.
+Completion, eldoc and navigation use the REPL from a source buffer.
+They need Phase 5a's shared completion support, Phase 3's connection
+and capability discovery, and Phase 4's buffer-namespace lookup and
+explicit initialization. Jack-in, reload and the test runner can wait.
+Completion/info/eldoc requests run on the tooling session in the
+captured buffer namespace, regardless of its last bootstrap namespace
+or the visible REPL prompt.
 
 **Read-only tooling never initializes project code.** Caret movement,
 completion, eldoc, hover, doc and definition lookup may query an existing
@@ -3747,13 +3739,12 @@ are available. Phase 1 ships an empty pair table and its reusable string
 encoder/reader validation. Phase 1p installs all safety hooks and then
 enables the table in the same reviewable change, without requiring
 Phase 2. Phase 3's input policy is also independent of Phase 2.
-Phases 1–2 need no runtime, including the explicitly scoped
-Scheme motion backend. Phase 3 remains the runtime risk center: bencode,
-the socket lifecycle and the fake-server test de-risk Clojure integration
-before 5b uses it. Core integration work is itemized below rather than
-assumed to be extension-local. Eldoc/doc/goto can land independently of
-the popup within 5b, with their own notification lifecycle and asynchronous
-lookup, if completion integration takes longer.
+Phases 1 and 2 need no runtime, including for Scheme motions. Most of
+the runtime risk is in Phase 3: test bencode and the socket lifecycle
+against the fake server before Phase 5b depends on them. The core changes
+are listed below. If completion takes longer, eldoc, docs and definition
+lookup can ship separately from the 5b popup, with their own notification
+lifecycle and asynchronous lookup.
 
 ## Core changes (the short list)
 
@@ -3918,9 +3909,9 @@ The extended `bb check-core` check enforces the Clojure package boundary.
 
 ## Feasibility study: implementing the extension in Clojure
 
-Research date: 2026-11-13. This section explores an alternative implementation;
-it does **not** adopt it, change the Java implementation above, or change any
-phase, dependency, behavior, command name or acceptance criterion.
+Research date: 2026-11-13. The Clojure implementation is an alternative
+under study. The Java plan and its phases, dependencies, behavior, command
+names and acceptance criteria remain unchanged.
 
 **Technically feasible, with a small Java shell.** Most extension logic could
 be Clojure: reader/index construction, indentation rules, structural edit
@@ -3929,8 +3920,8 @@ classes at j's inheritance and registration boundaries. A packaged experiment
 confirmed this arrangement against j's actual mode, formatter and command
 APIs. It did not implement the language mode or establish its performance.
 
-There is also a potential **distribution blocker** to resolve before choosing
-this approach. Core source headers license j under GPL-2.0-or-later; the
+Licensing could prevent distribution of this version. Core source
+headers license j under GPL-2.0-or-later; the
 [Clojure distribution uses EPL-1.0](https://clojure.org/community/license).
 The [Eclipse EPL-1.0 FAQ, question 32](https://www.eclipse.org/legal/epl/faq/)
 identifies incompatibility with GPL combinations involving linking. This needs
@@ -4035,8 +4026,8 @@ client state. There is no need to generate a class for every implementation
 function. Keep namespace top-level forms free of network access, worker startup
 and project loading; perform owned setup explicitly.
 
-The actual [extension loader](../src/org/armedbear/j/extension/Extensions.java)
-has three important consequences:
+Three properties of the [extension loader](../src/org/armedbear/j/extension/Extensions.java)
+affect packaging, startup and shutdown:
 
 - It uses parent-first `URLClassLoader`s, one per extension directory, and
   includes all jars in that directory. Bundle one pinned Clojure runtime and
@@ -4129,10 +4120,10 @@ text, including `#_` and literal newlines, under the existing command policies.
 
 **nREPL and EDN.** A Clojure implementation could reuse nREPL's transport and
 bencode support and `clojure.edn` for the specified data formats, reducing
-hand-written protocol code. This is a substantive departure from the current
-dependency-free plan, confined to this alternative. Pin and test dependencies;
-bound incoming data and validate the indent-spec schema rather than accepting
-arbitrary values. Data parsing must not invoke project code.
+hand-written protocol code. Only this alternative adds those dependencies;
+the Java plan remains dependency-free. Pin and test the libraries, bound
+incoming data and validate the indent-spec schema. Data parsing must not
+invoke project code.
 
 The high-level [nrepl.core client](https://github.com/nrepl/nrepl/blob/master/src/clojure/nrepl/core.clj)
 uses lazy, blocking response sequences and request-id/done filtering. Do not
@@ -4140,8 +4131,8 @@ realize these on the EDT or assume a per-request sequence handles late output.
 Use one owned receive/router loop, potentially over the library transport,
 with the plan's explicit request/session ownership. `need-input`, output after
 `done`, disconnect completion, cancellation, bounded logs and namespace/dialect
-checks still require the planned behavior. A library is not evidence that
-those cases are solved. Test against both the fake server and real nREPL.
+checks still need the same handling. Test these cases against both the
+fake server and real nREPL.
 
 **Runtime separation.** The editor's implementation runtime must stay separate
 from the user's project runtime. Never add project dependencies to the
@@ -4200,10 +4191,9 @@ were needed for that experiment. Four tests passed:
   static command reached Clojure with the actual `Editor`. Loader scope was
   restored afterward.
 - Two sibling child loaders initialized distinct Clojure API classes.
-- Putting Clojure in the parent made both children resolve the same runtime,
-  demonstrating the parent-first isolation limitation.
-- Initializing the child runtime with the application's context loader failed,
-  demonstrating why bootstrap loader scope is required.
+- With Clojure in the parent, both children resolved the parent's runtime.
+- The child runtime failed to initialize with the application's context
+  loader. Bootstrap needs the extension's loader.
 
 The probe used cached Clojure 1.12.4, spec.alpha 0.5.238,
 core.specs.alpha 0.4.74, rewrite-clj 1.2.50 and tools.reader 1.5.2. These are

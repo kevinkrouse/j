@@ -214,9 +214,8 @@ public final class ClojureConsole extends Buffer {
     }
 
     /**
-     * The user's close (Esc/q). Does NOT set the dead flag: the runtime still
-     * holds this console and will relink it, so output routed while it is hidden
-     * is retained, not lost.
+     * Esc/q hides the console without marking it dead. The runtime keeps
+     * collecting output here and relinks the console when shown again.
      */
     @Override
     public synchronized void kill() {

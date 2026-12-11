@@ -1,10 +1,9 @@
-# Ground-truth REPL drive. Needs a live nREPL on 7888 and a project dir with
-# a .nrepl-port hint, e.g.:
+# Requires nREPL on 7888 and a project directory with a .nrepl-port hint:
 #   java -cp <clojure>:<nrepl> clojure.main -e "(require 'nrepl.server) (nrepl.server/start-server :port 7888) (Thread/sleep 600000)" &
 #   mkdir -p /tmp/clj-drive-proj && echo 7888 > /tmp/clj-drive-proj/.nrepl-port && echo '(def x 1)' > /tmp/clj-drive-proj/src.clj
 #   bb drive test/driver/repl.txt /tmp/clj-drive-proj/src.clj
-# Open a project file, connect, show the REPL, evaluate, check namespace
-# stickiness, and run clj commands from inside the REPL buffer.
+# Connect from a project file. Check evaluation, namespace persistence and
+# Clojure commands run from the REPL buffer.
 timeout 40000
 expect buffer src.clj
 execlater cljConnect

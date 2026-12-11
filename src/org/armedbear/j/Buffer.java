@@ -1430,7 +1430,7 @@ public class Buffer extends SystemBuffer {
             // Retire cached source before parsing or reentrant follower queries.
             advanceTextRevision();
             formatter.parseBuffer();
-            // Every line new: what knows lines by object, told first.
+            // Every line is new: what knows lines by object is told first.
             for (Follower f : followers)
                 f.reloaded();
             notifyTextChanged();

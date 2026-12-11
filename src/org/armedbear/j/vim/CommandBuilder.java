@@ -110,8 +110,8 @@ public final class CommandBuilder {
     }
 
     /**
-     * The count for the motion, with the operator's folded in, capped as a
-     * count too long to parse is: 50000d50000w must not wrap negative.
+     * The count for the motion, with the operator's folded in, capped at the
+     * same limit as a count too long to parse: 50000d50000w must not wrap negative.
      */
     public int getEffectiveCount() {
         final int motionCount = getCount();

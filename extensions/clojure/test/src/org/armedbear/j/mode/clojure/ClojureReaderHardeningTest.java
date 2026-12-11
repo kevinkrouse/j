@@ -124,8 +124,8 @@ public class ClojureReaderHardeningTest {
 
     @Test
     public void chainedMetadataNests() {
-        // ^:private ^String f  —  the outer prefix decorates the inner
-        // construct; the inner prefix decorates `f`.
+        // In ^:private ^String f, the outer prefix decorates the inner
+        // construct and the inner prefix decorates `f`.
         ClojureIndex ix = ClojureReader.parse("^:private ^String f");
         ClojureToken outer = tok(ix, 0);
         ClojureToken inner = tok(ix, 3);

@@ -22,16 +22,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * The namespace setup gate and ordered source queue of one connection
- * generation against a fake nREPL server: tooling bootstrap with an explicit
- * {@code :ns "user"}, shared waiters, existence rechecks before reusing
- * evidence and their failure modes, serialized setups, failure without
- * readiness, explicit retry, waiting for the handshake, eval reservations,
- * the dialect refusal, invalidation and submission order, and tracked file
- * loads: their dispatch gate, the setups they hold back, the evidence a
- * successful load leaves for a recheck and the evidence a failed one drops;
- * cancellation of cooperative and uninterruptible setups, the tooling
- * session replacement and the slow-setup notice.
+ * Tests one connection generation's setup gate and ordered source queue
+ * against a fake nREPL server. Setup waits for the handshake, checks the
+ * dialect and bootstraps on tooling with an explicit {@code :ns "user"}.
+ * Cases cover shared waiters, serialized setups, eval reservations,
+ * invalidation and submission order.
+ *
+ * <p>Tests cover failed existence checks before evidence reuse and explicit
+ * retries after setup fails. Tracked file loads have their own dispatch gate
+ * and hold later setups until the load supplies evidence to recheck or fails
+ * and drops evidence. Cancellation tests cover cooperative setups, replacement
+ * of the tooling session when an interrupt has no effect, and slow-setup notices.
  */
 public class NamespaceSetupTest {
     private static final String NS = "(ns app.core)";
@@ -68,7 +69,7 @@ public class NamespaceSetupTest {
         return eval;
     }
 
-    /** Proves no request of any operation was sent first: the next one the server sees is this marker. */
+    /** Expects the marker to be the next request of any operation. */
     private static void assertNothingSent(FakeNreplServer server, NreplSession session) throws Exception {
         NreplSession.Request marker = session.eval(NreplSession.Role.USER, new NreplSession.Evaluation(":marker"));
         Map<String, Object> next = server.next();
@@ -147,7 +148,7 @@ public class NamespaceSetupTest {
         server.send(FakeNreplServer.reply(request, Map.of("status", List.of("done"))));
     }
 
-    /** Proves nothing else was sent first: the next eval the server sees is this marker. */
+    /** Expects the marker to be the next eval the server receives. */
     private static void assertNextIsMarker(FakeNreplServer server, NreplSession session) throws Exception {
         NreplSession.Request marker = session.eval(NreplSession.Role.USER, new NreplSession.Evaluation(":marker"));
         Map<String, Object> next = server.next("eval");
@@ -876,7 +877,7 @@ public class NamespaceSetupTest {
             assertNextIsMarker(server, session);
             assertFalse(isDone(first));
             loaded.complete(true);
-            // A load is evidence, never proof: one shared existence check runs.
+            // After the load, the waiting evals share one existence check.
             done(server, tooling(server, CHECK), "true");
             await(first);
             await(second);

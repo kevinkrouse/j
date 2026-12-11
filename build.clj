@@ -208,10 +208,9 @@
   (check-javac!)
   (jpty opts)
   (let [stamp (str build-dir "/.build-stamp")
-        ;; Separate glob args: fs/glob treats a space-joined pattern as one
-        ;; literal pattern that matches nothing. **.java (not **/*.java) so
-        ;; a Java file directly under src/ -- the Main launcher -- counts
-        ;; too; the brace resource-glob for the classpath resources.
+        ;; Pass separate patterns: fs/glob treats a space-joined string as
+        ;; one literal pattern. **.java includes src/j.java; resource-glob
+        ;; selects classpath resources.
         inputs (str (input-fingerprint src-dir "**.java" resource-glob) "|"
                     (input-fingerprint "." "deps.edn"))]
     (if (and (not force) (fs/exists? classes-dir) (fresh? stamp inputs))

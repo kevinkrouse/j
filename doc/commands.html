@@ -951,11 +951,11 @@ with <a href="#findNext">findNext</a> or <a href="#findPrev">findPrev</a>. In <a
 </dl><!--<hr>-->
 
 <a name="cljCancelNamespaceSetup">cljCancelNamespaceSetup</a><dl><dd>
-Cancels the current project's running Clojure namespace setup. The setup is
-interrupted and given five seconds to stop; evaluations waiting on it are not
-sent. A setup that does not stop has its tooling session retired and replaced,
-and the old work may keep running on the server. If the replacement also gets
-stuck, the status asks for a reconnect or runtime restart.
+Cancels the current project's running Clojure namespace setup. j interrupts
+the setup, waits up to five seconds for it to stop and drops evaluations
+waiting on it. If setup doesn't stop, j replaces the tooling session; the
+old work may still run on the server. If the replacement gets stuck too,
+the status asks you to reconnect or restart the runtime.
 <br><br>
 <b>See also:</b>
 <a href="mode-clojure.html#evaluation">Evaluating Source</a>
@@ -998,19 +998,19 @@ Evaluates the selected source exactly.
 <br><br></dl><!--<hr>-->
 
 <a name="cljFollowLink">cljFollowLink</a><dl><dd>
-Ctrl+click in Clojure buffers: follows a link under the mouse as
-<a href="#followLink">followLink</a> does, else goes to the definition of the
-symbol clicked, as <a href="#cljGoToDefinition">cljGoToDefinition</a> finds
-it, whether or not a hover has shown it as a link yet. Anywhere else it is
-no link.
+In a Clojure buffer, Ctrl+click follows a link under the mouse as
+<a href="#followLink">followLink</a> does. On a symbol it runs
+<a href="#cljGoToDefinition">cljGoToDefinition</a> even if the hover
+hasn't shown a link yet. With neither a link nor a symbol, it does nothing.
 <p>
 <b>Default key mapping:</b> Ctrl+click in Clojure source and the Clojure REPL
 </dd></dl>
 
 <a name="cljGoToDefinition">cljGoToDefinition</a><dl><dd>
-Goes to the definition of the Clojure symbol under the caret, or just before
-it: where the connected runtime says its var is defined (a jar entry opens
-read-only), else where the tags say. In Clojure buffers
+Goes to the definition of the Clojure symbol under or just before the caret.
+j asks the connected runtime for the var's location, then searches the tags
+if the runtime can't find it. Definitions in jar files open read-only.
+In Clojure buffers,
 <a href="#findDefinitionAtDot">findDefinitionAtDot</a> (Alt ., Vim
 <code>gd</code>) and Ctrl+click run it. See
 <a href="mode-clojure.html#definitions">Go to Definition</a>.
@@ -1106,8 +1106,8 @@ See <a href="mode-clojure.html#tests">Running Tests</a>.
 <br><br></dl><!--<hr>-->
 
 <a name="cljSelectCljsBuild">cljSelectCljsBuild</a><dl><dd>
-Selects the shadow-cljs build the current project's ClojureScript source evaluates on.
-It runs in a session of its own on the project's connection. See
+Selects a shadow-cljs build for the current project's ClojureScript source.
+Evaluations run in a separate session on the project's connection. See
 <a href="mode-clojure.html#clojurescript">ClojureScript</a>.
 <br><br></dl><!--<hr>-->
 
@@ -2407,14 +2407,13 @@ expansion can be cancelled by pressing Escape.
 </dl><!--<hr>-->
 
 <a name="expandSelection">expandSelection</a><dl><dd>
-Selects the complete reader form at or beside the caret, and each further use
-the enclosing complete form. On whitespace before a top-level element, it
-selects that element, even if it is an atom. When the form owns whole lines,
-the selection grows to whole lines. Each use keeps the whole of the selection
-it grows from: where no form
-encloses it, the selection stays as it is. In modes without a reader, it works
-through the mode's bracket matching: the word, then the bracket contents, then
-the bracketed group.
+Selects the complete reader form at or beside the caret. Run it again to
+select the enclosing complete form. From whitespace before a top-level
+element, it selects that element, including a lone atom. A form that owns
+whole lines selects those lines. If no form encloses the entire existing
+selection, the selection stays as it is. Where no reader is available, the
+mode's bracket matcher grows the selection from word to bracket contents
+to the bracketed group.
 <p>
 <b>Default key mapping:</b> Ctrl Shift M in Lisp, Lisp shell, Clojure, EDN,
 Clojure REPL, Scheme and Java modes
@@ -5217,15 +5216,15 @@ another window or buffer becomes current.
 </dl><!--<hr>-->
 
 <a name="quotedInsert">quotedInsert</a><dl><dd>
-Inserts the next character you type as itself: no typed pairs, typing over a
-closer, or suppression of a closer that already waits. Tab inserts a tab;
-Escape or a key without a character cancels, and so does a mouse click, a
-command run another way, or a switch to another buffer or window. AltGr and
-dead keys still type their character. Read-only buffers, column selections
-and protected input still refuse it. See
+Inserts the next character literally, without pairing, typing over an
+existing closer or suppressing a duplicate closer. Tab inserts a tab.
+Escape, any other non-character key, a click, a separate command or a switch
+to another buffer or window cancels the quote. AltGr and dead keys still
+produce their character. Read-only buffers, column selections and protected
+input refuse quoted insertion. See
 <a href="structural-editing.html#quoted-insert">Inserting a Delimiter Anyway</a>.
-In Vim insert mode, <code>Ctrl V</code> or <code>Ctrl Q</code> and a character
-does the same, and so does Alt Q, which Vim's other modes refuse.
+In Vim insert mode, Alt Q, <code>Ctrl V</code> and <code>Ctrl Q</code> all
+quote the next character. Other Vim modes refuse Alt Q.
 <p>
 <b>Default key mapping:</b> Alt Q
 <p>
@@ -8304,28 +8303,26 @@ works on <a href="#wordLeft">wordLeft</a>,
 Wraps the current form or selection in braces. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
-With the argument <code>form</code>, wraps the enclosing form rather than the
-element at the caret; with <code>tail</code>, the caret goes before the new
-closer; with <code>insert</code>, a space follows the opener when an element
-follows it, and the caret is left alone to type at, the selection consumed.
-An active selection takes precedence over <code>form</code>: it is wrapped as
-it stands, and one that does not hold whole forms or text within one literal
-is refused. In Clojure and EDN, braces make a map, which needs an even number
-of forms: wrapping an odd number is refused, except with <code>insert</code>,
-which leaves the caret in the map to type the missing key or value.
+With an active selection, <code>form</code> has no effect: the selection
+must contain whole forms or text within one literal. Without a selection,
+<code>form</code> wraps the enclosing form. <code>tail</code> puts the caret
+before the new closer. <code>insert</code> clears the selection and leaves
+the caret ready for typing, with a space after the opener if an element
+follows. In Clojure and EDN, braces make a map, so the wrap requires an
+even number of forms. With <code>insert</code>, an odd number is allowed
+so you can type the missing key or value.
 </dl><!--<hr>-->
 
 <a name="wrapBrackets">wrapBrackets</a><dl><dd>
 Wraps the current form or selection in square brackets. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
-With the argument <code>form</code>, wraps the enclosing form rather than the
-element at the caret; with <code>tail</code>, the caret goes before the new
-closer; with <code>insert</code>, a space follows the opener when an element
-follows it, and the caret is left alone to type at, the selection consumed.
-An active selection takes precedence over <code>form</code>: it is wrapped as
-it stands, and one that does not hold whole forms or text within one literal
-is refused.
+With an active selection, <code>form</code> has no effect: the selection
+must contain whole forms or text within one literal. Without a selection,
+<code>form</code> wraps the enclosing form. <code>tail</code> puts the caret
+before the new closer. <code>insert</code> clears the selection and leaves
+the caret ready for typing, with a space after the opener if an element
+follows.
 </dl><!--<hr>-->
 
 <a name="wrapComment">wrapComment</a><dl><dd>
@@ -8387,14 +8384,13 @@ Wraps every paragraph in the selection, or in the buffer. It calls
 Wraps the current form or selection in parentheses. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
-With the argument <code>form</code>, wraps the enclosing form rather than the
-element at the caret, including from a comment or discarded element in Clojure;
-with <code>tail</code>, the caret goes before the new
-closer; with <code>insert</code>, a space follows the opener when an element
-follows it, and the caret is left alone to type at, the selection consumed.
-An active selection takes precedence over <code>form</code>: it is wrapped as
-it stands, and one that does not hold whole forms or text within one literal
-is refused. Unless <code>insert</code> consumes it, the wrapped text stays selected.
+With an active selection, <code>form</code> has no effect: the selection
+must contain whole forms or text within one literal. Without a selection,
+<code>form</code> wraps the enclosing form, even from a comment or discarded
+element in Clojure. <code>tail</code> puts the caret before the new closer.
+<code>insert</code> clears the selection and leaves the caret ready for
+typing, with a space after the opener if an element follows. Without
+<code>insert</code>, the wrapped text stays selected.
 </dl><!--<hr>-->
 
 <a name="wrapQuotes">wrapQuotes</a><dl><dd>

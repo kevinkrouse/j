@@ -27,17 +27,15 @@ import org.armedbear.j.Editor;
  * buffer path: the middleware reloads what changed on disk, and nothing loads
  * the current file implicitly.
  *
- * <p>Ordering: a submission joins the generation's ordered source queue
- * ({@link NamespaceSetup#submit}), so it never overtakes an earlier eval, load
- * or reload, and a session still connecting waits for its handshake. It also
- * takes a turn on the setup chain ({@link NamespaceSetup#beforeRefresh}), so
- * it waits for earlier namespace setups and loads, and every setup requested
- * after it waits for its outcome. A refresh that was sent drops every
- * namespace's readiness evidence whatever its outcome (a failed refresh may
- * have reloaded some namespaces first), so each namespace's next evaluation
- * reruns its {@code ns} form; one refused before dispatch changes nothing.
- * The sent request is registered as the source buffer's interruptible load
- * and as a source request for REPL stdin, like a source eval.
+ * <p>A refresh joins the generation's source queue ({@link NamespaceSetup#submit})
+ * behind earlier evals, loads and reloads. If the session is still connecting,
+ * dispatch waits for the handshake. On the setup chain
+ * ({@link NamespaceSetup#beforeRefresh}), the refresh waits for earlier setups
+ * and loads; later setups wait for the refresh to finish.
+ * A refresh refused before dispatch leaves readiness evidence intact. Once
+ * sent, even a failed refresh may have reloaded some namespaces, so the next
+ * evaluation in each namespace reruns its {@code ns} form. As with source
+ * evals, the buffer tracks the sent request for interrupts and REPL stdin.
  *
  * <p>Only {@code cljReload} offers a fallback when no refresh operation is
  * advertised: a clearly labeled {@code cljLoadFile} of the current buffer,
@@ -139,8 +137,8 @@ public final class ClojureReload {
             }
             String wire = ready.userOperation(op);
             if (wire == null) {
-                // Never a silent load: a cljReload queued while connecting
-                // names its fallback for the user to choose explicitly.
+                // If cljReload queued during the handshake, name the fallback
+                // so the user can choose whether to load the current buffer.
                 finished.complete(null);
                 editor.status(label + ": the server does not advertise " + op + " or cider/" + op
                         + "; nothing sent (start the REPL with cider-nrepl middleware"

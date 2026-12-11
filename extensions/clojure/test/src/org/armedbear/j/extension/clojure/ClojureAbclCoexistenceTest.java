@@ -63,28 +63,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * ABCL and Clojure loaded together, in both orders (CLOJURE-MODE.md, Phase 3
- * tests): the global language client stays ABCL's while the {@code clj*}
- * commands target their project's nREPL, and Common Lisp Eval Region / Eval
- * Defun with a Clojure REPL in the other editor report that no Lisp shell is
- * running instead of writing into nREPL.
+ * Loads ABCL and Clojure in both orders (CLOJURE-MODE.md, Phase 3 tests).
+ * ABCL keeps the global language client, and {@code clj*} commands use their
+ * project's nREPL. With a Clojure REPL in the other editor, Common Lisp Eval
+ * Region and Eval Defun report that no Lisp shell is running and send nothing
+ * to nREPL.
  *
- * <p>Loading goes through the real {@link Extensions#load()} with
- * {@link Extensions#DIRECTORY_PROPERTY} pointed at a temporary directory that
- * links only the built extension being loaded, so each call initializes one
- * extension and the order is the test's. One wrinkle is particular to this
- * suite: the Clojure extension's own classes and its {@code META-INF/services}
- * sit on the test class path, and every extension loader delegates to that
- * class path first, so loading <em>any</em> directory also discovers the
- * Clojure extension. The {@code disabledExtensions} preference -- the
- * production switch {@code Extensions.load} already honors -- keeps it out of
- * the directory where it does not belong. The same delegation means
- * {@code clj*} command owners resolve to the very classes this test sees, so
- * they are compared by identity; the ABCL client, which lives only in its jar's
- * child loader, is identified by class name, never {@code instanceof} (a second
- * copy in a child loader is a different runtime class, as core's
- * ExtensionLoadingTest notes). Nothing here evaluates Lisp, so no ABCL
- * interpreter boots in any loader.
+ * <p>To control load order, each call to {@link Extensions#load()} uses
+ * {@link Extensions#DIRECTORY_PROPERTY} to select a temporary directory linking
+ * one built extension. Every extension loader delegates first to the test class
+ * path, which contains Clojure's classes and {@code META-INF/services}.
+ * Loading any directory therefore discovers Clojure. The test uses the
+ * {@code disabledExtensions} preference that {@code Extensions.load} honors
+ * to keep Clojure out of the other extension's load.
+ *
+ * <p>Delegation lets the test compare {@code clj*} command owners by class
+ * identity. The ABCL client exists only in its jar's child loader, so the
+ * test checks its class name. As core's ExtensionLoadingTest notes, a second
+ * loader gets a distinct runtime class, making {@code instanceof} unsuitable.
+ * Neither load evaluates Lisp or boots an ABCL interpreter.
  */
 public class ClojureAbclCoexistenceTest {
     private static final String ABCL_CLIENT = "org.armedbear.j.extension.abcl.AbclClient";
@@ -146,10 +143,9 @@ public class ClojureAbclCoexistenceTest {
         assertFalse(name.contains("clojure"), name);
         assertEquals("abcl", client.getName());
         assertTrue(client.isAvailable());
-        // The class is the ABCL extension's, from its own child loader -- not
-        // the class path this suite (and the Clojure extension) shares. Each
-        // load makes a fresh loader, so compare loaders, not Class identity
-        // with Extensions.findClass, which answers from the first one.
+        // The ABCL client comes from its jar's child loader. Clojure shares
+        // the test class path. Compare loaders here: each load creates a new
+        // one, but Extensions.findClass returns the class from the first.
         assertNotNull(Extensions.findClass(ABCL_CLIENT));
         ClassLoader loader = client.getClass().getClassLoader();
         assertTrue(loader != ClojureExtension.class.getClassLoader() && loader != Extensions.class.getClassLoader(),
@@ -350,10 +346,9 @@ public class ClojureAbclCoexistenceTest {
     }
 
     /**
-     * Headless j has no Frame, and "the other editor" is the Frame's notion.
-     * A Frame shell is made without running the AWT constructors (which refuse
-     * to run headless) and given exactly the two editors -- all that
-     * {@code Frame.getOtherEditor} consults for a two-window split.
+     * Headless j has no Frame to identify the other editor. Bypass the AWT
+     * constructors, which cannot run headless, and supply the two editors
+     * that {@code Frame.getOtherEditor} consults for a two-window split.
      */
     private static Frame pair(Editor first, Editor second) throws Exception {
         @SuppressWarnings("removal")

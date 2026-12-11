@@ -17,7 +17,7 @@ open in this separate mode. Markdown fences named <code>edn</code> use the same
 data highlighting. General mode selection is described in
 <a href="modes.html">Modes</a>.
 
-<h2><a name="data">Data, Not Source Code</a></h2>
+<h2><a name="data">Reading EDN data</a></h2>
 <p>
 Symbols remain ordinary data, even in lists headed by <code>defn</code>,
 <code>when</code> or <code>with-open</code>. There are no operator or definition
@@ -26,10 +26,10 @@ expression lookup and Lisp source-evaluation commands do not interpret an EDN
 buffer as executable code. Ordinary text editing, search and word expansion
 remain available.
 <p>
-Known and unknown tagged values retain their source spelling. The editor does
-not invoke tag readers, load project reader functions or initialize a Clojure
-runtime. Its tolerant reader supports incomplete editing input; EDN mode is
-not a strict whole-file EDN validator.
+Known and unknown tagged values retain their source spelling. j doesn't
+invoke tag readers, load project reader functions or start a Clojure
+runtime. The reader accepts incomplete input as you edit, so use a separate
+validator to check a whole file.
 
 <h2><a name="indentation">Indentation</a></h2>
 <p>
@@ -48,11 +48,11 @@ existing indentation, including with Tab and Indent Region; their whitespace
 can still be edited manually. Switching between Clojure and EDN replaces the
 previous mode's layout policy and clears its definition tags.
 
-<h2><a name="editing">Navigation and Safe Editing</a></h2>
+<h2><a name="editing">Navigation and structural editing</a></h2>
 <p>
-The shared expression commands use reader boundaries, including tagged values
-and nested collections. Commas and discarded data are skipped between motion
-targets; incomplete or malformed forms are not complete targets.
+Expression commands follow reader boundaries around tagged values and
+nested collections. They skip commas and discarded data and ignore
+incomplete or malformed forms.
 <ul>
 <li>Ctrl Alt F: <a href="commands.html#forwardSexp">forwardSexp</a></li>
 <li>Ctrl Alt B: <a href="commands.html#backwardSexp">backwardSexp</a></li>
@@ -63,18 +63,19 @@ targets; incomplete or malformed forms are not complete targets.
 <p>
 Backspace and Delete use the same
 <a href="mode-clojure.html#character-deletion">character-literal boundaries</a>
-as Clojure mode. Removing the backslash from <code>\(</code> removes the whole
-literal rather than exposing its parenthesis. Partial-token selection endpoints
-expand on deletion, with one undo step. Nonempty column-selection deletion and
-replacement are refused; unavailable reader context also refuses deletion.
+as Clojure mode. Deleting the backslash in <code>\(</code> removes the
+whole literal. If a selection ends inside a character token, deletion
+expands to the token boundary and takes one undo step. j refuses deletion
+when reader context is unavailable, and refuses to delete or replace
+nonempty column selections.
 <p>
 EDN also supports <a href="structural-editing.html">structural editing</a>.
 <p>
 Typing an opener or quote with a selection, or running
 <a href="commands.html#insertParentheses">insertParentheses</a>, wraps the
-selection only when its reader and surrounding collection boundaries permit
-it, preserving selection direction and one-step undo. Comment and string-body
-selections follow their literal boundaries.
+selection if it contains complete forms and is valid inside the surrounding
+collection. Text inside a comment or string follows that literal's
+boundaries. Wrapping preserves the selection direction and undoes in one step.
 <p>
 Typed pairs follow the same <a href="mode-clojure.html#pairs">reader rules</a>
 as Clojure mode, including tagged values such as <code>#inst"</code>. Enter

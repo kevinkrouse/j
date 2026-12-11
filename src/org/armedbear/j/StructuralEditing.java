@@ -53,11 +53,12 @@ public interface StructuralEditing {
     }
 
     /**
-     * Runs under the buffer's write lock; the backend owns validation and undo. The
-     * command's space-separated argument words, such as {@code form tail}, may be null:
-     * {@code form} acts on the enclosing form rather than the element or selection,
-     * {@code tail} leaves the caret before the new closer, and {@code insert} readies the
-     * caret for typing. A backend that knows no words ignores the argument.
+     * Runs under the buffer's write lock; the backend validates the edit and
+     * records undo. Accepts space-separated arguments such as {@code form tail},
+     * or null. {@code form} targets the enclosing form when no selection takes
+     * precedence. {@code tail} puts the caret before the new closer.
+     * {@code insert} readies the caret for typing. Backends with no supported
+     * arguments ignore them.
      */
     default void edit(Editor editor, Operation operation, String args) {
         throw new UnsupportedOperationException(operation.toString());
@@ -77,12 +78,11 @@ public interface StructuralEditing {
     record Selection(Position begin, Position end) {}
 
     /**
-     * The form to select for one use of {@code expandSelection}: the form at or beside the
-     * caret when nothing is selected, else the form enclosing the selection. Null when the
-     * reader sees the text and declines: the selection stays. Throws
-     * UnsupportedOperationException where there is no reader view of the text, as on a
-     * REPL transcript; the caller then uses bracket matching. Runs under the buffer's
-     * read lock and must not mutate the editor.
+     * Selects the form at or beside the caret, or the form enclosing an existing
+     * selection, for one use of {@code expandSelection}. Returns null to leave
+     * the selection unchanged. Throws UnsupportedOperationException when there
+     * is no reader view, as on a REPL transcript, so the caller can match
+     * brackets instead. Runs under the buffer's read lock; do not mutate the editor.
      */
     default Selection expandSelection(Buffer buffer, Position dot, Position mark) {
         throw new UnsupportedOperationException("EXPAND_SELECTION");

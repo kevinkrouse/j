@@ -191,14 +191,14 @@ final class ClojureStructuralEditing implements StructuralEditing {
     private static void wrapForm(Editor editor, Source source, int caret, char opener, char closer,
             Args words) {
         if (editor.getMark() != null) {
-            // A selection is wrapped as it stands; form has no extra meaning there.
+            // The selection takes precedence over the form argument.
             Region selection = Region.ofSelection(editor);
             if (selection == null) {
                 refuse(editor, "Wrapping requires a contiguous selection of complete forms or literal text");
                 return;
             }
-            // Vim's visual selection is always forward, so with a word tail alone tells
-            // head from tail; without one the caret keeps the direction-derived place.
+            // Vim selections are forward. Arguments choose the caret end via tail;
+            // without arguments, the selection's direction chooses it.
             boolean forward = source.offset(editor.getMark()) <= caret;
             wrap(editor, source, source.offset(selection.getBegin()), source.offset(selection.getEnd()),
                     opener, closer, true, words.any() ? words.tail() : forward,

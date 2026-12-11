@@ -95,11 +95,11 @@ commands, counts, registers, marks and the dot command:
     stopping once where typing began and joining lines at the start of
     one; in replace mode they put back what was typed over.
     <code>Ctrl R</code> and a register name types the register's text, and
-    <code>.</code> types the same text again. <code>Ctrl V</code> or
-    <code>Ctrl Q</code> and a character types that character as itself,
-    with no pairing, as in <a href="structural-editing.html#quoted-insert">inserting
-    a delimiter anyway</a>. <code>Ctrl O</code> runs one
-    normal-mode command, shown as <code>-- (insert) --</code>, and comes
+    <code>.</code> types the same text again. Press <code>Ctrl V</code> or
+    <code>Ctrl Q</code> to insert the next character literally. This
+    skips pairing; see <a href="structural-editing.html#quoted-insert">inserting
+    a delimiter anyway</a>. <code>Ctrl O</code> runs one normal-mode
+    command, shown as <code>-- (insert) --</code>, and comes
     back. An arrow key or <code>Ctrl O</code> splits the insert, as in
     vim: <code>u</code> undoes each side separately, and <code>.</code>
     repeats only what was typed after it.</dd>
@@ -308,17 +308,16 @@ To replace the whole table, copy it and set:
     vimKeyMap=/home/you/.config/j/vim-keymap.conf
 </pre>
 <p>
-A language mode may add a table of its own for its buffers, as vim's
-filetype plugins add buffer-local mappings: <a href="mode-clojure.html#keys">Clojure
-mode</a> has Conjure's. Modes with reader forms (Clojure, EDN, Lisp, Scheme
-and their REPLs) also get j's structural bindings, after vim-sexp; see
-<a href="structural-editing.html">structural editing</a> and the
-<a href="preferences.html#vimSexpMappings">vimSexpMappings</a> preference.
-These keys are tried before the table above, and a mode's own table before
-the structural one. A complete mode binding wins, and keys that start
-nothing in the mode's table are the table above's, so the two can share a
-prefix. A mode's keys may use <code>&lt;localleader&gt;</code>, vim's
-backslash unless your vimrc sets <code>let maplocalleader</code>.
+A mode can add its own bindings, like a Vim filetype plugin.
+<a href="mode-clojure.html#keys">Clojure mode</a> uses Conjure's.
+Clojure, EDN, Lisp, Scheme and their REPLs also have bindings based on
+vim-sexp; see <a href="structural-editing.html">structural editing</a> and
+<a href="preferences.html#vimSexpMappings">vimSexpMappings</a>.
+j tries the mode's own table first, then the structural bindings, then
+the core table. A complete mode binding takes precedence; if no mode
+binding starts with the keys typed, j tries the core table. The tables can
+share a prefix. A mode's keys may use <code>&lt;localleader&gt;</code>,
+which is backslash unless your vimrc sets <code>let maplocalleader</code>.
 
 <h3>Your vimrc</h3>
 <p>

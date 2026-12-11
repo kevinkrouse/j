@@ -92,9 +92,9 @@ public final class NreplSession implements AutoCloseable {
         public Dialect dialect() { return dialect; }
         public CompletionStage<Reply> result() { return result; }
         /**
-         * Keeps this request's value out of the REPL, as a replaced CLJS
-         * build's is; true unless the REPL already shows it, or the request
-         * was refused before dispatch.
+         * Keeps this request's remaining values out of the REPL, as a
+         * replaced CLJS build's are; a value the REPL already shows stays.
+         * True unless the request was refused before dispatch.
          */
         public boolean discard() { return discard.getAsBoolean(); }
     }
@@ -621,16 +621,15 @@ public final class NreplSession implements AutoCloseable {
     }
 
     /**
-     * One automatic namespace-setup evaluation on the tooling session. It is
-     * gated on the user session's current dialect, the target of the source
-     * it prepares, in the same lock section that dispatches it, so a dialect
-     * change cannot slip between gate and send; the tooling session's own
-     * classification is no observation of the user's and is not consulted.
-     * Like automatic routing it also refuses {@code .cljs} source. It names
-     * its {@code :ns} explicitly — {@code user} unless the evaluation names
-     * another — so the user session's namespace, prompt and dialect evidence
-     * are untouched. Its reply keeps a bounded server stderr diagnostic under
-     * {@code err} to explain a failed require.
+     * Runs namespace setup on the tooling session for source destined for the
+     * user session. Dispatch checks the user's current dialect under the send
+     * lock so it cannot change between the check and the send. The tooling
+     * session's classification says nothing about the user's and is ignored.
+     * As with automatic routing, {@code .cljs} source is refused.
+     * Setup names its {@code :ns} explicitly, defaulting to {@code user}.
+     * It leaves the user's namespace, prompt and dialect evidence unchanged.
+     * The reply includes bounded server stderr under {@code err} to explain
+     * a failed require.
      */
     Request evalNamespaceSetup(Evaluation evaluation) {
         Map<String, Object> message = evalMessage(evaluation);
@@ -1109,25 +1108,26 @@ public final class NreplSession implements AutoCloseable {
     }
 
     /**
-     * Remote prefix completion on the tooling session {@code expectedToolingId}
-     * names, in {@code namespace}. The advertised-op preference is CIDER's
-     * modern {@code cider/complete}, then legacy {@code complete}, then bare
-     * nREPL {@code completions}; none advertised fails the stage with
-     * {@link CompletionCommands.Unavailable} so the caller can report the
-     * missing feature. Before any completion is sent, the namespace's existence
-     * is checked by evaluating the literal {@code true} with an explicit
-     * {@code ns} on that same tooling session: read-only, it never requires,
-     * initializes, or executes source, never creates the namespace, never moves
-     * the session's persistent namespace, and never reclassifies a dialect.
-     * A missing namespace fails the stage with {@link MissingCompletionNamespace}
-     * — a bare {@code completions} server answers from {@code user} instead,
-     * which would silently complete the wrong namespace. A stale or replaced
-     * tooling ID, a tooling session still starting or unavailable, or a USER or
-     * TOOLING dialect that is not CLJ completes with no candidates: local
-     * results stand and nothing is sent. The completion always targets the
-     * probed session object itself, never a replacement. Cancellation settles
-     * the stage with {@link CancellationException}, interrupts the in-flight
-     * request best-effort, and ignores its late replies.
+     * Completes a prefix in {@code namespace} on the tooling session named by
+     * {@code expectedToolingId}. Uses the first advertised operation in this
+     * order: {@code cider/complete}, legacy CIDER {@code complete}, then bare
+     * nREPL {@code completions}. With none available, the stage fails with
+     * {@link CompletionCommands.Unavailable} so the caller can report it.
+     *
+     * <p>Before sending the completion, the same session evaluates the literal
+     * {@code true} with an explicit {@code ns}. The check doesn't require,
+     * initialize or run source. It doesn't create namespaces, move the
+     * session's persistent namespace or change its dialect classification.
+     * A missing namespace fails the stage with
+     * {@link MissingCompletionNamespace}; bare {@code completions} would
+     * otherwise return candidates from {@code user}.
+     *
+     * <p>A stale or replaced tooling ID, a starting or unavailable tooling
+     * session, or a non-CLJ USER or TOOLING dialect leaves only local results:
+     * nothing is sent and the stage returns no candidates. The completion
+     * goes only to the probed session. Cancellation settles the stage with
+     * {@link CancellationException}, attempts to interrupt the in-flight
+     * request and ignores late replies.
      */
     public CompletionStage<List<CompletionCandidate>> complete(String expectedToolingId, String namespace,
             String prefix, CancellationToken token) {

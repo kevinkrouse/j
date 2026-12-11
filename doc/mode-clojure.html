@@ -134,20 +134,20 @@ With the caret on a symbol, press <b>Alt .</b>, <code>gd</code> in Vim
 normal mode, or run
 <a href="commands.html#cljGoToDefinition">cljGoToDefinition</a> (also on the
 Clojure menu). In connected Clojure source and live REPL code the tooling
-session says where the symbol's var is defined, in its namespace, and j opens
-that file at the line. A definition inside a jar, as
-<code>clojure.core/map</code> is, opens the jar's entry read-only. When the
-runtime cannot place the symbol, or there is no connection, the
-<a href="commands.html#findTagAtDot">tags</a> are used instead. Looking up a
-definition never loads a file or initializes a namespace.
+session looks up the var in its namespace and j opens the file at the
+definition. For a var such as <code>clojure.core/map</code> defined in a jar,
+j opens the jar entry read-only. If the runtime can't locate the symbol or
+the project is disconnected, j searches the
+<a href="commands.html#findTagAtDot">tags</a>. Looking up a definition never
+loads a file or initializes a namespace.
 <p>
-Hold Ctrl over a symbol to see it as a link once the runtime has placed it:
-the first hover asks in the background, and the link shows after that while
-the buffer's text and the session stay the same. Ctrl+click
-(<a href="commands.html#cljFollowLink">cljFollowLink</a>) goes to any
-symbol's definition, shown as a link yet or not, and always looks it up
-again, so a definition a reload has moved is found where it is now.
-<a href="commands.html#jumpBack">jumpBack</a> returns.
+Hold Ctrl over a symbol to see it as a link. The first hover starts a
+lookup in the background without changing the buffer or session. The link
+appears once the runtime locates the symbol. Ctrl+click
+(<a href="commands.html#cljFollowLink">cljFollowLink</a>) looks up the symbol
+again, even if the link hasn't appeared yet. This finds the new location if a
+reload moved the definition. <a href="commands.html#jumpBack">jumpBack</a>
+returns to the previous location.
 
 <h3><a name="macroexpand">Macroexpansion</a></h3>
 <p>
@@ -183,10 +183,10 @@ These keys work in Vim normal mode too.
 
 <h3><a name="expressions">Expression Motions</a></h3>
 <p>
-Expression commands use the formatter's incremental reader index. Lists,
-vectors, maps, sets, literals and reader prefixes move as complete forms;
-commas and discarded data are skipped between targets. Incomplete or malformed
-forms are not treated as complete targets.
+Expression commands use the formatter's reader index, which updates as you
+edit. They move across complete lists, vectors, maps, sets and literals,
+including any reader prefixes. They skip commas and discarded data and
+ignore incomplete or malformed forms.
 <ul>
 <li>Ctrl Alt F: <a href="commands.html#forwardSexp">forwardSexp</a></li>
 <li>Ctrl Alt B: <a href="commands.html#backwardSexp">backwardSexp</a></li>
@@ -205,10 +205,9 @@ example, Backspace after <code>\(</code> in <code>(str \()</code> leaves
 <code>(str )</code> instead of consuming the enclosing closer.
 Longer named, Unicode and octal literals remain editable one character at a
 time. Partial-token selection endpoints expand to token boundaries on deletion.
-The same policy applies to direct commands and Vim insert replay, with one undo
-step. Zero-width selections delete nothing; column-selection deletion and
-replacement are currently refused. If reader context is unavailable, deletion
-is refused rather than guessing.
+Direct commands and Vim insert replay use the same rule and undo in one
+step. A zero-width selection deletes nothing. j refuses to delete or replace
+column selections and refuses deletion when the reader context is unavailable.
 
 <h3><a name="pairs">Typed Pairs</a></h3>
 <p>
@@ -250,14 +249,14 @@ selection direction and is undone in one step.
 
 <h3><a name="folding">Folding</a></h3>
 <p>
-A top-level <code>(comment ...)</code> form, the usual place for scratch
-expressions, heads a fold of its body, and a file opens with these folded;
-set <a href="preferences.html#ClojureMode.foldCommentForms">ClojureMode.foldCommentForms</a>
-to false to open them unfolded. The reader decides what is a comment form,
-so <code>(comment</code> in a string, a line comment, a quoted or a
-<code>#_</code>-discarded form is not one. Other lines fold by indentation.
-<a href="commands.html#foldAll">foldAll</a> folds every top-level form under
-its first line.
+j opens files with the bodies of top-level <code>(comment ...)</code> forms
+folded. These forms are often used for scratch expressions. To see them on
+open, set
+<a href="preferences.html#ClojureMode.foldCommentForms">ClojureMode.foldCommentForms</a>
+to false. The reader ignores <code>(comment</code> inside a string or line
+comment and skips quoted or <code>#_</code>-discarded forms. Other lines fold
+by indentation. <a href="commands.html#foldAll">foldAll</a> folds every
+top-level form under its first line.
 <p>
 Folding hides lines only. <code>cljLoadFile</code> still sends the whole
 file, comment forms included, and <code>clojure.core/comment</code> leaves
@@ -278,11 +277,9 @@ Delimiter matching and rainbow highlighting are available.
 <p>
 <code>cljShowRepl</code> opens the current project's interactive REPL in the
 panel. It runs on the project's nREPL connection; see
-<a href="extensions.html">Extensions</a> for connecting. The REPL is a
-protected buffer: the transcript above the prompt is immutable, and edits are
-confined to the live input below it. Commands that would reach the transcript
-(comment, wrap, replace, renumber, sort, kill across the boundary) are refused
-rather than corrupting the session.
+<a href="extensions.html">Extensions</a> for connecting. Only the live input
+below the prompt is editable. Commands such as comment, wrap, replace,
+renumber, sort and kill are refused if they reach into the transcript.
 <p>
 Submitted Clojure forms and returned values are syntax-highlighted in the
 REPL transcript. Compatible nREPL servers also pretty-print return values.
@@ -351,17 +348,16 @@ These preferences apply to the next connection.
 <h2><a name="jack-in">Starting a Runtime</a></h2>
 <p>
 <code>cljJackIn</code> starts the project's nREPL server and connects to it.
-It looks at the markers in the project's root: <code>deps.edn</code> offers the
-Clojure CLI (<code>clj</code>), <code>project.clj</code> Leiningen
-(<code>lein</code>), <code>shadow-cljs.edn</code> a shadow-cljs server
-(<code>shadow</code>), and a <code>bb.edn</code> with no other marker Babashka
-(<code>bb</code>); a <code>bb.edn</code> beside a JVM project is its task
-runner and is never offered. With one target it is used; with several, you are
-asked, and the answer is remembered for the project and for the kind of buffer
-you asked from, so a shadow-cljs frontend chosen from a <code>.cljs</code>
-buffer is never what a backend buffer jacks in to. j shows the target, profile
-and the exact command and asks before starting it; a choice is remembered only
-once you confirm.
+The choice depends on the files in the project root: <code>deps.edn</code>
+offers Clojure CLI (<code>clj</code>), <code>project.clj</code> offers
+Leiningen (<code>lein</code>), and <code>shadow-cljs.edn</code> offers
+shadow-cljs (<code>shadow</code>). <code>bb.edn</code> offers Babashka
+(<code>bb</code>) only when there is no other marker. In a JVM project j
+treats <code>bb.edn</code> as a task runner. If several launch targets are
+available, j asks you to choose. It shows the target, profile and exact
+command before starting anything. Once you confirm, j remembers the choice
+for the project and kind of buffer, so choosing a shadow-cljs frontend from
+a <code>.cljs</code> buffer doesn't change the backend's target.
 <ul>
 <li><code>cljJackIn clj</code> (or <code>lein</code>, <code>shadow</code>,
 <code>bb</code>) launches that target.</li>
@@ -389,11 +385,11 @@ and 0.50.2. Babashka uses its built-in server. shadow-cljs runs
 <code>npx shadow-cljs server</code>, which builds its own classpath as
 <code>shadow-cljs.edn</code>'s <code>:deps</code> or <code>:lein</code> says,
 and reports its port under its <code>:cache-root</code>; it selects no
-ClojureScript build itself (see <a href="#clojurescript">ClojureScript</a>). A
-shadow-cljs server already running is connected to with
-<code>cljConnect</code>, never launched again. The executables are
-<code>clojure</code>, <code>lein</code>, <code>bb</code> and <code>npx</code>
-from the <code>PATH</code>, or <code>ClojureMode.clojureExecutable</code>,
+ClojureScript build itself (see <a href="#clojurescript">ClojureScript</a>).
+Use <code>cljConnect</code> if a shadow-cljs server is already running.
+The executables are <code>clojure</code>, <code>lein</code>, <code>bb</code>
+and <code>npx</code> from the <code>PATH</code>, or
+<code>ClojureMode.clojureExecutable</code>,
 <code>leinExecutable</code>, <code>bbExecutable</code> and
 <code>npxExecutable</code>. On Windows the defaults are <code>lein.bat</code>,
 <code>bb.exe</code> and <code>npx.cmd</code>; the Clojure CLI there is a
@@ -425,14 +421,13 @@ capabilities are read when it connects, whatever profile it was started with.
 Connect the current project with <code>cljConnect</code> before evaluating.
 A buffer's project is the nearest enclosing <code>deps.edn</code>,
 <code>project.clj</code>, <code>shadow-cljs.edn</code> or <code>bb.edn</code>
-marker. A buffer outside any project is asked, on connect, for a directory to
-associate with the endpoint; buffers under that directory then share the
-connection, and the association is remembered in j's state directory. A nearer
-marker or association always wins: a project marker inside an associated
-directory keys to the marker, and an association below a project root keys to
-the association. Editing the <code>clojure-associations</code> file in j's
-state directory removes or changes an association; the next connect from a
-buffer under it repairs a damaged entry automatically.
+marker. If the buffer is outside a project, j asks which directory to
+associate with the endpoint. Buffers under that directory share the
+connection, and j saves the association in its state directory. The closest
+enclosing marker or association takes precedence. Edit
+<code>clojure-associations</code> in the state directory to remove or change
+an association. Reconnecting from a buffer under the directory repairs a
+damaged entry automatically.
 These commands use that project's user session:
 <ul>
 <li><code>cljEvalRegion</code> evaluates the exact selected text; from vim's
@@ -444,8 +439,9 @@ or set containing the caret, with its reader prefix; on an opening delimiter
 the caret belongs to that form.</li>
 <li><code>cljEvalLastExpression</code> evaluates the reader form immediately
 before the caret.</li>
-<li><code>cljLoadFile</code> loads the entire current buffer, including
-unsaved edits, when the server supports <code>load-file</code>.</li>
+<li><code>cljLoadFile</code> loads the entire file when the server supports
+<code>load-file</code>. JVM Clojure includes unsaved edits; shadow-cljs
+loads from disk, so save ClojureScript changes first.</li>
 </ul>
 Form evaluation refuses discarded or incomplete forms. Region evaluation and
 file loading preserve discard syntax as written. Submissions reach the server
@@ -464,16 +460,15 @@ only on the status line. Set <code>ClojureMode.inlineEvalResults</code> to
 <code>false</code> to show values on the status line alone.
 <p>
 A file's <code>ns</code> form decides where its forms are evaluated. Before
-the first evaluation, j sets the namespace up by running that complete
-<code>ns</code> form, exactly as written and never the rest of the file, on
-the connection's separate tooling session. Evaluations waiting on the same
-setup share it; the status names the source location and namespace they are
-waiting for. Each evaluation then runs in the user session with an explicit
-namespace, so the REPL prompt
-keeps its own namespace. Setup is remembered per connection, namespace and
-exact <code>ns</code> form. Later evaluations only check that the namespace
-still exists. Editing the <code>ns</code> form, a missing namespace or a
-reconnect runs setup again. A namespace that already exists, for example from
+the first evaluation, j runs the complete <code>ns</code> form as written on
+a separate tooling session. No other forms from the file run during setup.
+Evaluations for the same setup wait together; the status names the source
+location and namespace. Each evaluation then uses an explicit namespace on
+the user session, leaving the REPL prompt's namespace alone. j remembers the
+setup per connection, namespace and exact <code>ns</code> form. Later
+evaluations only check that the namespace still exists. Editing the
+<code>ns</code> form, a missing namespace or a reconnect runs setup again.
+A namespace that already exists, for example from
 <code>in-ns</code> or a failed <code>require</code>, is still set up from the
 file's <code>ns</code> form. If setup fails, the evaluation is not sent and
 the status shows the error. Fix the <code>ns</code> form and evaluate again,
@@ -502,17 +497,16 @@ waiting for input. If a file load is blocking the command, the interrupt
 targets that load instead. A queued command with no such blocker leaves
 unrelated work alone. With no queued command, the interrupt targets the
 running user evaluation, or the setup if the user session is idle.
-Evaluations waiting on a cancelled setup are not sent, and the status says
-so. A setup that does not stop in time may still hold the runtime's load locks, so its
-tooling session is retired and a new one replaces it; the connection, the user
-session and the REPL are kept, and the old work may continue on the server.
-Other namespaces' setup uses the replacement session. The stuck namespace is
-not set up again automatically: its next evaluation fails with a message
-naming <code>cljInitializeNamespace</code>, which retries it after warning
-that the earlier setup may still be running. A successful file load declaring
-the namespace also clears its stuck state. If the replacement session also
-gets stuck or its handshake fails, j stops replacing it and asks you to
-reconnect with <code>cljConnect</code> or restart the runtime.
+j drops evaluations waiting on a cancelled setup and reports the
+cancellation. Setup that does not stop in time may still hold the runtime's
+load locks. j replaces its tooling session and uses the replacement to set
+up other namespaces. The connection, user session and REPL stay open; the
+old work may still be running on the server. The next evaluation in the
+stuck namespace fails and names <code>cljInitializeNamespace</code>.
+That command warns that the old setup may still be running before it retries.
+A successful file load declaring the namespace also clears its stuck state.
+If the replacement gets stuck or its handshake fails, j asks you to reconnect
+with <code>cljConnect</code> or restart the runtime.
 <p>
 ClojureScript source evaluates on a session of its own, described under
 <a href="#clojurescript">ClojureScript</a>. For endpoints that can switch evaluators, source
@@ -539,10 +533,10 @@ must be running (<code>npx shadow-cljs watch app</code>, or
 <code>(shadow.cljs.devtools.api/watch :app)</code> in the REPL), and a
 JavaScript runtime must have loaded its output: a browser page, or
 <code>node</code> running a <code>:node-script</code> build. j clones a
-session of its own on the project's connection for the build, so the REPL's
-user session, its namespace and <code>*1</code> stay JVM Clojure. Selecting a
-build again replaces that session, and closes the old one once its
-evaluations have finished.
+separate session for the build on the project's connection. The REPL's user
+session stays in JVM Clojure and keeps its namespace and <code>*1</code>.
+Selecting a build again replaces the session. j closes the old session
+once its evaluations finish.
 <p>
 The eval commands and <code>cljLoadFile</code> in a <code>.cljs</code> buffer
 go to that session, never the user session. A <code>.cljc</code> buffer goes
@@ -554,13 +548,14 @@ evaluating individual forms.
 <code>cljInitializeNamespace</code> and <code>cljSwitchNamespace</code> are
 for JVM namespaces only. shadow-cljs loads a ClojureScript file from disk, so
 <code>cljLoadFile</code> asks you to save it first. The status shows
-<code>[cljs]</code>. Values appear inline and in the REPL. Reader and compiler
-errors, evaluation timeouts, JavaScript exceptions and a missing runtime are
-reported as errors rather than values. Without a selected
-build, or after the build's worker exits, an evaluation is refused with a
-message naming <code>cljSelectCljsBuild</code>. A result that arrives after
-you switch the buffer's dialect or select a build again is discarded: it
-shows neither inline nor in the REPL.
+<code>[cljs]</code>. Values appear inline and in the REPL. The status reports
+reader and compiler errors, evaluation timeouts, JavaScript exceptions and
+missing runtimes as errors. If no build is selected or the worker exits, the
+evaluation stops and the status names <code>cljSelectCljsBuild</code>.
+A queued evaluation or load stays with the build selected when you ran the
+command. If you change the selection before it is sent, run it again.
+Switching the buffer's dialect or selecting a build again discards any late
+result before it appears inline or in the REPL.
 
 <h3><a name="reload">Reloading Namespaces</a></h3>
 <p>
@@ -574,15 +569,14 @@ changed or not.</li>
 <li><code>cljReloadClear</code> clears the reload tracker's state, for when
 an earlier reload failed partway.</li>
 </ul>
-A reload is sent after the evaluations and loads asked for before it, which the
-server then runs in order. After <code>cljReload</code> or
-<code>cljReloadAll</code>, each file's <code>ns</code> form runs again before
-its next evaluation. A
-failure is shown on the status line with the namespace that failed, and in full
-in <code>cljShowMessages</code>. On a server without the middleware,
-<code>cljReload</code> offers, and runs only if you agree, to load the current
-buffer instead; <code>cljReloadAll</code> and <code>cljReloadClear</code> say
-the server does not support them and do nothing.
+j sends the reload after any earlier evaluations and loads. The server runs
+the requests in order. After <code>cljReload</code> or
+<code>cljReloadAll</code>, each file's <code>ns</code> form runs before its
+next evaluation. If a reload fails, the status names the failed namespace
+and <code>cljShowMessages</code> shows the full error. On a server without
+the middleware, <code>cljReload</code> asks whether to load the current
+buffer instead. <code>cljReloadAll</code> and <code>cljReloadClear</code>
+report that the server doesn't support them.
 
 <h3><a name="tests">Running Tests</a></h3>
 <p>
@@ -633,7 +627,7 @@ definition as everywhere.
 <tr><td>&lt;localleader&gt;ee</td><td><code>cljEvalCurrentForm</code></td></tr>
 <tr><td>&lt;localleader&gt;er</td><td><code>cljEvalDefn</code>, the root form</td></tr>
 <tr><td>&lt;localleader&gt;E in visual mode</td><td><code>cljEvalRegion</code>, then leaves visual mode</td></tr>
-<tr><td>&lt;localleader&gt;ef, &lt;localleader&gt;eb</td><td><code>cljLoadFile</code>: both load the buffer's text, saved or not</td></tr>
+<tr><td>&lt;localleader&gt;ef, &lt;localleader&gt;eb</td><td><code>cljLoadFile</code></td></tr>
 <tr><td>&lt;localleader&gt;ei</td><td><code>cljInterrupt</code></td></tr>
 <tr><td>&lt;localleader&gt;cf, &lt;localleader&gt;cd</td><td><code>cljConnect</code>, <code>cljDisconnect</code></td></tr>
 <tr><td>&lt;localleader&gt;car</td><td><code>cljRestart</code></td></tr>

@@ -277,7 +277,7 @@ public class VimKeyMapTest {
     }
 
     // A mode's table shares prefixes with the global one, as Conjure's
-    // \c... with the conflict takes' \c...: each keeps its own commands.
+    // \c... does with the global \c...: each keeps its own commands.
     @Test
     public void modeBindingsComeFirstAndKeepTheGlobalOnesTheyShareAPrefixWith() {
         final KeyStrokeTrie<String> local = new KeyStrokeTrie<>();

@@ -131,7 +131,7 @@ public class ClojureSourceCommandsTest {
             }, "status containing '" + fragment + "', last: ");
         }
 
-        /** Proves an earlier command sent nothing: the next eval the server sees is this marker. */
+        /** Expects the marker as the next eval if the earlier command sent nothing. */
         void assertNoEarlierEval() throws Exception {
             NreplSession.Request marker = session.eval(NreplSession.Role.USER, new NreplSession.Evaluation(":marker"));
             Map<String, Object> next = server.next("eval");

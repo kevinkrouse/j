@@ -30,12 +30,10 @@ import org.armedbear.j.Position;
 import org.armedbear.j.SimpleEdit;
 
 /**
- * The folds of a Clojure source buffer, by the reader's index rather than
- * the text: a top-level {@code (comment ...)} form folds its body, its
- * first line staying in sight; a comment head in a string, a line comment,
- * a quoted or a discarded form is none. Other lines fold by indentation, as
- * every mode's do by default. Folding everything leaves an outline: each
- * top-level form's first line.
+ * The reader index identifies top-level {@code (comment ...)} forms to fold
+ * under their first line. Text in strings and line comments does not count;
+ * quoted and discarded forms are excluded. Other folds use indentation.
+ * Folding everything leaves the first line of each top-level form visible.
  */
 final class ClojureFolds {
     private ClojureFolds() {}

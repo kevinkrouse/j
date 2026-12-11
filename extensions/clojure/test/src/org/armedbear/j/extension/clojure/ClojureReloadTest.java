@@ -115,7 +115,7 @@ public class ClojureReloadTest {
             }, "status containing '" + fragment + "'");
         }
 
-        /** Proves nothing else was sent: no request at all for a while, then a marker is the next eval. */
+        /** Checks for a quiet interval, then expects the marker as the next eval. */
         void assertNothingSent() throws Exception {
             server.assertQuiet(200);
             NreplSession.Request marker = session.eval(NreplSession.Role.USER, new NreplSession.Evaluation(":marker"));

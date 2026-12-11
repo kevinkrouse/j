@@ -72,7 +72,7 @@ public final class Region {
     }
 
     /**
-     * The contiguous text editor's selection covers as the user sees it:
+     * The contiguous text the editor's selection covers as the user sees it:
      * mark to dot, or vim's visual selection with the character under the
      * caret or whole lines in it. Null without a mark, and for a column or
      * block selection, which is not one span of text.

@@ -799,11 +799,10 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
 
     /**
      * Place the caret at the dot's column and scroll it into view.
-     * moveCaretToDotCol syncs the caret column to the dot (reframe and
-     * updateDisplay do NOT — they only scroll, leaving the caret at its old
-     * column); the explicit reframe then makes the caret line visible, since
-     * a prompt shown from a deferred task has no dispatcher pass afterwards
-     * and would otherwise sit below the fold after a long eval.
+     * moveCaretToDotCol sets the caret column; reframe and updateDisplay
+     * only scroll. A deferred prompt has no dispatcher pass to scroll it
+     * into view, so reframe explicitly after moving the caret. Otherwise
+     * the prompt can stay below the window after a long eval.
      */
     private static void scrollCaretIntoView(Editor ed) {
         ed.moveCaretToDotCol();

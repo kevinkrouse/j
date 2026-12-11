@@ -34,25 +34,22 @@ import org.armedbear.j.extension.clojure.NreplSession.Reply;
  * which applies the user and tooling dialect policy atomically at dispatch,
  * so the user session's persistent namespace and the REPL prompt never move.
  *
- * <p>{@link #ensure} shares a pending setup of the same fingerprint and
- * serializes a changed one after it. Record insertion and the record's place
- * on the setup chain are taken under one lock, so concurrent ensures cannot
- * reorder. Each setup turn first awaits the captured session's handshake: an
- * ensure made while CONNECTING queues instead of failing, and a failed
- * handshake fails its waiters. Every tooling request then awaits
- * {@link NreplSession#toolingReady}, so it reaches a replacement tooling
- * session, never a retired one. Before reusing evidence (a successful ns form
- * or tracked load) it rechecks on
- * the tooling session that the namespace still exists. Only a successful
- * check answers: true keeps the evidence, false drops it and reruns the
- * initializer, and a failed, interrupted or anomalous check fails the setup
- * rather than guessing. Existence alone is never readiness: a namespace made
- * by {@code in-ns}, or left by a failed require, has no evidence, so its
- * {@code ns} form still runs. A new fingerprint, a FAILED record and an
- * explicit retry rerun it too; existence never clears FAILED. An explicit
- * rerun never joins a pending existence-only probe, which would report a
- * rerun that never ran, but it does join a pending initializer of the same
- * fingerprint, so duplicate explicit requests share one run.
+ * <p>{@link #ensure} shares pending setups with the same fingerprint and queues
+ * a changed form behind them. One lock protects record insertion and queue
+ * position so concurrent calls keep their order. Calls made while CONNECTING
+ * wait for the captured session's handshake; a handshake failure fails its
+ * waiters. Each tooling request then waits for {@link NreplSession#toolingReady}
+ * so it goes to the replacement if the old tooling session has retired.
+ *
+ * <p>Before reusing a successful {@code ns} form or tracked load as evidence,
+ * the tooling session checks that the namespace still exists. A true result
+ * preserves the evidence. False discards it and reruns the initializer.
+ * A failed, interrupted or anomalous check fails the setup.
+ * {@code in-ns} or a failed require can leave a namespace with no evidence;
+ * it still needs its {@code ns} form. A changed fingerprint, a FAILED record
+ * or an explicit retry also reruns the form. Existence cannot clear FAILED.
+ * Explicit retries can share a pending initializer for the same fingerprint.
+ * They cannot share an existence check, since it might skip the initializer.
  *
  * <p>{@link #ensureForEval} also reserves the namespace for the caller's
  * eval until that eval finishes. An ensure that creates a record snapshots

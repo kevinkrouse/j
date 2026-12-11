@@ -534,7 +534,7 @@ public class JdkDocsTest {
         `public static int parseInt(`{.java}[String](%1$s) `s, int radix) throws`{.java} [NumberFormatException](%2$s)
         `public static int parseInt(`{.java}[String](%1$s) `s) throws`{.java} [NumberFormatException](%2$s)""";
 
-    // What JDK 11 to 16 write documents Integer as JDK 17's does.
+    // What JDK 11 to 16 write reads as JDK 17's does.
     private void assertOlderPageReads(File page) {
         assertEquals("java.lang.Integer", JdkDocs.classNameOf(page));
         assertEquals("""

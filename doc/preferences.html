@@ -437,9 +437,9 @@ The shadow-cljs build <code>cljSelectCljsBuild</code> offers, for example
 <code><a name="ClojureMode.foldCommentForms">ClojureMode.foldCommentForms</a></code>
 <dl>
 <dd>
-If true, a Clojure source file opens with each top-level
-<code>(comment ...)</code> form folded under its first line, except one the
-caret opens in. The folds open and close as any other. See
+If true, j folds each top-level <code>(comment ...)</code> form under its
+first line when opening a Clojure source file. It leaves the form at the
+opening caret position unfolded. Toggle these folds like any other. See
 <a href="mode-clojure.html#folding">Folding</a>.
 <p>
 <b>Default value:</b> true
@@ -782,10 +782,10 @@ is shown. See <a href="git.html#compare">Compare</a>.
 <dl>
 <dd>
 If true, the <a href="commands.html#completeAtPoint">completion popup</a>
-opens by itself shortly after you type or delete a symbol character, in a
-mode that provides completion; otherwise only Ctrl Space or
-<code>completeAtPoint</code> opens it. May be set for one mode, as
-<code>ClojureMode.completeAsYouType=true</code>; the Clojure REPL follows
+opens shortly after you type or delete a symbol character in a mode with
+completion. If false, use Ctrl Space or <code>completeAtPoint</code>.
+Set it per mode with a preference such as
+<code>ClojureMode.completeAsYouType=true</code>. The Clojure REPL follows
 Clojure mode's setting.
 <p>
 <b>Default value:</b> false
@@ -796,10 +796,10 @@ Clojure mode's setting.
 <code><a name="completeAsYouTypeDelay">completeAsYouTypeDelay</a></code>
 <dl>
 <dd>
-How many milliseconds after the last symbol edit
-<a href="#completeAsYouType">completeAsYouType</a> waits before asking for
-candidates. Typing again within the delay restarts it. May be set for one
-mode, as <code>ClojureMode.completeAsYouTypeDelay=400</code>.
+The delay in milliseconds from the last symbol edit until
+<a href="#completeAsYouType">completeAsYouType</a> requests candidates.
+Each edit restarts the timer. To set the delay for one mode, use a preference
+such as <code>ClojureMode.completeAsYouTypeDelay=400</code>.
 <p>
 <b>Default value:</b> 200
 </dl>
@@ -808,11 +808,10 @@ mode, as <code>ClojureMode.completeAsYouTypeDelay=400</code>.
 <dl>
 <dd>
 If true, the <a href="commands.html#completeAtPoint">completion popup</a>
-shows the highlighted candidate's documentation beside the list, in a mode
-that provides it; otherwise the documentation stays hidden until you press
-Ctrl-Q in the popup. Ctrl-Q hides or shows it for that popup either way.
-May be set for one mode, as
-<code>ClojureMode.completionDocumentation=false</code>; the Clojure REPL
+opens with documentation beside the list in modes that provide it. If false,
+the documentation starts hidden. Press Ctrl-Q in the popup to toggle it.
+Set it per mode with a preference such as
+<code>ClojureMode.completionDocumentation=false</code>. The Clojure REPL
 follows Clojure mode's setting.
 <p>
 <b>Default value:</b> true
@@ -1685,18 +1684,17 @@ If true, the next line after a line that ends with '{' is indented, like this:
 <code><a name="indentAlignsComments">indentAlignsComments</a></code>
 <dl>
 <dd>
-If true, indenting a range (<code>indentRegion</code>, and Vim's
-<code>=</code>, <code>==</code> and <code>=-</code>; not Tab) also
-aligns the end-of-line comments of each group in the indented range to a single
-column, two spaces after the group's longest code line. Only lines from the
-group's first comment to its last count, so a docstring above the comments
-does not push them out; uncommented lines between them do. A blank line ends
-a group, and so does a line that would put the column at or past
-<a href="#wrapCol">wrapCol</a>: that line counts for neither side. Full-line
-comments are not moved. Comment starts inside strings are not comments. This
-uses the mode's line-comment syntax, and applies only in the modes whose
-syntax j recognizes completely: Java, Lisp (not the Lisp shell), Clojure
-(files and REPL input), EDN and Scheme.
+If true, <code>indentRegion</code> and Vim's <code>=</code>,
+<code>==</code> and <code>=-</code> align end-of-line comments in each
+group two spaces past its longest code line. Only lines between and
+including the first and last comments set the column, so a docstring above
+the group doesn't count. A blank line ends the group. A line that would
+push the column to or past <a href="#wrapCol">wrapCol</a> also ends the
+group and counts toward neither side. Tab doesn't align comments.
+j leaves full-line comments and comment markers inside strings alone.
+This uses the mode's line-comment syntax in Java, Lisp (not the Lisp shell),
+Clojure (files and REPL input), EDN and Scheme.
+In Java, comment alignment stops at the first Unicode escape in the file.
 <p>
 <b>See also:</b> <a href="#indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a>
 <p>
@@ -1759,21 +1757,20 @@ line or lines in question does not already start in the correct column.
 <code><a name="indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a></code>
 <dl>
 <dd>
-If true, indenting a range (<code>indentRegion</code>, and Vim's
-<code>=</code>, <code>==</code> and <code>=-</code>; not Tab) also
-removes extra whitespace in the indented range: trailing whitespace, and
-whitespace just inside the mode's brackets (<code>(   foo a</code> becomes
-<code>(foo a</code>, <code>c   )</code> becomes <code>c)</code>). Runs of
-spaces between elements are kept, since they are usually deliberate alignment.
-Two consecutive blank lines are kept and longer runs shrink to two. In a mode
-with reader forms (Clojure, EDN, Lisp, Scheme) this also joins lines: a closer
-alone on its line moves up to the element before it, and an opener that ends
-its line pulls up the element after it. Strings, character literals and block
-comments are never changed, so this applies only in the modes whose syntax j
-recognizes completely: Java, Lisp (not the Lisp shell), Clojure (files and REPL
-input), EDN and Scheme. In JavaScript, for example, a template string or regex
-looks like code to j, and in Python an f-string that reuses its quotes inside
-<code>{}</code> does.
+If true, <code>indentRegion</code> and Vim's <code>=</code>,
+<code>==</code> and <code>=-</code> remove trailing whitespace and spaces
+just inside the mode's brackets (<code>(   foo a</code> becomes
+<code>(foo a</code>, <code>c   )</code> becomes <code>c)</code>). They keep
+spacing between elements and shorten runs of blank lines to two. This
+preference does not apply to Tab. With reader forms (Clojure, EDN, Lisp,
+Scheme), a closer alone on its line moves up to the preceding element and
+an opener at the end of a line pulls up the following element.
+j leaves strings, character literals and block comments alone. This
+preference applies in Java, Lisp (not the Lisp shell), Clojure (files and
+REPL input), EDN and Scheme. j can't reliably distinguish code from
+JavaScript template strings and regexes, or Python f-strings that reuse
+their quotes inside <code>{}</code>.
+In Java, whitespace cleanup stops at the first Unicode escape in the file.
 <p>
 <b>See also:</b> <a href="#indentAlignsComments">indentAlignsComments</a>
 <p>
@@ -1825,14 +1822,15 @@ you do end up with better-looking code.
 <code><a name="jdkDocPath">jdkDocPath</a></code>
 <dl>
 <dd>
-The directories of the JDK's HTML documentation that <a href="commands.html#jdkHelp">jdkHelp</a>
-and Clojure documentation lookups search, one for each module, as
-<code>docs/api/java.base</code>. They are searched first, then the
-documentation <a href="commands.html#generateJdkDocs">generateJdkDocs</a>
-builds in the cache directory. Documentation from JDK 11 or later is read.
-A link to a page the local copy doesn't have opens Oracle's online page for
-the same release, which j tells from the documentation's titles; when it
-can't tell, the status bar names the missing page.
+Directories where <a href="commands.html#jdkHelp">jdkHelp</a> and Clojure
+documentation lookups search for JDK HTML documentation. List one
+directory per module, such as <code>docs/api/java.base</code>. j checks
+these directories before the cache built by
+<a href="commands.html#generateJdkDocs">generateJdkDocs</a>. It reads
+documentation from JDK 11 or later. If a linked page is missing locally,
+j uses the documentation's titles to find the release and opens Oracle's
+page for it. If j can't identify the release, the status names the missing
+page.
 <p>
 <b>See also:</b> <a href="commands.html#jdkHelp">jdkHelp</a>,
 <a href="commands.html#generateJdkDocs">generateJdkDocs</a>

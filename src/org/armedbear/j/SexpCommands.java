@@ -86,8 +86,7 @@ public final class SexpCommands {
             return;
         final Buffer buffer = editor.getBuffer();
         final Position mark = editor.getMark();
-        // The selection as it stands, half open: Vim's one-character selection has its
-        // inclusive mark and dot equal.
+        // Use half-open bounds: Vim's one-character selection has equal mark and dot.
         final Region region = mark == null ? null : Region.ofSelection(editor);
         final Position from = region != null ? region.getBegin() : mark == null || dot.isBefore(mark) ? dot : mark;
         final Position to = region != null ? region.getEnd() : mark == null || dot.isBefore(mark) ? mark : dot;
@@ -95,7 +94,7 @@ public final class SexpCommands {
         Position[] range = null;
         if (!selected || mark.equals(dot))
             range = asSelected(buffer, nextSelection(editor, buffer, dot, null));
-        // What the first use takes may be the one-character selection itself: grow from it instead.
+        // If the first result is the same character, grow from the selection.
         if (selected && (range == null || !contains(range, from, to) || range[0].equals(from) && range[1].equals(to)))
             range = asSelected(buffer, nextSelection(editor, buffer, to, from));
         if (range == null || selected && !contains(range, from, to)) {

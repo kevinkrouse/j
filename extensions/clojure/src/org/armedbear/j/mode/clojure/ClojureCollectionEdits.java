@@ -93,11 +93,10 @@ final class ClojureCollectionEdits {
     /**
      * Swaps the element at or beside the caret with its next or previous sibling, keeping
      * the text between them where it is and putting the caret at the head of the moved text.
-     * A discarded value is no element: one under the caret refuses rather than moving another.
+     * Refuses on discarded data so a drag can't move an adjacent live element.
      */
     private static ClojureStructuralEdit dragElement(ClojureIndex index, ClojureForm f, int caret, boolean forward) {
-        // Physical ownership first: a discard nested in a live value's prefix chain, as in
-        // ' #_x a, belongs to no sibling the logical values below would offer.
+        // A discard in a live value's prefix chain (' #_x a) has no live sibling.
         if (onDiscard(index, caret))
             return null;
         for (Cursor cursor = index.logicalForms().cursor(f);;) {

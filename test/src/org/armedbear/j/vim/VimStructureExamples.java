@@ -99,8 +99,8 @@ public abstract class VimStructureExamples {
         at(0, 9);
     }
 
-    // A tail search starts past the whole character: c + 1 is inside the
-    // owl's surrogate pair, whose element is the caret's own.
+    // A tail search starts past the whole character: caret + 1 would be
+    // inside the owl's surrogate pair, whose element is the caret's own.
     @Test
     public void capitalEStepsOverAWholeCharacter() {
         vim("(abc\uD83E\uDD89 d)").cursor(0, 4).keys("E");
@@ -596,8 +596,8 @@ public abstract class VimStructureExamples {
         selected("a");
     }
 
-    // A selection that does not come of an ae takes whole the elements its
-    // ends touch, at the innermost level holding both, as vim-sexp's does.
+    // As in vim-sexp, ae expands an existing selection to whole elements
+    // at the innermost level that contains both ends.
     @Test
     public void visualAeAcrossLevelsTakesWholeElementsWhereBothEndsMeet() {
         vim("(x(ab)c)").cursor(0, 1).keys("vlleaed");
@@ -612,8 +612,8 @@ public abstract class VimStructureExamples {
         selected("x ");
     }
 
-    // On the blanks after a form's last element, or the last top-level one,
-    // there is no element: vim-sexp's refuse rather than take the one before.
+    // Like vim-sexp, these commands refuse after the last element, both
+    // inside a form and at the top level.
     @Test
     public void noElementOnTheBlanksAfterTheLast() {
         for (String keys : new String[] {"die", "dae", "d]e"}) {

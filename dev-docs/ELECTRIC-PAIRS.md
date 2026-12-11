@@ -25,12 +25,13 @@ in comments and strings).
   `}` opens a line between them.
 - `electric-pair-skip-whitespace`: a closer typed with only white space
   before the next closer skips over it.
-- `electric-pair-inhibit-predicate`, by default
-  `electric-pair-default-inhibit`: with `electric-pair-preserve-balance`
-  (on) it inhibits only when pairing would unbalance the buffer; otherwise
-  `electric-pair-conservative-inhibit`, which skips the pair when the
-  same character is next, on the third of a repeated character, or before
-  a word. Neither inhibits after a word.
+- `electric-pair-inhibit-predicate` defaults to
+  `electric-pair-default-inhibit`. With `electric-pair-preserve-balance`
+  on (the default), it inhibits pairing only if the pair would unbalance
+  the buffer. Otherwise it uses `electric-pair-conservative-inhibit`,
+  which skips pairing before the same character, when typing a character
+  three times in a row, or before a word. Neither rule inhibits pairing
+  after a word.
 - With a region, typing an opener or closer wraps the region in the pair.
 
 **nvim-autopairs.** Rules, each with conditions.
@@ -184,8 +185,8 @@ scan, and the modes that differ override with a literal:
 
 - `LispMode`: `"()[]\"\""` — no `'` (quotes in CL), no `{}` as a
   typed pair is fine but `'` must never pair.
-- `ClojureMode`, `EdnMode` and `ClojureReplMode`: the default
-  `"()[]{}\"\""` — `'` is quote/read-macro and never pairs.
+- `ClojureMode`, `EdnMode` and `ClojureReplMode` use the default
+  `"()[]{}\"\""`. The reader uses `'` for quoting, so it never pairs.
 - `MarkdownMode`: single backticks can use the generic pair action;
   emphasis runs and fences use the Markdown override described below,
   outside the flat pair table.

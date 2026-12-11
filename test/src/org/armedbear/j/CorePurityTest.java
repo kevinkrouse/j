@@ -81,7 +81,7 @@ public class CorePurityTest {
     }
 
     /**
-     * The extension packages a class file's bytes name, as a slash type
+     * The extension packages named by a class file's bytes, as a slash type
      * reference or a dotted reflective string. The byte search sees both:
      * a constant-pool class reference carries the slash form, and a
      * {@code Class.forName} argument carries the dotted form.

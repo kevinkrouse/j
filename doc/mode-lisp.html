@@ -10,7 +10,7 @@
 <h1>Lisp Mode</h1>
 <hr>
 <p>
-The following commands are specifically relevant in Lisp mode:
+Commands for Lisp mode:
 <ul>
 <li><a href="commands.html#backwardSexp">backwardSexp</a></li>
 <li><a href="commands.html#backwardUpList">backwardUpList</a></li>
@@ -23,11 +23,11 @@ The following commands are specifically relevant in Lisp mode:
 <li><a href="commands.html#wrapComment">wrapComment</a></li>
 </ul>
 <p>
-The expression motion commands dispatch through the active language mode.
-Common Lisp retains its own reader algorithms; <a href="mode-scheme.html">Scheme</a>
-and <a href="mode-clojure.html">Clojure</a> supply independent backends.
-Lisp API marks are resolved against the buffer owning their positions, even
-when another language buffer is active.
+Expression motions follow Common Lisp reader boundaries in Lisp mode.
+<a href="mode-scheme.html">Scheme</a> and
+<a href="mode-clojure.html">Clojure</a> use their own readers.
+The Lisp API resolves a mark in the buffer that owns it, even when another
+language's buffer is active.
 <p>
 Lisp files support <a href="structural-editing.html">structural editing</a>
 with Common Lisp reader boundaries. Use parentheses for list wraps and

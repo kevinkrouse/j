@@ -16,12 +16,11 @@ See <a href="modes.html">Modes</a> for mode detection and general properties.
 
 <h2><a name="navigation">Reader-Aware Navigation</a></h2>
 <p>
-The shared expression commands use Scheme reader boundaries, not Common Lisp
-syntax. Lists, bracketed lists, <code>#(...)</code> vectors, strings, character
-literals and quote, quasiquote, unquote and unquote-splicing prefixes move as
-whole forms. Whitespace and comments are skipped between forms. A
-<code>#;</code> datum comment consumes its following datum, including nested
-comments and reader prefixes; discarded datums are not ordinary motion targets.
+Expression commands follow Scheme reader boundaries. They move across
+whole lists, bracketed lists, <code>#(...)</code> vectors, strings and
+character literals, taking quote, quasiquote, unquote and unquote-splicing
+prefixes with their operands. They skip whitespace and comments, including
+the entire datum after a <code>#;</code>, with its nested comments and prefixes.
 <table>
 <tr><th>Key</th><th>Command</th></tr>
 <tr><td>Ctrl Alt F</td><td><a href="commands.html#forwardSexp">forwardSexp</a></td></tr>
@@ -31,12 +30,12 @@ comments and reader prefixes; discarded datums are not ordinary motion targets.
 <tr><td>Ctrl Alt U</td><td><a href="commands.html#backwardUpList">backwardUpList</a></td></tr>
 </table>
 <p>
-Unfinished or mismatched forms and unsupported reader syntax are not treated as
-complete targets. Examples of unsupported syntax include escaped vertical-bar
-identifiers, bytevectors, datum labels, reader directives and dialect-specific
-reader extensions. An unsupported datum also blocks motions within its enclosing
-top-level collection. These editing commands do not load a Scheme runtime or
-inherit Common Lisp evaluation or Hyperspec keys.
+Motions skip unfinished and mismatched forms and refuse unsupported reader
+syntax, such as escaped vertical-bar identifiers, bytevectors, datum labels,
+reader directives and dialect-specific extensions. An unsupported datum
+also blocks motions within its enclosing top-level collection. These editing
+commands don't start a Scheme runtime or use Common Lisp evaluation or
+Hyperspec keys.
 
 <h2><a name="comments">Comments and Character Literals</a></h2>
 <p>

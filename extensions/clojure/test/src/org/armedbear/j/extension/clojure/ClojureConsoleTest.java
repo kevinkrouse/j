@@ -244,9 +244,8 @@ public class ClojureConsoleTest {
 
     @Test
     void aUserKillDoesNotDropRoutedOutput() {
-        // The user's close (Esc/q) must not set the dead flag: the runtime still
-        // holds the console, so output routed while it is hidden is kept and
-        // visible once it is relinked.
+        // Esc/q leaves the console alive in the runtime. Output received
+        // while hidden must still be visible after relink.
         Immediate d = new Immediate("Clojure Output", 10);
         d.console.relink(); // list it so kill() runs the real teardown path
         d.console.kill();

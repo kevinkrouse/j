@@ -49,10 +49,10 @@ still jumps to the matching delimiter, and bracket text objects such as
 
 <h3><a name="vim-elements">Vim Element Motions and Text Objects</a></h3>
 <p>
-In Vim mode these modes add vim-sexp's element keys. An element is a form
-directly inside the enclosing form, or at the top level, with its reader
-prefixes: <code>'x</code> and <code>#_x</code> are one element each. With the
-caret on a delimiter, the caret is on that whole form.
+In Vim mode these languages use vim-sexp's element keys. An element is a
+top-level form or a direct child of the enclosing form. Reader prefixes are
+part of the element: <code>'x</code> and <code>#_x</code> are one element each.
+A caret on a delimiter targets the whole form.
 <table cellpadding="4">
 <thead><tr><th>Before</th><th>Keys</th><th>After</th></tr></thead>
 <tbody>
@@ -92,22 +92,22 @@ and <code>aw</code> keep their usual meaning.
 
 <h3><a name="vim-indent">Vim Indentation</a></h3>
 <p>
-In Vim mode, <code>=</code> re-indents a motion or Visual selection through the
-mode's formatter, as <a href="commands.html#indentRegion">indentRegion</a>
-does. Doubled, <code>==</code> indents the enclosing form (or, at the top
-level, the element) without moving the caret, and takes a count to go further
-out; <code>=-</code> indents the whole top-level form. In a mode without reader
-forms, <code>==</code> indents lines as Vim does.
+In Vim mode, <code>=</code> re-indents the range covered by a motion or
+Visual selection, using the mode's formatter like
+<a href="commands.html#indentRegion">indentRegion</a>. With a reader,
+<code>==</code> indents the enclosing form, or the element at the top level,
+and keeps the caret in place. Use a count to go further out, or
+<code>=-</code> for the whole top-level form. Without a reader,
+<code>==</code> indents lines as Vim does.
 <p>
-Two preferences change what indenting a range does, in Java and the reader
-modes other than the Lisp shell, where j recognizes every string and comment:
+In Java and the reader modes except the Lisp shell,
 <a href="preferences.html#indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a>
-also strips trailing whitespace and whitespace just inside delimiters, and
-joins lines here: a closer alone on its line moves up to the element before
-it, and an opener that ends its line pulls up the element after it.
-<a href="preferences.html#indentAlignsComments">indentAlignsComments</a> also
-aligns each group's end-of-line comments to one column. Both are off by
-default.
+strips trailing whitespace and whitespace just inside delimiters. In the
+reader modes it also moves a closer on its own line up to the preceding
+element, and pulls the next element up to an opener at the end of a line.
+<a href="preferences.html#indentAlignsComments">indentAlignsComments</a>
+aligns each group's end-of-line comments to one column. Both preferences
+are off by default.
 
 <h2><a name="edits">Changing Forms</a></h2>
 <p>
@@ -222,22 +222,20 @@ The other mode names are <code>EdnMode</code>, <code>LispMode</code>,
 
 <h3><a name="quoted-insert">Inserting a Delimiter Anyway</a></h3>
 <p>
-Typing a closer where the same closer is under the caret steps over it, and
-typing one where a closer already waits at that nesting level inserts
-nothing, so balanced code stays balanced; the status line says so. To put a
-closer in anyway, for instance to repair unbalanced code, press Alt Q
-(<a href="commands.html#quotedInsert">quotedInsert</a>) and then the
-character, or in Vim insert mode <code>Ctrl V</code> or <code>Ctrl Q</code>
-and then the character. It goes in as itself, with no pairing, like
-<a href="commands.html#forceBackspace">forceBackspace</a> deleting without
-protection. A character typed with AltGr or a dead key works too. Tab
-inserts a tab; Escape or any other key without a character, such as Enter,
-Backspace or an arrow, cancels the quote and does nothing else. In Vim,
-Alt Q is the same as <code>Ctrl V</code> in insert mode, so <code>.</code>
-repeats it, and is refused in the other modes. A mouse click, a command run
-from a menu, or a switch to another buffer or window before the character
-cancels it. Read-only buffers, column selections and protected input still
-refuse it.
+Typing a closer steps over an identical one under the caret. If a closer
+already waits at that nesting level, j inserts nothing and explains why
+in the status line. This keeps balanced code balanced. For a literal closer,
+press Alt Q (<a href="commands.html#quotedInsert">quotedInsert</a>) and type
+the character. In Vim insert mode, <code>Ctrl V</code> and <code>Ctrl Q</code>
+do the same. This skips pairing and type-over, just as
+<a href="commands.html#forceBackspace">forceBackspace</a> skips deletion
+protection. AltGr and dead keys work, and Tab inserts a literal tab.
+Escape and other non-character keys, such as Enter, Backspace or an arrow,
+cancel the quote without running their usual commands. In Vim insert mode,
+<code>.</code> repeats the insertion whether you used Alt Q or <code>Ctrl V</code>.
+Vim refuses Alt Q in other modes. A click, a menu command or a switch to
+another buffer or window cancels a pending quote. Read-only buffers,
+column selections and protected input refuse quoted insertion.
 <table cellpadding="4">
 <thead><tr><th>Before</th><th>Keys</th><th>After</th></tr></thead>
 <tbody>

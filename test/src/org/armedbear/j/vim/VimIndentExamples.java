@@ -78,7 +78,7 @@ public abstract class VimIndentExamples {
         vim(DEEP).cursor(3, 0).keys("2==");
         is("(a\n (b\n  (c\n   d)))");
         at(3, 3);
-        // Past the top-level form, the top-level form.
+        // A count past the top-level form stops at the top-level form.
         vim(DEEP).cursor(3, 0).keys("9==");
         is("(a\n (b\n  (c\n   d)))");
     }

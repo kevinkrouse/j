@@ -27,7 +27,7 @@ import org.armedbear.j.Log;
  * Community examples, see-alsos and notes from clojuredocs.org, when
  * ClojureMode.clojureDocs is true. The export is downloaded once into the
  * cache directory and refreshed in the background when a week old; a failed
- * refresh keeps the copy there is. Lookups never wait on the network.
+ * refresh keeps the cached copy. Lookups never wait on the network.
  */
 final class ClojureDocs {
     private ClojureDocs() {}
@@ -70,11 +70,10 @@ final class ClojureDocs {
         }
 
         /**
-         * The cached export, parsed; null while there is none to parse and
-         * a download runs in the background. Only the parse is waited on:
-         * community docs are supplemental and never hold the server's back
-         * for the network. A failed download is retried no sooner than RETRY
-         * later.
+         * Lookups wait only for the cached export to parse. Without a usable
+         * cache they get null while the download runs, so they can show the
+         * server's documentation without waiting for community docs. After a
+         * failed download, the next retry must wait at least RETRY.
          */
         synchronized CompletionStage<Map<String, Entry>> index() {
             if (loading == null || loading.isCompletedExceptionally()
@@ -93,7 +92,8 @@ final class ClojureDocs {
             return loading;
         }
 
-        // The cached export, refreshed in the background when old; else null, downloading it.
+        // Return the cached index and refresh it in the background if stale.
+        // Without a usable cache, start the download and return null.
         private Map<String, Entry> load() {
             if (Files.isRegularFile(file)) {
                 try {
@@ -111,7 +111,8 @@ final class ClojureDocs {
             return null;
         }
 
-        // A download in place of the index there is; when there is none (needed), a failure is the index's.
+        // Replace the index on success. Report a download failure only if
+        // there's no cached index to use (needed).
         private void refresh(boolean needed) {
             try {
                 Map<String, Entry> index = download();

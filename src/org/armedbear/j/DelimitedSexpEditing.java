@@ -313,7 +313,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         boolean forward = selection != null && buffer.getAbsoluteOffset(editor.getMark()) <= at;
         int start, end;
         if (selection != null) {
-            // A selection is wrapped as it stands; form has no extra meaning there.
+            // The selection takes precedence over the form argument.
             start = buffer.getAbsoluteOffset(selection.getBegin());
             end = buffer.getAbsoluteOffset(selection.getEnd());
         } else {

@@ -75,8 +75,8 @@ import org.armedbear.j.mode.clojure.ClojureSourceNamespace;
  * {@code cljSelectCljsBuild} chose within the project's connection, through
  * {@link NreplSession#evalCljs} and {@link NreplSession#loadFileCljs}, with
  * no JVM namespace setup. Without a selected build it is refused at dispatch.
- * A result that arrives after the buffer's dialect or the selected build
- * changed is discarded, never shown.
+ * Changing the buffer's dialect or selected build discards pending results
+ * from the previous route.
  */
 public final class ClojureSourceCommands {
     private ClojureSourceCommands() {}

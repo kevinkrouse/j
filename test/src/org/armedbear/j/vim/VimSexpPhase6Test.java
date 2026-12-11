@@ -124,9 +124,8 @@ public class VimSexpPhase6Test {
         h.assertText("  (a b)\n  (c d)\n");
     }
 
-    // A replay must not re-arm the change flag: afterCommand returns early
-    // while replaying, so a stale flag would store "." as the last change and
-    // every later "." would repeat nothing.
+    // afterCommand skips replay. Leaving the change flag set would store "."
+    // as the last change, so the next "." would repeat nothing.
     @Test
     void dotRepeatsAWrapTwice() {
         lisp("(a b c d e)").cursor(0, 3);
@@ -143,9 +142,8 @@ public class VimSexpPhase6Test {
         h.keys("<Esc>");
     }
 
-    // The take over happens before the command runs; a refusal gives the
-    // selection and the caret back, so the next structural key is not
-    // refused for a selection that is gone.
+    // A Visual wrap takes over before running. On refusal, restore the
+    // caret and clear the mark so the next structural key can run.
     @Test
     void aRefusedVisualWrapLeavesNoSelectionAndRestoresTheCaret() {
         lisp("(a b) c").cursor(0, 0);
@@ -199,8 +197,8 @@ public class VimSexpPhase6Test {
         assertSame(VimMode.NORMAL, h.vimState().getMode());
     }
 
-    // A block's range ends at the end of its bottom line; the wrap takes
-    // the block's own text, as vim-sexp's.
+    // A block's range runs to the end of its bottom line. Like vim-sexp,
+    // the wrap must use the selected columns.
     @Test
     void aBlockWrapTakesJustTheBlock() {
         lisp("a b c").cursor(0, 2);
@@ -211,8 +209,8 @@ public class VimSexpPhase6Test {
         h.assertText("a ( bc) d\n");
     }
 
-    // Over several lines a block is no span of the text: refused, with the
-    // text and the selection as they were.
+    // Wrapping requires a contiguous span. Refusing a multiline block
+    // leaves the text and selection unchanged.
     @Test
     void aBlockWrapOverSeveralLinesRefusesAndKeepsTheSelection() {
         lisp("alpha beta\ngamma delta").cursor(0, 0);

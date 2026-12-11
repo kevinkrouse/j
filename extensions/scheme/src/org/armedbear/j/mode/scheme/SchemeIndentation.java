@@ -13,15 +13,13 @@ import org.armedbear.j.Property;
 import org.armedbear.j.util.Utilities;
 
 /**
- * Scheme's line indentation, ported from LispMode's engine: the line's model
- * supplies the comment and string cases; otherwise the head of the
- * containing list decides — a special form indents its body by the indent
- * size, a call aligns under its first argument when that shares the
- * head's line, anything else goes one column past the delimiter.
+ * Scheme line indentation follows LispMode. The model line sets indentation
+ * for comments and strings. A special form indents its body by the indent
+ * size. A call aligns under its first argument if the head shares that
+ * line; otherwise indentation starts one column past the delimiter.
  *
- * <p>The walks read the formatter's masked text (see
- * {@link SchemeSyntaxIterator}), so parentheses in strings, character
- * literals and comments never count.
+ * <p>The walks use {@link SchemeSyntaxIterator} to mask parentheses in
+ * strings, character literals and comments.
  */
 final class SchemeIndentation {
     private SchemeIndentation() {}

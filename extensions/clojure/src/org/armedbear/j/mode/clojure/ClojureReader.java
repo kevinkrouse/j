@@ -32,39 +32,37 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
- * A tolerant Clojure source reader: it indexes what is written and never
- * evaluates it. Malformed and incomplete editing input is ordinary data —
- * a bad escape, a mismatched closer, a truncated literal — recorded as a
- * diagnostic on the token or form that owns it. Nothing throws for bad input.
+ * Indexes Clojure source without evaluating it. A bad escape, mismatched
+ * closer or truncated literal gets a diagnostic on its token or form.
+ * Malformed and incomplete input do not throw.
  *
- * <p>The governing rule: locating the span and judging the value are separate.
- * The span is always exact and always stops at the lexical boundary; the state
- * says what is wrong.
+ * <p>Locate the span before judging the value. Every span stops at the
+ * lexical boundary, even when its state indicates an error.
  *
  * <h2>Prefix chains</h2>
  * A run of prefixes before a value is a chain ({@code #_'foo} is {@code QUOTE}
  * inside {@code DISCARD}), listed outermost first on the decorated token or form.
  * Each prefix records its operand as the inner prefix plus the value it decorates.
- * A prefix left operand-less by end of input is PROVISIONAL; one closed off by a
- * closer is INVALID — the boundary exists, so nothing more can satisfy it.
+ * A prefix without an operand at end of input is PROVISIONAL. A closer
+ * makes it INVALID because no later input can supply its operand.
  *
  * <h2>Metadata</h2>
  * {@code ^} takes two operands, {@code ^descriptor target}, and decorates the
- * target: {@code ^:private f} decorates {@code f}, not {@code :private}. A
- * descriptor that is itself a form ({@code ^{:tag T} f}) is the metadata's own
- * value — not decorated by the {@code ^}, and not counted toward the enclosing
- * map's entry parity, since the whole construct is one value. A missing
- * descriptor or target leaves the token PROVISIONAL with that span {@code -1};
- * recovery never lets a later unrelated form steal the prefix.
+ * target: {@code ^:private f} decorates {@code f}, not {@code :private}.
+ * The descriptor form in {@code ^{:tag T} f} is the metadata's value.
+ * The prefix decorates only the target, and the whole construct counts as
+ * one value toward the enclosing map's parity. A missing descriptor or
+ * target leaves its span {@code -1} and the token PROVISIONAL. Recovery
+ * keeps unrelated forms from taking the missing operand's place.
  *
  * <h2>Discards</h2>
  * {@code #_} makes its operand discarded data, inherited by everything inside
  * it. Discarded data is never a value, so it cannot satisfy a prefix outside the
- * discard: {@code #_#_a b c} discards {@code a} and {@code b}. Ownership
- * propagates forward in O(1) amortized work per token — a frame inherits it from
- * its prefix chain or parent — so nothing is ever rescanned. Discards stay in the
- * token stream and form tree but motion queries skip them, and they are still
- * validated: {@code #_{:a}} is an odd map.
+ * discard: {@code #_#_a b c} discards {@code a} and {@code b}. Each frame
+ * inherits discard ownership from its prefix chain or parent, so the reader
+ * never rescans tokens and spends O(1) amortized work per token on ownership.
+ * Discards stay in the token stream and form tree. Motions skip them, but
+ * validation still checks them: {@code #_{:a}} is an odd map.
  *
  * <h2>Reader conditionals</h2>
  * {@code #?} and {@code #?@} require a list. Branches are never selected, and
@@ -81,10 +79,9 @@ import java.util.regex.PatternSyntaxException;
  * at the non-terminating macros {@code '}, {@code #} and {@code %}.
  *
  * <h2>Linearity</h2>
- * One pass, no suffix ever rescanned; queries on the published index are binary
- * searches over pre-sorted arrays. {@link ClojureIndex#operationCount()} is the
- * linearity witness; {@code charsConsumed} and {@code visitCount} are consistency
- * facts, not complexity measures.
+ * The reader makes one pass without rescanning suffixes. Queries use binary
+ * searches over sorted arrays. {@link ClojureIndex#operationCount()} measures
+ * the work done; {@code charsConsumed} and {@code visitCount} check coverage.
  */
 public final class ClojureReader {
     private ClojureReader() {
