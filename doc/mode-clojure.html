@@ -548,12 +548,15 @@ The eval commands and <code>cljLoadFile</code> in a <code>.cljs</code> buffer
 go to that session, never the user session. A <code>.cljc</code> buffer goes
 there after <code>cljSetBufferDialect cljs</code>, and back to the JVM after
 <code>cljSetBufferDialect clj</code>. Each evaluation names the file's
-<code>ns</code>, if it has one, and needs no namespace setup;
+<code>ns</code>, if it has one. That namespace must already be loaded in the
+JavaScript runtime. For a new namespace, use <code>cljLoadFile</code> before
+evaluating individual forms.
 <code>cljInitializeNamespace</code> and <code>cljSwitchNamespace</code> are
 for JVM namespaces only. shadow-cljs loads a ClojureScript file from disk, so
 <code>cljLoadFile</code> asks you to save it first. The status shows
-<code>[cljs]</code>, values appear inline and in the REPL, and a JavaScript
-exception or a missing runtime is reported as an error. Without a selected
+<code>[cljs]</code>. Values appear inline and in the REPL. Reader and compiler
+errors, evaluation timeouts, JavaScript exceptions and a missing runtime are
+reported as errors rather than values. Without a selected
 build, or after the build's worker exits, an evaluation is refused with a
 message naming <code>cljSelectCljsBuild</code>. A result that arrives after
 you switch the buffer's dialect or select a build again is discarded: it

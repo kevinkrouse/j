@@ -211,6 +211,8 @@ public final class ClojureSourceCommands {
         CompletionStage<NreplSession> prerequisite = setup.get()
                 .beforeLoad(loadDeclarations(source), finished).thenApply(ignored -> t.session());
         enqueue(editor, t, setup.get(), label, null, finished, true, prerequisite, session -> {
+            if (!onCapturedRoute(editor, label, source, false))
+                return null;
             if (!session.capabilities().contains("load-file")) {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
@@ -231,6 +233,8 @@ public final class ClojureSourceCommands {
             return;
         }
         enqueue(editor, t, setup, label, null, null, false, t.session().ready(), session -> {
+            if (!onCapturedRoute(editor, label, source, true))
+                return null;
             if (!session.capabilities().contains("load-file")) {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
@@ -245,12 +249,9 @@ public final class ClojureSourceCommands {
      * order: a namespace whose last declaration is complete gets that form to
      * credit; one whose last declaration is incomplete gets no form, only a
      * name whose earlier evidence the load invalidates, since it may have run
-     * an earlier form for it. A {@code .cljs} file, refused at dispatch,
-     * declares nothing.
+     * an earlier form for it. Only JVM loads use this readiness evidence.
      */
     static NamespaceSetup.LoadDeclarations loadDeclarations(ClojureSourceCapture.Captured source) {
-        if (cljsSource(source.path()))
-            return NamespaceSetup.LoadDeclarations.NONE;
         Map<String, String> forms = new LinkedHashMap<>();
         Set<String> incomplete = new LinkedHashSet<>();
         for (ClojureSourceNamespace.Declared declared : source.declarations()) {
@@ -613,6 +614,14 @@ public final class ClojureSourceCommands {
         return cljsSource(path) || cljcSource(path) && CLJC_DIALECTS.get(buffer) == Dialect.CLJS;
     }
 
+    private static boolean onCapturedRoute(Editor editor, String label, ClojureSourceCapture.Captured source,
+            boolean cljs) {
+        if (cljsRoute(source.buffer(), source.path()) == cljs)
+            return true;
+        editor.status(label + ": not sent; " + source.filename() + " now evaluates as " + (cljs ? "clj" : "cljs"));
+        return false;
+    }
+
     private static boolean cljcSource(String path) {
         return path != null && path.toLowerCase(Locale.ROOT).endsWith(".cljc");
     }
@@ -753,6 +762,8 @@ public final class ClojureSourceCommands {
             setup.get().reserveForEval(prerequisite, finished);
         }
         enqueue(editor, t, setup.get(), label, needed, finished, needed != null, prerequisite, namespace -> {
+            if (!onCapturedRoute(editor, label, source, cljs))
+                return null;
             if (namespace == null && !cljs) {
                 editor.status(label + ": the session's namespace is unknown; not sent "
                         + "(evaluate clojure.core/*ns* in the REPL, or use cljSwitchNamespace in a file with an ns form)");
@@ -951,7 +962,11 @@ public final class ClojureSourceCommands {
                         + (cljs ? "clj" : "cljs"));
                 return;
             }
-            editor.status(outcome(prefix, reply, failure));
+            String message = outcome(prefix, reply, failure);
+            if (inline && cljs && source.namespace() != null && failure == null && !reply.interrupted()
+                    && reply.data().containsKey(NreplSession.CLJS_NO_VALUE))
+                message += "; if the namespace is not loaded, use cljLoadFile first";
+            editor.status(message);
             if (inline && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null
                     && cljsRoute(source.buffer(), source.path()) == cljs)
                 ClojureInlineResults.publish(source, oneLine(reply.value()));
@@ -962,11 +977,7 @@ public final class ClojureSourceCommands {
     /** Track {@code source}'s request, sent on the {@code cljs} route, until it completes or a dialect switch discards it. */
     private static Due due(ClojureSourceCapture.Captured source, boolean cljs, NreplSession.Request request) {
         Due due = new Due(cljs);
-        // Queued before a switch, it went out on the route the buffer has left.
-        if (cljsRoute(source.buffer(), source.path()) != cljs)
-            due.discarded = request.discard();
-        else
-            DUE.computeIfAbsent(source.buffer(), ignored -> new HashMap<>()).put(request, due);
+        DUE.computeIfAbsent(source.buffer(), ignored -> new HashMap<>()).put(request, due);
         return due;
     }
 

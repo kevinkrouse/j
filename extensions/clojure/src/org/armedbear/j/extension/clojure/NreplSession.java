@@ -720,6 +720,8 @@ public final class NreplSession implements AutoCloseable {
             + "or shadow-cljs left it); select one with cljSelectCljsBuild";
     private static final String CLJS_REPLACED = "A newer CLJS build selection replaced this session; evaluate again";
     private static final String CLJS_DISCARDED = "The CLJS build selection changed; this result was discarded";
+    /** Reply flag: a CLJS reply that ran code ended with no value and its reason only in stderr. */
+    static final String CLJS_NO_VALUE = "cljs-no-value";
 
     /**
      * Selects shadow-cljs build {@code build}, with or without its colon, for
@@ -805,6 +807,27 @@ public final class NreplSession implements AutoCloseable {
         if (":missing-nrepl-middleware".equals(reply.value()))
             return "shadow-cljs's nREPL middleware is not installed";
         return reply.exception() != null ? reply.exception() : String.valueOf(reply.value());
+    }
+
+    /**
+     * Why a CLJS reply that ran code ended with no value, from what shadow-cljs wrote to
+     * stderr: a reader error names its position, a compile failure opens a ------ ERROR
+     * block whose next line names where it failed, otherwise the last line is the reason.
+     */
+    private static String cljsFailure(String stderr) {
+        String[] lines = stderr.split("\n");
+        for (int i = 0; i < lines.length; ++i) {
+            String line = lines[i].strip();
+            if (line.startsWith("[line "))
+                return line;
+            if (line.startsWith("------ ERROR")) {
+                for (int j = i + 1; j < lines.length; ++j)
+                    if (!lines[j].isBlank())
+                        return lines[j].strip();
+                return line;
+            }
+        }
+        return lastLine(stderr);
     }
 
     private static String lastLine(Object text) {
@@ -2002,6 +2025,16 @@ public final class NreplSession implements AutoCloseable {
                     // A worker exit or :cljs/quit returns the session to JVM Clojure.
                     if (":cljs/quit".equals(value) || item.stderr.indexOf("You are now in CLJ again") >= 0)
                         peer.dialect = Dialect.UNKNOWN;
+                    // shadow answers a reader or compile failure, and an eval timeout, with no
+                    // value and no error status: the reason is only in stderr.
+                    if (message.status().contains("done") && value == null && item.value == null
+                            && exception == null && item.exception == null) {
+                        String reason = cljsFailure(item.stderr.toString());
+                        if (reason != null) {
+                            exception = reason;
+                            item.control(CLJS_NO_VALUE, Boolean.TRUE);
+                        }
+                    }
                 }
                 // An inspector's value is its whole rendering, never printed output; the newest wins.
                 if (item.inspector) {

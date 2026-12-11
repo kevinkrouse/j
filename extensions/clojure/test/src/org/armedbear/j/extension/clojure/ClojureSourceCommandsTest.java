@@ -609,6 +609,25 @@ public class ClojureSourceCommandsTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedCljcSourceIsNotSentToTheJvmAfterSwitchingToCljs(boolean load, @TempDir Path directory)
+            throws Exception {
+        try (Fixture f = new Fixture(directory, "src/shared.cljc", APP_SOURCE, null)) {
+            f.caret(2, 1);
+            if (load) {
+                f.run(ClojureSourceCommands::initializeNamespace);
+                f.run(ClojureSourceCommands::loadFile);
+            } else
+                f.run(ClojureSourceCommands::evalDefn);
+            Map<String, Object> setup = tooling(f.server, NS);
+            f.run(() -> ClojureSourceCommands.setBufferDialect("cljs"));
+            done(f.server, setup, "nil");
+            f.awaitStatus("not sent; shared.cljc now evaluates as cljs");
+            f.server.assertQuiet(100);
+        }
+    }
+
     @Test
     void cljcBufferSetToCljsEvaluatesOnTheSelectedBuildAndDropsAResultAfterSwitchingBack(@TempDir Path directory)
             throws Exception {
@@ -638,6 +657,12 @@ public class ClojureSourceCommandsTest {
             assertEquals("(defn f [] #?(:clj 1 :cljs 2))", eval.get("code"));
             done(server, eval, "#'app.shared/f");
             f.awaitStatus("[cljs] shared.cljc:3 => #'app.shared/f");
+            evalDefnAt(f, 2);
+            Map<String, Object> timedOut = server.next("eval");
+            server.send(FakeNreplServer.reply(timedOut, Map.of("err", "Timeout while waiting for result.\n",
+                    "status", List.of("done"))));
+            f.awaitStatus("cljLoadFile first");
+            assertTrue(f.status().contains("[cljs] shared.cljc:3: Timeout while waiting for result."), f.status());
             // Switching the buffer back to clj while a CLJS result is due discards that result.
             evalDefnAt(f, 2);
             Map<String, Object> late = server.next("eval");
@@ -994,9 +1019,6 @@ public class ClojureSourceCommandsTest {
         NamespaceSetup.LoadDeclarations load = ClojureSourceCommands.loadDeclarations(clj);
         assertEquals(Map.of("app.a", "(ns app.a (:require x))"), load.forms());
         assertEquals(Set.of("app.b"), load.incomplete());
-        var cljs = new ClojureSourceCapture.Captured(null, "", "/p/src/app/a.cljs", "a.cljs", 1, 0, 0, 0L, null, declared);
-        assertEquals(NamespaceSetup.LoadDeclarations.NONE, ClojureSourceCommands.loadDeclarations(cljs),
-                "a refused .cljs load declares nothing");
         assertThrows(IllegalArgumentException.class, () -> new NamespaceSetup.LoadDeclarations(
                 Map.of("app.a", "(ns app.a)"), Set.of("app.a")), "a namespace is credited or invalidated, never both");
     }

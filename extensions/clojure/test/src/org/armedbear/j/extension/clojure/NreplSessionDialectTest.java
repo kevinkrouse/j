@@ -512,6 +512,41 @@ public class NreplSessionDialectTest {
     }
 
     @Test
+    void shadowStderrWithoutAValueFailsButStderrWithAValueSucceeds() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE,
+                    new ArrayBlockingQueue<>(100)));
+            try {
+                selectApp(server, session);
+                for (var example : Map.of(
+                        "[line 1, col 4] Unexpected EOF\nwhile reading input\n", "[line 1, col 4] Unexpected EOF",
+                        "------ ERROR ------\n\nSyntax error compiling form\n------\n", "Syntax error compiling form",
+                        "Timeout while waiting for result.\n", "Timeout while waiting for result.").entrySet()) {
+                    Request request = session.evalCljs(new Evaluation("(f)"));
+                    var seen = server.next("eval");
+                    server.send(FakeNreplServer.reply(seen, Map.of("err", example.getKey())));
+                    server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                    Reply reply = result(request);
+                    assertTrue(reply.error());
+                    assertEquals(example.getValue(), reply.exception());
+                    assertNull(reply.value());
+                }
+                for (String value : List.of("nil", "42")) {
+                    Request request = session.evalCljs(new Evaluation(value));
+                    var seen = server.next("eval");
+                    server.send(FakeNreplServer.reply(seen, Map.of("err", "A warning on stderr\n", "value", value)));
+                    server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                    Reply reply = result(request);
+                    assertFalse(reply.error(), reply.exception());
+                    assertEquals(value, reply.value());
+                }
+            }
+            finally { shutdown(session); }
+        }
+    }
+
+    @Test
     void shadowCljsErrorsFailTheRequestAndLeavingTheBuildEndsTheSelection() throws Exception {
         try (FakeNreplServer server = new FakeNreplServer()) {
             server.operations = operations("shadow-remote-init");
