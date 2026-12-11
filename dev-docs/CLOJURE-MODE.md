@@ -32,7 +32,7 @@ merely narrate the code, restate names or duplicate nearby documentation.
 | 6 | 1p — Clojure typed-pair integration | Accepted — three review rounds complete | Clojure, EDN and live REPL code pair after any symbol or reader prefix, as paredit/smartparens do, with character literals, real-delimiter deletion/type-over/Enter and reader-validated wrapping; `electricPairs.openLine` defaults false in all three modes, each with its own key. Transcript, prompt and raw stdin never pair. |
 | 7 | 4b — jack-in, reload and test runner | Accepted — slices 1–4 and phase-level review complete | Clojure evaluation keys in both edit modes, owned nREPL launch/restart, CIDER reload, and current-test/namespace/project runs with failure navigation. Scoped JVM, CIDER and Babashka verification and remaining review notes are recorded below. |
 | 8 | 2 — structural editing | Accepted — two independent reviews complete | Shared form transformations, Vim form motions, strict deletion and literal repair in Clojure, EDN, Lisp and Scheme files and live Clojure REPL code. 1,085 focused tests, 25 guide examples, and editor drives in Clojure, Lisp and Scheme pass. Remaining P3: redoing a wrap restores its text but not its selection. |
-| 9 | 6 — polish | Accepted — two independent reviews complete | Vim structural keys after vim-sexp (layered tables, `vimSexpMappings` opt-out), element motions and text objects, form-aware `=`/`==`/`=-` with whitespace-cleanup and comment-alignment preferences, wrap/raise/drag arguments, `expandSelection`, Scheme indentation, quoted insert, inline eval results, `(comment ...)` folding, and ClojureScript evaluation through shadow-cljs. The first four-part review found 4 P1, about 15 P2 and about 20 P3 findings; the second found 14 P1, about 20 P2 and 11 P3. All are fixed with regression tests. Optional clj-kondo diagnostics and Parinfer remain deferred. |
+| 9 | 6 — polish | Accepted — three independent reviews complete | Vim structural keys and text objects, form-aware indentation and cleanup, structural commands, `expandSelection`, Scheme indentation, quoted insert, inline eval results, comment folding, and ClojureScript through shadow-cljs. The third review fixed wrong-text paths in Vim and structural editing, unsafe cleanup inside literals, and ClojureScript error reporting. Optional clj-kondo diagnostics and Parinfer remain deferred. |
 
 ### Review record
 
@@ -96,6 +96,26 @@ merely narrate the code, restate names or duplicate nearby documentation.
     lines of multi-line strings (Lisp has no preserve scope; predates the
     phase); `foldAll` on `^{:doc …}` then `(defn …)` shows only the
     metadata line.
+  - Third independent review over the whole phase. GPT-6.2 Astra started the
+    review; Claude Opus finished after the runtime fell back on a Codex
+    usage limit. Fixes: `569dd72` (Vim), `3ecdc97` (structural edits),
+    `e8f18ef` (ClojureScript runtime), and `638f650` (indentation).
+    Text objects no longer take an unrelated newline after `$` or overflow
+    on large counts. Structural drags preserve token boundaries beside
+    discards, comments and escaped delimiters; non-insert wraps retain their
+    selections, and expanding a selection considers a form at its start.
+    Vim quote prefixes agree on non-character keys. Shadow-cljs replies
+    with stderr but no value are errors; queued `.cljc` requests do not go
+    out on a route the buffer has left.
+  - The indent preferences now apply in Java, Lisp files, Clojure files and
+    REPL input, EDN and Scheme. The Lisp shell lacks cross-line lexical
+    contexts, and Python does not recognize nested quotes in modern
+    f-strings, so neither opts in. Lisp and Scheme recognize bar symbols;
+    Lisp also carries nested block-comment depth across lines.
+  - Third-review verification: 1,399 core, 676 Clojure and 218 Scheme tests
+    passed (four assumption aborts, no failures); `RealShadowCljsTest`,
+    `bb check-core` and `bb command-summaries` passed. Pre-existing Vim `cw`
+    and core count edge cases, and Lisp `do` indentation, were out of scope.
   - Choices that differ from vim-sexp: comments are not elements; `vie`
     on `^` takes the metadata with its datum; repeated Visual `ae` extends;
     `dif` on `()` and `dis` on `""` change nothing.
@@ -3587,17 +3607,19 @@ features.
     but splits by cost (shift, group count, `textwidth`), splits at gaps of
     more than seven lines, leaves one space after an uncommented line and
     rounds to even columns.
-  - Both preferences apply in every mode: delimiters are the mode's bracket
-    pairs and comments its line-comment syntax. Strings and block comments
-    are never changed.
+  - Both preferences apply only in modes whose lexical contexts mark every
+    literal (`Mode.lexicalContextsCoverLiterals`; see the Phase 6 review
+    record for the list): delimiters are the mode's bracket pairs and
+    comments its line-comment syntax. Strings, character literals, regexes
+    and block comments are never changed.
 - **Wrapping**: `wrapParens`, `wrapBrackets` and `wrapBraces` take an
-  optional argument of space-separated words. `form` wraps the enclosing
-  form instead of the element or selection, and `tail` leaves the caret
-  before the new closer instead of after the opener. `insert` readies the
-  caret for typing: at the head, a space follows the opener when an element
-  follows. A Vim row's `thenInsert` flag, a new core row argument, enters
-  insert mode after its command succeeds and makes `.` repeat the command
-  with the typed text.
+  optional argument of space-separated words. An active selection takes
+  precedence; otherwise `form` wraps the enclosing form instead of the
+  element. `tail` puts the caret at the new closer instead of at the head.
+  `insert` consumes any selection and readies the caret for typing: at the
+  head, a space follows the opener when an element follows. A Vim row's
+  `thenInsert` flag enters insert mode after its command succeeds and makes
+  `.` repeat the command with the typed text.
   - `<LocalLeader>i` and `<LocalLeader>I` wrap the enclosing form in `()`
     with the caret at the head or tail: on `b` in `(a b c)`, `\i` gives
     `(| (a b c))` and `\I` gives `((a b c)|)`.
