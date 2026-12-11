@@ -39,6 +39,10 @@ public class CursorHighlightAgreementTest {
         "(display \"a\\\"b\")",
         "#| multi\nline |# x",
         "\"multi\nline\" y",
+        "(f '|a  )|) \"s\"",
+        "(f '|\"|) \"(  a  )\"",
+        "(f '|a\nb) \"c\"| \"d\"",
+        "#\\| |a\\|b| ; c",
     };
 
     @BeforeAll

@@ -20,7 +20,14 @@
 
 package org.armedbear.j.mode.lisp;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+
 import org.armedbear.j.CursorHighlightAgreement;
+import org.armedbear.j.EditorHarness;
+import org.armedbear.j.Formatter;
+import org.armedbear.j.Line;
+import org.armedbear.j.LineSegmentList;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -37,13 +44,44 @@ public class CursorHighlightAgreementTest {
         "\"str\" ; cmt",
         "#| blk |# x",
         "; just a comment",
-        "\"only a string\"",
         "a#|x|#b;y",
+        "(f '|a  )|) \"s\"",
+        "(f '|\"|) \"(  a  )\"",
+        "#| a #| b |# (c) |# d",
+        "(f #| a #| b\n|# (c)\n|# d)",
+        "(f '|a\nb) \"c\"| \"d\"",
     };
 
     @Test
     public void lispAgrees() {
         for (String t : FIXTURES)
             CursorHighlightAgreement.assertAgrees(LispMode.getMode(), t, COMMENT, STRING, "#|");
+    }
+
+    @Test
+    public void aListHeadKeepsItsHighlightAcrossALineBreak() {
+        EditorHarness h = EditorHarness.create("defun\n(defun f ())\n(\ndefun g ())")
+                .mode(LispMode.getMode());
+        try {
+            Formatter formatter = h.buffer().getFormatter();
+            formatter.parseBuffer();
+            Line plain = h.buffer().getFirstLine();
+            Line sameLine = plain.next();
+            Line nextLine = sameLine.next().next();
+            int highlighted = tokenFormat(formatter.formatLine(sameLine), "defun");
+            assertNotEquals(tokenFormat(formatter.formatLine(plain), "defun"), highlighted);
+            assertEquals(highlighted, tokenFormat(formatter.formatLine(nextLine), "defun"));
+        } finally {
+            h.close();
+        }
+    }
+
+    private static int tokenFormat(LineSegmentList segments, String token) {
+        for (int i = 0; i < segments.size(); i++) {
+            var segment = segments.getSegment(i);
+            if (segment.getText().trim().equals(token))
+                return segment.getFormat();
+        }
+        throw new AssertionError("No segment for " + token);
     }
 }

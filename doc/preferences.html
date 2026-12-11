@@ -1687,7 +1687,7 @@ If true, the next line after a line that ends with '{' is indented, like this:
 <dd>
 If true, indenting a range (<code>indentRegion</code>, and Vim's
 <code>=</code>, <code>==</code> and <code>=-</code>; not Tab) also
-align the end-of-line comments of each group in the indented range to a single
+aligns the end-of-line comments of each group in the indented range to a single
 column, two spaces after the group's longest code line. Only lines from the
 group's first comment to its last count, so a docstring above the comments
 does not push them out; uncommented lines between them do. A blank line ends
@@ -1695,8 +1695,8 @@ a group, and so does a line that would put the column at or past
 <a href="#wrapCol">wrapCol</a>: that line counts for neither side. Full-line
 comments are not moved. Comment starts inside strings are not comments. This
 uses the mode's line-comment syntax, and applies only in the modes whose
-syntax j recognizes completely: Java, Python, Lisp, Clojure (files and REPL
-input), EDN and Scheme.
+syntax j recognizes completely: Java, Lisp (not the Lisp shell), Clojure
+(files and REPL input), EDN and Scheme.
 <p>
 <b>See also:</b> <a href="#indentRemovesExtraWhitespace">indentRemovesExtraWhitespace</a>
 <p>
@@ -1761,7 +1761,7 @@ line or lines in question does not already start in the correct column.
 <dd>
 If true, indenting a range (<code>indentRegion</code>, and Vim's
 <code>=</code>, <code>==</code> and <code>=-</code>; not Tab) also
-remove extra whitespace in the indented range: trailing whitespace, and
+removes extra whitespace in the indented range: trailing whitespace, and
 whitespace just inside the mode's brackets (<code>(   foo a</code> becomes
 <code>(foo a</code>, <code>c   )</code> becomes <code>c)</code>). Runs of
 spaces between elements are kept, since they are usually deliberate alignment.
@@ -1770,9 +1770,10 @@ with reader forms (Clojure, EDN, Lisp, Scheme) this also joins lines: a closer
 alone on its line moves up to the element before it, and an opener that ends
 its line pulls up the element after it. Strings, character literals and block
 comments are never changed, so this applies only in the modes whose syntax j
-recognizes completely: Java, Python, Lisp, Clojure (files and REPL input), EDN
-and Scheme. In JavaScript, for example, a template string or regex looks like
-code to j.
+recognizes completely: Java, Lisp (not the Lisp shell), Clojure (files and REPL
+input), EDN and Scheme. In JavaScript, for example, a template string or regex
+looks like code to j, and in Python an f-string that reuses its quotes inside
+<code>{}</code> does.
 <p>
 <b>See also:</b> <a href="#indentAlignsComments">indentAlignsComments</a>
 <p>

@@ -23,6 +23,7 @@ import org.armedbear.j.mode.html.HtmlMode;
 import org.armedbear.j.mode.java.JavaMode;
 import org.armedbear.j.mode.js.JavaScriptMode;
 import org.armedbear.j.mode.perl.PerlMode;
+import org.armedbear.j.mode.python.PythonMode;
 import org.armedbear.j.mode.xml.XmlMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -270,6 +271,9 @@ public class VimIndentTest {
         is(js);
         in(PerlMode.getMode(), "$s =~ s/(  a)/b/;");
         is("$s =~ s/(  a)/b/;");
+        // Python 3.12's f-strings may reuse their quote inside {}.
+        in(PythonMode.getMode(), "x = f\"{d[\"(  k  )\"]}\"");
+        is("x = f\"{d[\"(  k  )\"]}\"");
     }
 
     @Test

@@ -72,6 +72,15 @@ public final class LispShellMode extends LispMode implements Mode {
     }
 
     @Override
+    public boolean lexicalContextsCoverLiterals() {
+        // LispShellFormatter gives no lexical contexts: the cleanup would
+        // fall back to the per-line legacy scans, which read prompt and
+        // output lines as code and would edit inside multi-line strings,
+        // block comments and prompts.
+        return false;
+    }
+
+    @Override
     public boolean isInQuote(Buffer buffer, Position pos) {
         buffer.refreshParse();
         // LispShellFormatter does not answer the lexical query, so this

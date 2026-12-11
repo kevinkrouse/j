@@ -55,6 +55,16 @@ public class SchemeVimIndentTest extends VimIndentExamples {
     }
 
     @Test
+    public void doIndentsAVariableListOnItsOwnLineInsideTheForm() {
+        // Emacs indents do's two leading arguments twice the indent size.
+        final String indented = "(do\n    ((i 0 (+ i 1)))\n    ((= i 3))\n  (display i))";
+        vim("(do\n((i 0 (+ i 1)))\n((= i 3))\n(display i))").cursor(0, 0).keys("=G");
+        is(indented);
+        vim("(do\n        ((i 0 (+ i 1)))\n        ((= i 3))\n(display i))").cursor(0, 0).keys("=G");
+        is(indented);
+    }
+
+    @Test
     public void quotedDataIndentsOnePastTheDelimiter() {
         vim("'(a\nb)").cursor(0, 0).keys("=-");
         is("'(a\n  b)");
@@ -101,6 +111,19 @@ public class SchemeVimIndentTest extends VimIndentExamples {
     }
 
     @Test
+    public void thePreferencesLeaveABarIdentifierAlone() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        vim("(f '|a  )|)").cursor(0, 0).keys("=G");
+        is("(f '|a  )|)");
+        // A '"' in one opens no string.
+        vim("(f '|\"|)\n(g \"(  a  )\")").cursor(0, 0).keys("=G");
+        is("(f '|\"|)\n(g \"(  a  )\")");
+        // One that goes on to the next line keeps that line as it is.
+        vim("(f '|a\n(  b  )  |)").cursor(0, 0).keys("=G");
+        is("(f '|a\n(  b  )  |)");
+    }
+
+    @Test
     public void aLinePasteKeepsStringsAndBlockComments() {
         h = open("x\n(g)\n");
         h.cursor(1, 0);
@@ -123,6 +146,16 @@ public class SchemeVimIndentTest extends VimIndentExamples {
         is("(foo #;x a\n         b)");
         vim("(foo #;(bar baz) a\nb)").cursor(0, 0).keys("=-");
         is("(foo #;(bar baz) a\n                 b)");
+    }
+
+    @Test
+    public void argumentsAlignPastADatumCommentOnABytevectorOrSyntaxQuote() {
+        vim("(foo #;#u8(1 2) a\nb)").cursor(0, 0).keys("=G");
+        is("(foo #;#u8(1 2) a\n                b)");
+        vim("(foo #;#'(x y) a\nb)").cursor(0, 0).keys("=G");
+        is("(foo #;#'(x y) a\n               b)");
+        vim("(foo #;#,@(x y) a\nb)").cursor(0, 0).keys("=G");
+        is("(foo #;#,@(x y) a\n" + " ".repeat(16) + "b)");
     }
 
     @Test

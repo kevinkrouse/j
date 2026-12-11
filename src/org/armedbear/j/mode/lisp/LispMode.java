@@ -489,6 +489,9 @@ public class LispMode extends AbstractMode implements Mode {
 
     @Override
     public int getCorrectIndentation(Line line, Buffer buffer) {
+        // A line starting inside a |…| bar symbol: its whitespace is the symbol's.
+        if (line.flags() == LispFormatter.STATE_BAR)
+            return buffer.getIndentation(line);
         final Line model = findModel(line);
         if (model == null)
             return 0;
@@ -630,7 +633,7 @@ public class LispMode extends AbstractMode implements Mode {
 
     private static Line findModel(Line line) {
         Line model = line.previous();
-        if (line.flags() == STATE_COMMENT || line.flags() == STATE_QUOTE) {
+        if ((line.flags() & STATE_MASK) == STATE_COMMENT || line.flags() == STATE_QUOTE) {
             // Any non-blank line is an acceptable model.
             while (model != null && model.isBlank())
                 model = model.previous();

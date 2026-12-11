@@ -69,7 +69,7 @@ final class SchemeIndentation {
     }
 
     private static boolean isLiteral(Line line, Buffer buffer) {
-        if (SchemeLexical.commentDepth(line.flags()) > 0)
+        if (SchemeLexical.commentDepth(line.flags()) > 0 || line.flags() == SchemeFormatter.STATE_BAR)
             return true;
         return line.flags() == STATE_QUOTE && !buffer.getBooleanProperty(Property.INDENT_STRINGS);
     }
@@ -115,6 +115,10 @@ final class SchemeIndentation {
             if (p1 != null) {
                 // Past comments to the opening '(' of the variable list.
                 p1 = skipSpace(p1);
+                // The variable list on its own line: inside the form, as
+                // Emacs indents do's two leading arguments.
+                if (p1.getLine() == line)
+                    return buffer.getCol(pos) + 2 * indentSize;
                 // Skip past variable list, then past the end test clause.
                 Position p2 = forwardSexp(p1);
                 if (p2 != null) {
@@ -323,9 +327,13 @@ final class SchemeIndentation {
         boolean skipDatum() {
             skipSpace();
             char ch = get();
-            while ("'`,@".indexOf(ch) >= 0 || ch == '#' && SchemeLexical.pair(line.getText(), offset, '#', '(')) {
-                if (!next())
-                    return false;
+            while (true) {
+                final int prefix = "'`,@".indexOf(ch) >= 0 ? 1 : ch == '#' ? dispatchPrefix(line.getText(), offset) : 0;
+                if (prefix == 0)
+                    break;
+                for (int k = 0; k < prefix; k++)
+                    if (!next())
+                        return false;
                 ch = get();
             }
             if (ch == ')' || ch == ']' || atEnd())
@@ -351,6 +359,21 @@ final class SchemeIndentation {
                 if (ch <= ' ' || ch == '(' || ch == ')' || ch == '[' || ch == ']')
                     return true;
             }
+        }
+
+        /**
+         * The characters before the datum a '#' dispatch prefixes: the '#'
+         * of #( and of R6RS's syntax quotes #' #` #, #,@ (whose quote the
+         * caller then skips), all of #u8 and #vu8; 0 for any other '#'.
+         */
+        private static int dispatchPrefix(String text, int offset) {
+            if (offset + 1 >= text.length())
+                return 0;
+            if ("('`,".indexOf(text.charAt(offset + 1)) >= 0)
+                return 1;
+            if (text.regionMatches(true, offset + 1, "u8(", 0, 3))
+                return 3;
+            return text.regionMatches(true, offset + 1, "vu8(", 0, 4) ? 4 : 0;
         }
 
         private void load(Line l) {

@@ -49,7 +49,8 @@ public final class LispFormatter extends Formatter {
     private static final int STATE_SECONDARY_KEYWORD = STATE_LAST + 8;
     private static final int STATE_PUNCTUATION = STATE_LAST + 9;
     private static final int STATE_ARGLIST = STATE_LAST + 10;
-    private static final int STATE_QUOTED_LIST = STATE_LAST + 11;
+    // A |…| bar symbol, whose text is literal; it may span lines.
+    static final int STATE_BAR = STATE_LAST + 11;
 
     // Formats.
     private static final int LISP_FORMAT_TEXT = 0;
@@ -92,10 +93,11 @@ public final class LispFormatter extends Formatter {
 
     /**
      * The context at {@code offset}, walking the line from its entering
-     * flags. Only QUOTE and COMMENT persist across lines; the paren and
-     * list states are line-local and read as NEUTRAL for pairing.
-     * {@code #| |#} block comments are not nested here, matching the
-     * formatter's own FIXME. A {@code ;} makes the rest of the line COMMENT.
+     * flags. A string, a {@code |…|} bar symbol (read as STRING, as its
+     * text is literal) and a block comment persist across lines; the pending
+     * opener used for highlighting reads as NEUTRAL for pairing.
+     * {@code #| |#} block comments nest, their depth carried in the line
+     * flags. A {@code ;} makes the rest of the line COMMENT.
      */
     @Override
     public Optional<LexicalContext> lexicalContextAt(Line line, int offset) {
@@ -127,11 +129,22 @@ public final class LispFormatter extends Formatter {
      */
     static final class Cursor extends LexicalCursor {
         private int state;
+        private int depth;
         long steps;
 
         Cursor(Line line, int upto, LexicalContext[] out) {
+            this(line, line.flags(), upto, out);
+        }
+
+        Cursor(Line line, int enteringState, int upto, LexicalContext[] out) {
             super(line, upto, out);
-            this.state = line.flags();
+            depth = commentDepth(enteringState);
+            state = depth > 0 ? STATE_COMMENT : enteringState;
+        }
+
+        /** The state the line leaves to the next, with the comment depth. */
+        int endState() {
+            return depth > 0 ? commentState(depth) : state;
         }
 
         LexicalContext run() {
@@ -143,31 +156,43 @@ public final class LispFormatter extends Formatter {
                     return ctx;
                 steps++;
                 final char c = text.charAt(i);
-                if (c == '\\') {
-                    // Escape: consumes the next character; state unchanged.
+                if (state == STATE_COMMENT) {
+                    final int delta = blockDelta(text, i);
+                    if (delta != 0) {
+                        if (inside(2, ctx))
+                            return ctx;
+                        depth += delta;
+                        if (depth == 0)
+                            state = STATE_NEUTRAL;
+                        i += 2;
+                    } else
+                        ++i;
+                } else if (c == '\\') {
+                    if (state == STATE_OPEN_PAREN)
+                        state = STATE_NEUTRAL;
                     if (inside(2, ctx))
                         return ctx;
                     i += 2;
-                } else if (state == STATE_COMMENT) {
-                    if (c == '|' && i + 1 < limit && text.charAt(i + 1) == '#') {
-                        if (inside(2, ctx))
-                            return ctx;
-                        state = STATE_NEUTRAL;
-                        i += 2; // skip '#'
-                    } else
-                        ++i;
                 } else if (state == STATE_QUOTE) {
                     if (c == '"')
+                        state = STATE_NEUTRAL;
+                    ++i;
+                } else if (state == STATE_BAR) {
+                    if (c == '|')
                         state = STATE_NEUTRAL;
                     ++i;
                 } else if (c == '"') {
                     state = STATE_QUOTE;
                     ++i;
-                } else if (c == '#' && i + 1 < limit && text.charAt(i + 1) == '|') {
+                } else if (blockDelta(text, i) == 1) {
                     if (inside(2, ctx))
                         return ctx;
                     state = STATE_COMMENT;
+                    depth = 1;
                     i += 2; // skip '|'
+                } else if (c == '|') {
+                    state = STATE_BAR;
+                    ++i;
                 } else if (c == ';') {
                     // The caret on the ';' is before the comment; after it, COMMENT.
                     if (out != null) {
@@ -176,8 +201,11 @@ public final class LispFormatter extends Formatter {
                         return null;
                     }
                     return LexicalContext.COMMENT;
-                } else
+                } else {
+                    if (!Character.isWhitespace(c))
+                        state = c == '(' ? STATE_OPEN_PAREN : STATE_NEUTRAL;
                     ++i;
+                }
             }
             return toContext(state);
         }
@@ -186,12 +214,31 @@ public final class LispFormatter extends Formatter {
     private static LexicalContext toContext(int state) {
         switch (state) {
             case STATE_QUOTE:
+            case STATE_BAR:
                 return LexicalContext.STRING;
             case STATE_COMMENT:
                 return LexicalContext.COMMENT;
             default:
                 return LexicalContext.NEUTRAL;
         }
+    }
+
+    /** 1 at a block comment's {@code #|}, -1 at its {@code |#}, else 0. */
+    private static int blockDelta(String text, int i) {
+        if (i + 1 >= text.length())
+            return 0;
+        final char c = text.charAt(i);
+        final char next = text.charAt(i + 1);
+        return c == '#' && next == '|' ? 1 : c == '|' && next == '#' ? -1 : 0;
+    }
+
+    // A block comment's line flags hold its depth above STATE_MASK.
+    private static int commentDepth(int flags) {
+        return (flags & STATE_MASK) == STATE_COMMENT ? (flags >>> 8) + 1 : 0;
+    }
+
+    private static int commentState(int depth) {
+        return (depth - 1) << 8 | STATE_COMMENT;
     }
 
     private Line currentLine;
@@ -203,9 +250,9 @@ public final class LispFormatter extends Formatter {
             switch (state) {
                 case STATE_NEUTRAL:
                 case STATE_ARGLIST:
-                case STATE_QUOTED_LIST:
                     break;
                 case STATE_QUOTE:
+                case STATE_BAR:
                     format = LISP_FORMAT_STRING;
                     break;
                 case STATE_OPEN_PAREN:
@@ -366,40 +413,44 @@ public final class LispFormatter extends Formatter {
         tokenBegin = 0;
         final String text = getDetabbedText(line);
         int state = line.flags();
+        int depth = commentDepth(state);
+        if (depth > 0)
+            state = STATE_COMMENT;
         clearSegmentList();
         final int limit = text.length();
         int i = 0;
         while (i < limit) {
             char c = text.charAt(i);
-            if (c == '\\' && i < limit - 1) {
-                i += 2;
-                continue;
-            }
             if (state == STATE_COMMENT) {
-                if (c == '|' && i < limit - 1) {
-                    c = text.charAt(i + 1);
-                    if (c == '#') {
-                        i += 2;
+                final int delta = blockDelta(text, i);
+                if (delta != 0) {
+                    i += 2;
+                    depth += delta;
+                    if (depth == 0) {
                         endToken(text, i, state);
                         state = STATE_NEUTRAL;
-                        continue;
                     }
+                    continue;
                 }
                 ++i;
                 continue;
             }
-            if (state == STATE_QUOTE) {
-                if (c == '"') {
+            if (c == '\\' && i < limit - 1) {
+                i += 2;
+                continue;
+            }
+            if (state == STATE_QUOTE || state == STATE_BAR) {
+                if (c == (state == STATE_QUOTE ? '"' : '|')) {
                     endToken(text, i + 1, state);
                     state = STATE_NEUTRAL;
                 }
                 ++i;
                 continue;
             }
-            // Reaching here, we're not in a comment or quoted string.
-            if (c == '"') {
+            // Reaching here, we're not in a comment, string or bar symbol.
+            if (c == '"' || c == '|') {
                 endToken(text, i, state);
-                state = STATE_QUOTE;
+                state = c == '"' ? STATE_QUOTE : STATE_BAR;
                 ++i;
                 continue;
             }
@@ -413,6 +464,7 @@ public final class LispFormatter extends Formatter {
                 c = text.charAt(i + 1);
                 if (c == '|') {
                     state = STATE_COMMENT;
+                    depth = 1;
                     i += 2;
                     continue;
                 }
@@ -554,7 +606,7 @@ public final class LispFormatter extends Formatter {
                 ++i;
                 continue;
             }
-            if (state == STATE_NEUTRAL || state == STATE_ARGLIST || state == STATE_QUOTED_LIST) {
+            if (state == STATE_NEUTRAL || state == STATE_ARGLIST) {
                 if (c == ':' || c == '&') {
                     endToken(text, i, state);
                     state = STATE_SECONDARY_KEYWORD;
@@ -582,152 +634,21 @@ public final class LispFormatter extends Formatter {
 
     @Override
     public boolean parseBuffer() {
+        // The cursor is the single source of transitions: each line enters
+        // with the state the one before leaves. A pending opener carries
+        // the functional position for highlighting, not a lexical context.
         int state = STATE_NEUTRAL;
         boolean changed = false;
-        Position pos = new Position(buffer.getFirstLine(), 0);
-        while (!pos.atEnd()) {
-            char c = pos.getChar();
-            if (c == EOL) {
-                if (pos.nextLine()) {
-                    changed = setLineFlags(pos.getLine(), state) || changed;
-                    continue;
-                } else
-                    break; // Reached end of buffer.
+        for (Line line = buffer.getFirstLine(); line != null; line = line.next()) {
+            if (line.flags() != state) {
+                line.setFlags(state);
+                changed = true;
             }
-            if (c == '\\') {
-                // Escape.
-                pos.skip();
-                pos.next();
-                continue;
-            }
-            // Not in comment or quoted string.
-            if (c == ';') {
-                // Single-line comment beginning. Ignore rest of line.
-                if (pos.nextLine()) {
-                    changed = setLineFlags(pos.getLine(), state) || changed;
-                    continue;
-                } else {
-                    pos.moveTo(pos.getLine(), pos.getLine().length());
-                    break; // Reached end of buffer.
-                }
-            }
-            if (c == '#') {
-                if (pos.lookingAt("#|")) {
-                    pos.skip(2);
-                    changed = skipBalancedComment(pos) || changed;
-                } else if (pos.lookingAt("#'"))
-                    pos.skip(2);
-                else
-                    pos.skip();
-                continue;
-            }
-            if (c == '"') {
-                pos.skip();
-                changed = skipString(pos) || changed;
-                continue;
-            }
-            if (c == '\'') {
-                pos.skip();
-                changed = skipQuotedObject(pos) || changed;
-                continue;
-            }
-            if (c == '(') {
-                state = STATE_OPEN_PAREN;
-                pos.skip();
-                continue;
-            }
-            if (state == STATE_OPEN_PAREN) {
-                if (!Character.isWhitespace(c))
-                    state = STATE_CAR;
-                pos.next();
-                continue;
-            }
-            if (state == STATE_CAR) {
-                if (c == ')' || Character.isWhitespace(c))
-                    state = STATE_NEUTRAL;
-                pos.next();
-                continue;
-            }
-            // Default.
-            pos.skip();
-            continue;
+            final Cursor cursor = new Cursor(line, state, line.length(), null);
+            cursor.run();
+            state = cursor.endState();
         }
         buffer.setNeedsParsing(false);
-        return changed;
-    }
-
-    private static boolean skipString(Position pos) {
-        boolean changed = false;
-        while (!pos.atEnd()) {
-            char c = pos.getChar();
-            if (c == EOL) {
-                if (pos.nextLine()) {
-                    if (setLineFlags(pos.getLine(), STATE_QUOTE))
-                        changed = true;
-                    continue;
-                } else
-                    break; // Reached end of buffer.
-            }
-            if (c == '\\') {
-                // Escape.
-                pos.skip();
-                if (pos.getChar() == EOL) {
-                    if (pos.nextLine()) {
-                        if (setLineFlags(pos.getLine(), STATE_QUOTE))
-                            changed = true;
-                        continue;
-                    } else
-                        break; // End of buffer.
-                } else {
-                    // Not end of line.
-                    pos.next();
-                    continue;
-                }
-            }
-            if (c == '"') {
-                pos.next();
-                break;
-            }
-            // Default.
-            pos.skip();
-        }
-        return changed;
-    }
-
-    private static boolean skipBalancedComment(Position pos) {
-        boolean changed = false;
-        int count = 1;
-        while (!pos.atEnd()) {
-            char c = pos.getChar();
-            if (c == EOL) {
-                if (pos.nextLine()) {
-                    if (setLineFlags(pos.getLine(), STATE_COMMENT))
-                        changed = true;
-                    continue;
-                } else
-                    break; // End of buffer.
-            }
-            if (c == '\\') {
-                // Escape.
-                pos.skip();
-                pos.next();
-                continue;
-            }
-            if (c == '#' && pos.lookingAt("#|")) {
-                pos.skip(2);
-                ++count;
-                continue;
-            }
-            if (c == '|' && pos.lookingAt("|#")) {
-                pos.skip(2);
-                if (--count == 0)
-                    break; // End of comment.
-                else
-                    continue;
-            }
-            // Default.
-            pos.skip();
-        }
         return changed;
     }
 
@@ -763,7 +684,13 @@ public final class LispFormatter extends Formatter {
                 case ';':
                 case ',':
                 case '"':
+                case '|':
                     return i;
+                case '#':
+                    if (blockDelta(text, i) == 1)
+                        return i;
+                    ++i;
+                    break;
                 case ':':
                     if (i > 0) {
                         char c = text.charAt(i - 1);
@@ -778,74 +705,6 @@ public final class LispFormatter extends Formatter {
             }
         }
         return i;
-    }
-
-    private static boolean skipQuotedObject(Position pos) {
-        boolean changed = false;
-        int count = 0;
-        while (!pos.atEnd()) {
-            char c = pos.getChar();
-            if (c == EOL) {
-                if (pos.nextLine()) {
-                    changed = setLineFlags(pos.getLine(), STATE_QUOTED_LIST) || changed;
-                    continue;
-                } else
-                    break; // End of buffer.
-            }
-            if (Character.isWhitespace(c)) {
-                pos.skip();
-                continue;
-            }
-            if (c == '\\') {
-                pos.skip();
-                pos.next();
-                continue;
-            }
-            if (c == '"') {
-                pos.skip();
-                changed = skipString(pos) || changed;
-                continue;
-            }
-            if (c == '#' && pos.lookingAt("#(")) {
-                ++count;
-                pos.skip(2);
-                continue;
-            }
-            if (c == '(') {
-                ++count;
-                pos.skip();
-                continue;
-            }
-            if (c == ')') {
-                pos.skip();
-                if (count > 0) {
-                    --count;
-                    if (count == 0)
-                        break;
-                }
-                continue;
-            }
-            // Not EOL, whitespace or paren.
-            if (count == 0) {
-                skipToken(pos);
-                break;
-            }
-            // Default.
-            pos.skip();
-        }
-        return changed;
-    }
-
-    private static boolean setLineFlags(Line line, int newFlags) {
-        if (line.flags() == newFlags)
-            return false; // No change.
-        line.setFlags(newFlags);
-        return true;
-    }
-
-    private static void skipToken(Position pos) {
-        while (!Character.isWhitespace(pos.getChar()) && pos.next())
-            ;
     }
 
     @Override

@@ -44,6 +44,9 @@ public final class SchemeFormatter extends Formatter {
     private static final int SCHEME_FORMAT_FUNCTION = 4;
     private static final int SCHEME_FORMAT_NUMBER = 5;
 
+    // A |…| identifier, whose text is literal; it may span lines.
+    static final int STATE_BAR = STATE_LAST + 1;
+
     private StringBuilder sb = new StringBuilder();
     private int tokStart;
     private record Structure(long revision, SchemeForms forms) {}
@@ -93,6 +96,7 @@ public final class SchemeFormatter extends Formatter {
                 case STATE_NEUTRAL:
                     break;
                 case STATE_QUOTE:
+                case STATE_BAR:
                     format = SCHEME_FORMAT_STRING;
                     break;
                 case STATE_IDENTIFIER:
@@ -152,7 +156,7 @@ public final class SchemeFormatter extends Formatter {
                 ++i;
                 continue;
             }
-            if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', '\\')) {
+            if (state != STATE_QUOTE && state != STATE_BAR && SchemeLexical.pair(text, i, '#', '\\')) {
                 endToken(state);
                 int end = SchemeLexical.characterEnd(text, i);
                 addSegment(text.substring(i, end), SCHEME_FORMAT_STRING);
@@ -160,7 +164,7 @@ public final class SchemeFormatter extends Formatter {
                 state = STATE_NEUTRAL;
                 continue;
             }
-            if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', ';')) {
+            if (state != STATE_QUOTE && state != STATE_BAR && SchemeLexical.pair(text, i, '#', ';')) {
                 endToken(state);
                 addSegment("#;", SCHEME_FORMAT_TEXT);
                 state = STATE_NEUTRAL;
@@ -174,20 +178,20 @@ public final class SchemeFormatter extends Formatter {
                 i = end;
                 continue;
             }
-            if (state == STATE_QUOTE) {
+            if (state == STATE_QUOTE || state == STATE_BAR) {
                 sb.append(c);
-                if (c == '"') {
+                if (c == (state == STATE_QUOTE ? '"' : '|')) {
                     endToken(state);
                     state = STATE_NEUTRAL;
                 }
                 ++i;
                 continue;
             }
-            // Reaching here, we're not in a quoted string.
-            if (c == '"') {
+            // Reaching here, we're not in a quoted string or identifier.
+            if (c == '"' || c == '|') {
                 endToken(state);
                 sb.append(c);
-                state = STATE_QUOTE;
+                state = c == '"' ? STATE_QUOTE : STATE_BAR;
                 ++i;
                 continue;
             }
@@ -393,7 +397,7 @@ public final class SchemeFormatter extends Formatter {
                         ++i;
                     continue;
                 }
-                if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', '\\')) {
+                if (state == STATE_NEUTRAL && SchemeLexical.pair(text, i, '#', '\\')) {
                     int end = SchemeLexical.characterEnd(text, i);
                     if (inside(end - i, LexicalContext.STRING)) {
                         endState = state;
@@ -402,7 +406,7 @@ public final class SchemeFormatter extends Formatter {
                     i = end;
                     continue;
                 }
-                if (state != STATE_QUOTE && SchemeLexical.pair(text, i, '#', ';')) {
+                if (state == STATE_NEUTRAL && SchemeLexical.pair(text, i, '#', ';')) {
                     if (inside(2, ctx)) {
                         endState = state;
                         return ctx;
@@ -421,8 +425,8 @@ public final class SchemeFormatter extends Formatter {
                     i = end;
                     continue;
                 }
-                if (state == STATE_QUOTE) {
-                    if (c == '"')
+                if (state == STATE_QUOTE || state == STATE_BAR) {
+                    if (c == (state == STATE_QUOTE ? '"' : '|'))
                         state = STATE_NEUTRAL;
                     ++i;
                     continue;
@@ -452,6 +456,11 @@ public final class SchemeFormatter extends Formatter {
                     i += 2;
                     continue;
                 }
+                if (c == '|') {
+                    state = STATE_BAR;
+                    ++i;
+                    continue;
+                }
                 ++i;
             }
             endState = depth > 0 ? SchemeLexical.commentState(depth) : state;
@@ -462,7 +471,7 @@ public final class SchemeFormatter extends Formatter {
     private static LexicalContext toContext(int state) {
         if (state == STATE_COMMENT)
             return LexicalContext.COMMENT;
-        if (state == STATE_QUOTE)
+        if (state == STATE_QUOTE || state == STATE_BAR)
             return LexicalContext.STRING;
         return LexicalContext.NEUTRAL;
     }
