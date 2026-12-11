@@ -37,10 +37,10 @@ final class DelimitedSexpTransform {
             return null;
         Datum form = context.form();
         return switch (operation) {
-            case SLURP_FORWARD -> slurp(reader.source(), context, at, true);
-            case SLURP_BACKWARD -> slurp(reader.source(), context, at, false);
-            case BARF_FORWARD -> barf(reader.source(), form, at, true);
-            case BARF_BACKWARD -> barf(reader.source(), form, at, false);
+            case SLURP_FORWARD -> slurp(reader, context, at, true);
+            case SLURP_BACKWARD -> slurp(reader, context, at, false);
+            case BARF_FORWARD -> barf(reader, form, at, true);
+            case BARF_BACKWARD -> barf(reader, form, at, false);
             case RAISE_SEXP -> {
                 // With form, the enclosing form itself is raised over its parent; the caret
                 // may sit on its opener, where the parent is what collection found.
@@ -122,11 +122,14 @@ final class DelimitedSexpTransform {
             return null;
         Datum first = forward ? moved : sibling, second = forward ? sibling : moved;
         String gap = s.substring(first.end(), second.start());
-        String left = separator(s, first.start() - 1, second.start());
+        String left = separator(reader, first.start() - 1, second.start());
         // The swap puts the elements' inner edges together: where the gap was empty, the
-        // boundary must separate them so they do not lex as one token.
-        String middle = gap.isEmpty() ? separator(s, second.end() - 1, first.start()) : gap;
-        String right = separator(s, first.end() - 1, second.end());
+        // boundary must separate them so they do not lex as one token. A gap holding a
+        // discard or comment keeps its text, but its own edges need the same check.
+        String middle = gap.isEmpty() ? separator(reader, second.end() - 1, first.start())
+                : separator(reader, second.end() - 1, first.end()) + gap
+                        + separator(reader, second.start() - 1, first.start());
+        String right = separator(reader, first.end() - 1, second.end());
         String text = left + s.substring(second.start(), second.end()) + middle
                 + s.substring(first.start(), first.end()) + right;
         // The caret follows the moved text: at its head, after the sibling and the gap
@@ -142,7 +145,8 @@ final class DelimitedSexpTransform {
         return outer == null ? null : outer.form();
     }
 
-    private static Change slurp(String s, Context context, int at, boolean forward) {
+    private static Change slurp(Reader reader, Context context, int at, boolean forward) {
+        String s = reader.source();
         Datum form = context.form();
         int i = context.index() + (forward ? 1 : -1);
         if (i < 0 || i >= context.siblings().size())
@@ -152,17 +156,18 @@ final class DelimitedSexpTransform {
             return null;
         if (forward) {
             int start = form.close(), end = neighbor.end();
-            String gap = start > form.open() + 1 ? separator(s, start - 1, start + 1) : "";
+            String gap = start > form.open() + 1 ? separator(reader, start - 1, start + 1) : "";
             return new Change(start, end, gap + s.substring(start + 1, end) + s.charAt(start), at);
         }
         int start = neighbor.start(), end = form.open() + 1;
         String open = s.substring(form.start(), end);
-        String gap = end < form.close() ? separator(s, form.start() - 1, end) : "";
+        String gap = end < form.close() ? separator(reader, form.start() - 1, end) : "";
         return new Change(start, end, open + s.substring(start, form.start()) + gap,
                 at < end ? start + at - form.start() : at + gap.length());
     }
 
-    private static Change barf(String s, Datum form, int at, boolean forward) {
+    private static Change barf(Reader reader, Datum form, int at, boolean forward) {
+        String s = reader.source();
         List<? extends Datum> children = form.children();
         if (children.isEmpty())
             return null;
@@ -172,7 +177,7 @@ final class DelimitedSexpTransform {
             int start = whitespace(s, gap, last.start()) ? gap : last.start();
             int close = form.close();
             String outside = !Character.isWhitespace(s.charAt(start)) ? " " : "";
-            String suffix = separator(s, close - 1, close + 1);
+            String suffix = separator(reader, close - 1, close + 1);
             int caret = at == close ? start : at < start ? at : at + 1 + outside.length();
             return new Change(start, close + 1, s.charAt(close) + outside + s.substring(start, close) + suffix, caret);
         }
@@ -180,7 +185,7 @@ final class DelimitedSexpTransform {
         int next = children.size() == 1 ? form.close() : children.get(1).start();
         int end = whitespace(s, first.end(), next) ? next : first.end();
         int openEnd = form.open() + 1;
-        String before = separator(s, form.start() - 1, openEnd);
+        String before = separator(reader, form.start() - 1, openEnd);
         String between = Character.isWhitespace(s.charAt(end - 1)) ? "" : " ";
         String emitted = s.substring(openEnd, end);
         String opener = s.substring(form.start(), openEnd);
@@ -192,8 +197,8 @@ final class DelimitedSexpTransform {
     private static Change replaceWith(Reader reader, Datum outer, int start, int end, int at) {
         String s = reader.source();
         start = Math.min(start, end);
-        String left = start < end ? separator(s, outer.start() - 1, start) : separator(s, outer.start() - 1, outer.end());
-        String right = start < end ? separator(s, end - 1, outer.end()) : "";
+        String left = separator(reader, outer.start() - 1, start < end ? start : outer.end());
+        String right = start < end ? separator(reader, end - 1, outer.end()) : "";
         Lexeme last = start < end ? lexemeAt(reader, end - 1) : null;
         // A forward splice can cut the newline that terminated an owned line comment.
         if (role(last) == Role.COMMENT && !s.startsWith("#|", last.start())
@@ -227,7 +232,7 @@ final class DelimitedSexpTransform {
                     || a.open() - a.start() != b.open() - b.start()
                     || !s.regionMatches(a.start(), s, b.start(), a.open() - a.start() + 1))
                 return null;
-            String gap = a.open() + 1 < a.close() && b.open() + 1 < b.close() ? separator(s, a.close() - 1, b.open() + 1) : "";
+            String gap = a.open() + 1 < a.close() && b.open() + 1 < b.close() ? separator(reader, a.close() - 1, b.open() + 1) : "";
             return new Change(a.close(), b.open() + 1, gap, a.close());
         }
         Lexeme first = lexemeAt(reader, a.start()), second = lexemeAt(reader, b.start());
@@ -257,8 +262,16 @@ final class DelimitedSexpTransform {
         return lexemeAt(reader, form.open()).start() != form.start();
     }
 
-    private static String separator(String s, int left, int right) {
-        return left >= 0 && right < s.length() && constituent(s.charAt(left)) && constituent(s.charAt(right)) ? " " : "";
+    private static String separator(Reader reader, int left, int right) {
+        String source = reader.source();
+        if (left < 0 || right >= source.length() || !constituent(source.charAt(right)))
+            return "";
+        if (constituent(source.charAt(left)))
+            return " ";
+        // Even a space, quote or parenthesis can end a symbol or character
+        // literal. Unlike a real delimiter it doesn't separate the next token.
+        Role role = role(lexemeAt(reader, left));
+        return role == Role.ATOM || role == Role.CHARACTER ? " " : "";
     }
 
     private static boolean constituent(char c) { return !Character.isWhitespace(c) && "()\"".indexOf(c) < 0; }

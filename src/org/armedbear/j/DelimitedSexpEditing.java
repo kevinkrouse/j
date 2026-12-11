@@ -196,30 +196,28 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
                 form = before != null && before.end() == at && before.open() >= 0 ? before
                         : context != null ? context.form() : next < siblings.size() ? siblings.get(next) : null;
             }
-            if (form == null)
+            if (form == null || !form.complete())
                 return null;
             return new StructuralEditing.Selection(buffer.getPosition(form.start()), buffer.getPosition(form.end()));
         }
         // Grow to the form enclosing the whole selection, climbing until one covers it.
         // A selection grown to whole lines reaches past its form's closer, so the
-        // outermost form still containing its start is the fallback.
+        // outermost form still containing its start is the fallback. A form that opens
+        // at the selection's start is the next one out, so the climb starts there.
         int begin = buffer.getAbsoluteOffset(mark.isBefore(dot) ? mark : dot);
         int end = buffer.getAbsoluteOffset(mark.isBefore(dot) ? dot : mark);
         StructuralEditing.Selection best = null;
-        for (int probe = begin;;) {
-            Context context = collection(reader, probe, false);
-            if (context == null)
-                break;
+        for (Context context = collection(reader, begin, true); context != null;
+                context = collection(reader, context.form().start(), false)) {
             Datum form = context.form();
+            if (!form.complete())
+                return null; // an unclosed form reaches end of file: refuse rather than select it
             if (form.start() <= begin && form.end() >= end
                     && (form.start() < begin || form.end() > end))
                 return new StructuralEditing.Selection(buffer.getPosition(form.start()),
                         buffer.getPosition(form.end()));
             best = new StructuralEditing.Selection(buffer.getPosition(form.start()),
                     buffer.getPosition(form.end()));
-            if (form.start() >= probe)
-                break;
-            probe = form.start();
         }
         return best != null && !(buffer.getAbsoluteOffset(best.begin()) == begin
                 && buffer.getAbsoluteOffset(best.end()) == end) ? best : null;
@@ -331,9 +329,8 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
             start = form.start();
             end = form.end();
         }
-        Change change = wrapPlan(reader, selection != null, forward,
-                words.any() ? words.tail() : forward, words.insert() && !words.tail() && end > start,
-                words.insert(), start, end, opener, closer);
+        Change change = wrapPlan(reader, selection != null, words.any() ? words.tail() : forward,
+                words.insert() && !words.tail() && end > start, words.insert(), start, end, opener, closer);
         if (!validChange(reader, change)) {
             editor.status("Wrapping requires complete forms or a selection within one literal");
             return;
@@ -341,7 +338,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         apply(editor, change);
     }
 
-    private Change wrapPlan(Reader reader, boolean selected, boolean forward, boolean caretAfterCloser,
+    private Change wrapPlan(Reader reader, boolean selected, boolean caretAfterCloser,
             boolean headSpace, boolean insert, int start, int end, char opener, char closer) {
         if (start >= end || reader.isDiscarded(start) || reader.isDiscarded(end - 1))
             return null;
@@ -369,9 +366,10 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         String space = headSpace ? " " : "";
         int inside = start + left.length() + space.length(), outside = inside + text.length();
         // insert readies the caret for typing, so the selection is consumed: only the caret remains.
+        // The anchor is the inner end the caret is not on, so the wrapped text stays selected.
         return new Change(start, end, left + space + text + right,
                 caretAfterCloser ? outside : start + left.length(),
-                !selected || insert ? -1 : forward ? inside : outside);
+                !selected || insert ? -1 : caretAfterCloser ? inside : outside);
     }
 
     private static boolean completeSelection(Reader reader, int start, int end) {

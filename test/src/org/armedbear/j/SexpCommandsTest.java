@@ -153,6 +153,19 @@ public class SexpCommandsTest {
     }
 
     @Test
+    void javaExpandSelectionIncludesTheOpenerAtTheMark() {
+        EditorHarness h = EditorHarness.create("f(ab);").mode(JavaMode.getMode()).cursor(0, 4);
+        try {
+            h.buffer().getFormatter().parseBuffer();
+            h.editor().setMark(0, 1);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("(ab)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
     void javaExpandSelectionLooksPastAnInnerGroupThatEndsInsideTheSelection() {
         EditorHarness h = EditorHarness.create("f((x) + y);").mode(JavaMode.getMode()).cursor(0, 8);
         try {

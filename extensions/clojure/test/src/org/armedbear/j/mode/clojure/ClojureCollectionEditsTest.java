@@ -4,6 +4,7 @@ package org.armedbear.j.mode.clojure;
 
 import static org.armedbear.j.StructuralEditing.Operation.*;
 import static org.junit.jupiter.api.Assertions.*;
+import org.armedbear.j.StructuralEditing.Args;
 import org.armedbear.j.StructuralEditing.Operation;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +14,7 @@ class ClojureCollectionEditsTest {
         int caret = marked.indexOf('|');
         String source = marked.replace("|", "");
         ClojureIndex index = ClojureReader.parse(source);
-        ClojureStructuralEdit edit = ClojureCollectionEdits.plan(index, caret, operation);
+        ClojureStructuralEdit edit = ClojureCollectionEdits.plan(index, caret, operation, Args.NONE);
         if (edit == null)
             return null;
         String result = source.substring(0, edit.begin()) + edit.replacement() + source.substring(edit.end());

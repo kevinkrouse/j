@@ -2407,9 +2407,11 @@ expansion can be cancelled by pressing Escape.
 </dl><!--<hr>-->
 
 <a name="expandSelection">expandSelection</a><dl><dd>
-Selects the reader form at or beside the caret, and each further use the
-enclosing form. When the form owns whole lines, the selection grows to whole
-lines. Each use keeps the whole of the selection it grows from: where no form
+Selects the complete reader form at or beside the caret, and each further use
+the enclosing complete form. On whitespace before a top-level element, it
+selects that element, even if it is an atom. When the form owns whole lines,
+the selection grows to whole lines. Each use keeps the whole of the selection
+it grows from: where no form
 encloses it, the selection stays as it is. In modes without a reader, it works
 through the mode's bracket matching: the word, then the bracket contents, then
 the bracketed group.
@@ -8386,12 +8388,13 @@ Wraps the current form or selection in parentheses. See
 <a href="mode-clojure.html#wrapping">Selection Wrapping</a> for the
 rules inside comments and strings.
 With the argument <code>form</code>, wraps the enclosing form rather than the
-element at the caret; with <code>tail</code>, the caret goes before the new
+element at the caret, including from a comment or discarded element in Clojure;
+with <code>tail</code>, the caret goes before the new
 closer; with <code>insert</code>, a space follows the opener when an element
 follows it, and the caret is left alone to type at, the selection consumed.
 An active selection takes precedence over <code>form</code>: it is wrapped as
 it stands, and one that does not hold whole forms or text within one literal
-is refused.
+is refused. Unless <code>insert</code> consumes it, the wrapped text stays selected.
 </dl><!--<hr>-->
 
 <a name="wrapQuotes">wrapQuotes</a><dl><dd>

@@ -43,6 +43,9 @@ final class LispStructuralPhase6Test {
         "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6",
         "dragSexpBackward → (a b) ^(c d) → (c d) (a b) → 0",
         "dragSexpForward form → (^a b) (c d) → (c d) (a b) → 6",
+        "dragSexpForward → (^(x)#|c|#z) → (z #|c|#(x)) → 8",
+        "dragSexpForward → (^a'\\)) → ('\\) a) → 5",
+        "dragSexpForward → (^a'foo\\)) → ('foo\\) a) → 8",
         "dragSexpForward → (^a'b) → ('b a) → 4",
         "dragSexpBackward → (a^'b) → ('b a) → 1"
     }, delimiter = '→', quoteCharacter = '%')
@@ -99,6 +102,7 @@ final class LispStructuralPhase6Test {
     @ParameterizedTest
     @CsvSource(value = {
         "(a ^(b c) d) → (b c)", "(a (b c)^ d) → (b c)", "(a ^'(b c) d) → '(b c)",
+        "^  alpha (b) → alpha", "^  alpha → alpha",
         "(a)\\n(b)^ → (b)", "(a) (b)^ → (b)", "^(a) (b) → (a)"
     }, delimiter = '→', quoteCharacter = '%')
     void expandSelectionFirstTakesTheFormAtOrBesideTheCaret(String marked, String expected) {
@@ -167,6 +171,60 @@ final class LispStructuralPhase6Test {
             assertNull(h.editor().getMark());
             h.keys("x");
             h.assertText("(a (x beta) c)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aWrapKeepsTheTextSelectedOppositeTheRequestedCaret(boolean tail) throws Exception {
+        EditorHarness h = lisp(tail ? "(a ^beta c)" : "(a beta^ c)");
+        try {
+            h.editor().setMark(0, tail ? 7 : 3);
+            h.editor().execute("wrapParens", tail ? "tail" : "form");
+            h.assertText("(a (beta) c)\n");
+            h.assertCursorAt(0, tail ? 8 : 4);
+            assertEquals("beta", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"(ab^) c → 0", "((ab^)) → 1"}, delimiter = '→')
+    void growthIncludesTheOpeningDelimiterAtTheMark(String marked, int mark) {
+        EditorHarness h = lisp(marked);
+        try {
+            h.editor().setMark(0, mark);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("(ab)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void anUnclosedCollectionIsNeverSelected() {
+        EditorHarness h = lisp("(^x\n(def real 1)");
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertNull(h.editor().getMark());
+            h.editor().setMark(0, 2);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("x", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {";", "\\a"})
+    void aLoneCommentMarkerButNotAnEscapedAtomBelongsToTheFormLine(String suffix) {
+        EditorHarness h = lisp("  (x\n   ^y) " + suffix + "\n(next)");
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertEquals(suffix.equals(";") ? "  (x\n   y) ;\n" : "(x\n   y)", Region.ofSelection(h.editor()).toString());
         } finally {
             h.close();
         }

@@ -12,10 +12,6 @@ import org.armedbear.j.mode.clojure.ClojureForms.Value;
 final class ClojureCollectionEdits {
     private ClojureCollectionEdits() {}
 
-    static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation) {
-        return plan(index, caret, operation, Args.NONE);
-    }
-
     static ClojureStructuralEdit plan(ClojureIndex index, int caret, Operation operation, Args words) {
         if (caret < 0 || caret > index.length())
             return null;
@@ -25,6 +21,8 @@ final class ClojureCollectionEdits {
         // A form-scoped operation, or insertion at a head or tail, takes the form whose
         // opener or reader prefix the caret is on as itself, as vim-sexp and lispy do.
         boolean formScoped = words.form() && (operation == Operation.RAISE_SEXP || dragging);
+        if (operation == Operation.RAISE_SEXP && words.form() && onDiscard(index, caret))
+            return null;
         if (formScoped || operation == Operation.INSERT_AT_HEAD || operation == Operation.INSERT_AT_TAIL) {
             ClojureForm opened = openedAt(forms, f, caret);
             if (opened != null) {
@@ -74,7 +72,7 @@ final class ClojureCollectionEdits {
     static ClojureForm openedAt(ClojureForms forms, ClojureForm parent, int caret) {
         ClojureForm at = forms.index().formAt(caret);
         if (at != null && at.formIndex() != parent.formIndex() && at.open() != null
-                && at.start() <= caret && caret <= at.open().start())
+                && (at.isMetadataDescriptor() || at.start() <= caret && caret <= at.open().start()))
             return at;
         for (Value v : forms.values(parent)) {
             if (v.start() > caret)
@@ -87,6 +85,11 @@ final class ClojureCollectionEdits {
         return null;
     }
 
+    private static boolean onDiscard(ClojureIndex index, int caret) {
+        ClojureToken token = index.tokenAt(caret);
+        return token != null && (token.isDiscarded() || token.role() == ClojureTokenRole.DISCARD);
+    }
+
     /**
      * Swaps the element at or beside the caret with its next or previous sibling, keeping
      * the text between them where it is and putting the caret at the head of the moved text.
@@ -95,8 +98,7 @@ final class ClojureCollectionEdits {
     private static ClojureStructuralEdit dragElement(ClojureIndex index, ClojureForm f, int caret, boolean forward) {
         // Physical ownership first: a discard nested in a live value's prefix chain, as in
         // ' #_x a, belongs to no sibling the logical values below would offer.
-        ClojureToken token = caret < index.length() ? index.tokenAt(caret) : null;
-        if (token != null && (token.isDiscarded() || token.role() == ClojureTokenRole.DISCARD))
+        if (onDiscard(index, caret))
             return null;
         for (Cursor cursor = index.logicalForms().cursor(f);;) {
             Value v = cursor.nextRaw();
@@ -147,8 +149,10 @@ final class ClojureCollectionEdits {
         String gap = index.source().text(first.end(), second.start());
         String left = separator(index, first.start(), second.start());
         // The swap puts the values' inner edges together: where the gap was empty, the
-        // boundary must separate them so they do not read as one token.
-        String middle = gap.isEmpty() ? separator(index, second.end(), first.start()) : gap;
+        // boundary must separate them so they do not read as one token. A gap holding a
+        // discard or comment keeps its text, but its own edges need the same check.
+        String middle = gap.isEmpty() ? separator(index, second.end(), first.start())
+                : separator(index, second.end(), first.end()) + gap + separator(index, second.start(), first.start());
         String right = separator(index, first.end(), second.end());
         String text = left + index.source().text(second.start(), second.end()) + middle
                 + index.source().text(first.start(), first.end()) + right;

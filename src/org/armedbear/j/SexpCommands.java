@@ -171,9 +171,14 @@ public final class SexpCommands {
         // selection. One that does not reach past the selection gives way to the next
         // opener of its kind further out.
         final char[] brackets = { '(', '[', '{' };
+        Position probe = start;
+        if (start.isBefore(end) && "([{".indexOf(start.getChar()) >= 0) {
+            probe = start.copy();
+            probe.next(); // Include an opener at the selection's start in the bracket scan.
+        }
         final Position[] openers = new Position[brackets.length];
         for (int i = 0; i < brackets.length; i++)
-            openers[i] = CaretCommands.findUnmatched(editor, start, brackets[i], false);
+            openers[i] = CaretCommands.findUnmatched(editor, probe, brackets[i], false);
         while (true) {
             int nearest = -1;
             for (int i = 0; i < openers.length; i++)
@@ -194,7 +199,7 @@ public final class SexpCommands {
             Position after = closer.copy();
             after.next();
             // A group that is the selection already grows nowhere: try the next opener out.
-            if (opener.isBefore(start) && after.isAfter(end))
+            if (!after.isBefore(end) && (opener.isBefore(start) || after.isAfter(end)))
                 return new Position[] { opener.copy(), after };
         }
     }
@@ -235,20 +240,31 @@ public final class SexpCommands {
     /** Whether the line holds only whitespace and comments from offset on, as the mode reads it. */
     private static boolean onlyComments(Buffer buffer, Line line, int offset) {
         final Mode mode = buffer.getMode();
-        char[] code = null;
+        while (offset < line.length() && Character.isWhitespace(line.charAt(offset)))
+            ++offset;
+        if (offset == line.length())
+            return true;
+        LexicalContext[] contexts = mode.lexicalContexts(buffer, line, line.length()).orElse(null);
         for (int i = offset; i < line.length(); i++) {
             if (Character.isWhitespace(line.charAt(i)))
                 continue;
-            if (code == null) {
-                buffer.refreshParse();
-                code = mode.getSyntaxIterator(null).hideSyntacticWhitespace(line);
+            if (commentAt(mode, buffer, line, i, contexts) || commentAt(mode, buffer, line, i + 1, contexts))
+                continue;
+            // The cursor enters a two-character comment opener only after both
+            // characters. Check the marker as a unit, not the code just before it.
+            if ((line.getText().startsWith("#|", i) || line.getText().startsWith("//", i)
+                    || line.getText().startsWith("/*", i)) && commentAt(mode, buffer, line, i + 2, contexts)) {
+                ++i;
+                continue;
             }
-            // The mode hides strings as well as comments, and a string is code.
-            if (code[i] > ' ' || mode.isInQuote(buffer, new Position(line, i))
-                    || mode.isInQuote(buffer, new Position(line, i + 1)))
-                return false;
+            return false;
         }
         return true;
+    }
+
+    private static boolean commentAt(Mode mode, Buffer buffer, Line line, int i, LexicalContext[] contexts) {
+        return (contexts == null ? mode.lexicalContext(buffer, new Position(line, i)) : contexts[i])
+                == LexicalContext.COMMENT;
     }
 
     private static void move(Editor editor, StructuralEditing.Operation operation) {

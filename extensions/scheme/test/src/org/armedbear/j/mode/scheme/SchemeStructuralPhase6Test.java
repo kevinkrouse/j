@@ -4,6 +4,7 @@ package org.armedbear.j.mode.scheme;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The Phase 6 wrap arguments, drags and cursor insertion, in Scheme. */
 final class SchemeStructuralPhase6Test {
@@ -50,6 +52,8 @@ final class SchemeStructuralPhase6Test {
         "dragSexpForward → (x ^#(a b) y) → (x y #(a b)) → 5",
         "dragSexpForward → (x ^[a b] y) → (x y [a b]) → 5",
         "dragSexpForward → ^(a b) (c d) → (c d) (a b) → 6",
+        "dragSexpForward → (^a'\\)) → ('\\) a) → 5",
+        "dragSexpForward → (^a'foo\\)) → ('foo\\) a) → 8",
         "dragSexpForward → (^a'b) → ('b a) → 4"
     }, delimiter = '→', quoteCharacter = '%')
     void phaseSixCommandsMoveTextAndCaretAsVimSexpDoes(String command, String marked, String expected, int caret)
@@ -84,6 +88,7 @@ final class SchemeStructuralPhase6Test {
 
     @ParameterizedTest
     @CsvSource(value = {
+        "^  alpha (b) → alpha", "^  alpha → alpha",
         "(a ^(b c) d) → (b c)", "(a (b c)^ d) → (b c)", "(a) (b)^ → (b)", "^(a) (b) → (a)"
     }, delimiter = '→', quoteCharacter = '%')
     void expandSelectionFirstTakesTheFormAtOrBesideTheCaret(String marked, String expected) {
@@ -91,6 +96,60 @@ final class SchemeStructuralPhase6Test {
         try {
             h.editor().executeCommand("expandSelection");
             assertEquals(expected, Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aWrapKeepsTheTextSelectedOppositeTheRequestedCaret(boolean tail) throws Exception {
+        EditorHarness h = scheme(tail ? "(a ^beta c)" : "(a beta^ c)");
+        try {
+            h.editor().setMark(0, tail ? 7 : 3);
+            h.editor().execute("wrapParens", tail ? "tail" : "form");
+            h.assertText("(a (beta) c)\n");
+            h.assertCursorAt(0, tail ? 8 : 4);
+            assertEquals("beta", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"(ab^) c → 0", "((ab^)) → 1"}, delimiter = '→')
+    void growthIncludesTheOpeningDelimiterAtTheMark(String marked, int mark) {
+        EditorHarness h = scheme(marked);
+        try {
+            h.editor().setMark(0, mark);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("(ab)", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void anUnclosedCollectionIsNeverSelected() {
+        EditorHarness h = scheme("(^x\n(define real 1)");
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertNull(h.editor().getMark());
+            h.editor().setMark(0, 2);
+            h.editor().executeCommand("expandSelection");
+            assertEquals("x", Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"; note", "#| note |#"})
+    void wholeLineGrowthIncludesTrailingComments(String suffix) {
+        EditorHarness h = scheme("  (x\n   ^y) " + suffix + "\n(next)");
+        try {
+            h.editor().executeCommand("expandSelection");
+            assertEquals("  (x\n   y) " + suffix + "\n", Region.ofSelection(h.editor()).toString());
         } finally {
             h.close();
         }
