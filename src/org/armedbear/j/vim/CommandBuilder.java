@@ -110,11 +110,13 @@ public final class CommandBuilder {
     }
 
     /**
-     * The count for the motion, with the operator's folded in.
+     * The count for the motion, with the operator's folded in, capped as a
+     * count too long to parse is: 50000d50000w must not wrap negative.
      */
     public int getEffectiveCount() {
         final int motionCount = getCount();
-        return operatorCount == 0 ? motionCount : operatorCount * motionCount;
+        return operatorCount == 0 ? motionCount
+                : (int) Math.min(Integer.MAX_VALUE, (long) operatorCount * motionCount);
     }
 
     public boolean hasEffectiveCount() {

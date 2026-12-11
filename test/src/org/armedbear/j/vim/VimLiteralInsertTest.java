@@ -295,4 +295,25 @@ public class VimLiteralInsertTest {
         h.keys(".");
         h.assertText("<aXXb>\n");
     }
+
+    // Alt Q is CTRL-V in insert mode: a key without a character ends the
+    // quote and is dropped, not run.
+    @Test
+    public void altQAndCtrlVDropAKeyWithoutACharacter() {
+        for (String quote : new String[] {"<A-q>", "<C-v>", "<C-q>"}) {
+            vim("(ab)\n");
+            h.cursor(0, 2).keys("i" + quote + "<BS><Esc>");
+            h.assertText("(ab)\n");
+            h.cursor(0, 2).keys("i" + quote + "<Left>x<Esc>");
+            h.assertText("(axb)\n");
+            h.text("(a)\n").cursor(0, 2).keys("i" + quote + "<CR><Esc>");
+            h.assertText("(a)\n");
+            h.text("aa\nbb\n").cursor(0, 0).keys("i" + quote + "<CR>x<Esc>");
+            h.assertText("xaa\nbb\n");
+            h.text("aa\nbb\n").cursor(0, 0).keys("i" + quote + "<Right>x<Esc>");
+            h.assertText("xaa\nbb\n");
+            h.close();
+            h = null;
+        }
+    }
 }

@@ -596,6 +596,87 @@ public abstract class VimStructureExamples {
         selected("a");
     }
 
+    // A selection that does not come of an ae takes whole the elements its
+    // ends touch, at the innermost level holding both, as vim-sexp's does.
+    @Test
+    public void visualAeAcrossLevelsTakesWholeElementsWhereBothEndsMeet() {
+        vim("(x(ab)c)").cursor(0, 1).keys("vlleaed");
+        is("(c)");
+        vim("(x(ab)c)").cursor(0, 4).keys("vhhhaed");
+        is("(c)");
+        vim("(x (ab) c d)").cursor(0, 1).keys("vlllae");
+        selected("x (ab) ");
+        vim("(x (ab) c d)").cursor(0, 1).keys("vlll2ae");
+        selected("x (ab) c ");
+        vim("(x a b c)").cursor(0, 1).keys("vlae");
+        selected("x ");
+    }
+
+    // On the blanks after a form's last element, or the last top-level one,
+    // there is no element: vim-sexp's refuse rather than take the one before.
+    @Test
+    public void noElementOnTheBlanksAfterTheLast() {
+        for (String keys : new String[] {"die", "dae", "d]e"}) {
+            vim("(ab cd )").cursor(0, 6).keys(keys);
+            is("(ab cd )");
+            vim("top (a b)  ").cursor(0, 10).keys(keys);
+            is("top (a b)  ");
+        }
+        vim("(ab cd)").cursor(0, 3).keys("die");
+        is("(ab )");
+        vim("(ab cd )").cursor(0, 6).keys("d[e");
+        is("(ab  )");
+    }
+
+    // A count too big for an index, or for the product of two counts,
+    // takes as many as there are.
+    @Test
+    public void hugeCountsTakeAllThereAre() {
+        vim("(a b c d)").cursor(0, 5).keys("d2147483647ie");
+        is("(a b )");
+        vim("(a b c d)").cursor(0, 3).keys("d2147483647]e");
+        is("(a b )");
+        vim("(a b c d)").cursor(0, 5).keys("d2147483647[e");
+        is("( c d)");
+        vim("(a b c d)").cursor(0, 5).keys("50000d50000if");
+        is("()");
+    }
+
+    // $ leaves the caret standing for the line's end; a text object after
+    // it selects its own span, never the newline.
+    @Test
+    public void aTextObjectAfterDollarLeavesTheNewline() {
+        for (String keys : new String[] {"$[ed", "v$[ed", "V$[ed"}) {
+            vim("a b c\ntail").cursor(0, 1).keys(keys);
+            is("a  c\ntail");
+        }
+        vim("(a b c)\n(p q)").cursor(0, 1).keys("v$ied");
+        is("\n(p q)");
+    }
+
+    // vim-sexp's objects select in Visual mode, where d keeps a span that
+    // crosses lines characterwise.
+    @Test
+    public void dOfAStructuralObjectAcrossLinesStaysCharacterwise() {
+        vim("a\n(b\n c)\nd").cursor(0, 0).keys("d]e");
+        is("a\n\nd");
+        vim("(f\n \"ab\ncd\"\n z)").cursor(1, 0).keys("d]e");
+        is("(f\n \n z)");
+    }
+
+    // aF takes the top-level element with its prefixes, so the quote does
+    // not stay behind to quote the next datum.
+    @Test
+    public void aFTakesTheTopLevelFormsPrefixes() {
+        assumeTrue(quotes());
+        vim("'(a b) foo").cursor(0, 5).keys("daF");
+        is(" foo");
+        vim("'(a (b)) foo").cursor(0, 6).keys("daF");
+        is(" foo");
+        vim("'(a b) foo").cursor(0, 2).keys("diF");
+        is("'() foo");
+    }
+
     // ------------------------------------------------------------ wrapping
 
     // The keys, not only the commands: each row enters Insert mode inside

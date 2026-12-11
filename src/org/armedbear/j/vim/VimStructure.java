@@ -170,9 +170,13 @@ final class VimStructure {
                 j = here.index + (forward ? 1 : -1);
             else
                 j = forward ? firstStartAfter(children, c) : firstEndAfter(children, c) - 1;
+            // On the blanks after the last element there is none after it,
+            // as vim-sexp's: it refuses.
+            if (here.index < 0 && j == children.size())
+                return null;
             if (j < 0 || j >= children.size())
-                j = here.index >= 0 ? here.index : forward ? children.size() - 1 : 0;
-            final int k = clamp(j + (forward ? 1 : -1) * (ctx.count - 1), children.size());
+                j = here.index >= 0 ? here.index : 0;
+            final int k = clamp(j + (forward ? 1L : -1L) * (ctx.count - 1), children.size());
             // An unclosed form's provisional end can run to the end of the
             // buffer: an operator must not take that.
             for (int i = Math.min(j, k); i <= Math.max(j, k); i++)
@@ -202,7 +206,7 @@ final class VimStructure {
             final List<Level> levels = within.levels();
             if (levels.size() == 1)
                 return current(s, here);
-            return formRange(ctx, within, levels.get(Math.min(ctx.count, levels.size() - 1) - 1), inner);
+            return formRange(ctx, within, levels.get(Math.min(ctx.count, levels.size() - 1) - 1), inner, false);
         });
     }
 
@@ -211,7 +215,7 @@ final class VimStructure {
         return select(ctx.editor.getBuffer(), from, s -> {
             final List<Level> levels = s.levels();
             if (levels.size() > 1)
-                return formRange(ctx, s, levels.get(levels.size() - 2), inner);
+                return formRange(ctx, s, levels.get(levels.size() - 2), inner, true);
             final Located here = locate(s);
             if (here == null)
                 return null;
@@ -219,7 +223,7 @@ final class VimStructure {
             if (on == null || on.kind() != ElementKind.FORM)
                 return current(s, here);
             final Structure within = structure(ctx.editor.getBuffer(), s.position().apply(on.innerStart()));
-            return within == null ? null : formRange(ctx, within, within.levels().get(0), inner);
+            return within == null ? null : formRange(ctx, within, within.levels().get(0), inner, true);
         });
     }
 
@@ -267,22 +271,16 @@ final class VimStructure {
             if (s == null || e == null)
                 return null;
             final int a = s.caret();
-            final int b = e.caret();
-            for (Level level : s.levels()) {
-                final Element form = level.form();
-                if (form != null && (a < form.innerStart() || b >= form.innerEnd()))
-                    continue;
-                Line first = range.start.getLine();
-                Line last = range.lastLine();
-                for (Element child : level.children()) {
-                    if (child.start() <= a && a < child.end())
-                        first = s.position().apply(child.start()).getLine();
-                    if (child.start() <= b && b < child.end())
-                        last = s.position().apply(child.end()).getLine();
-                }
-                return VimRange.lines(first, last);
+            final Level level = holding(s, a, e.caret());
+            Line first = range.start.getLine();
+            Line last = range.lastLine();
+            for (Element child : level.children()) {
+                if (child.start() <= a && a < child.end())
+                    first = s.position().apply(child.start()).getLine();
+                if (child.start() <= e.caret() && e.caret() < child.end())
+                    last = s.position().apply(child.end()).getLine();
             }
-            return null;
+            return VimRange.lines(first, last);
         });
     }
 
@@ -303,8 +301,9 @@ final class VimStructure {
     /**
      * ie ae -- the element at the caret, or [count] of them: a comment or a
      * string, a form when on one of its delimiters, a prefixed datum when on
-     * a prefix, else the atom. ae takes the whitespace a deletion should, and
-     * again in Visual mode extends the selection by an element.
+     * a prefix, else the atom. ae takes the whitespace a deletion should. In
+     * Visual mode ae takes whole the elements the selection touches, at the
+     * innermost level holding both its ends, and after an ae grows by one.
      */
     static VimRange element(MotionContext ctx, Position from, boolean inner) {
         final Buffer buffer = ctx.editor.getBuffer();
@@ -320,34 +319,45 @@ final class VimStructure {
             final Located here = locate(s);
             if (here == null || here.children.isEmpty())
                 return null;
-            final List<Element> children = here.children;
+            Level level = here.level;
+            List<Element> children = here.children;
             final int c = s.caret();
-            int first = here.index;
-            if (first < 0) {
-                first = firstStartAfter(children, c);
-                if (first == children.size())
-                    first = children.size() - 1;
-            }
-            int last = clamp(first + ctx.count - 1, children.size());
+            int first = -1;
+            int last = -1;
             final Position mark = ctx.editor.getMark();
+            final boolean extending = mark != null && ctx.state.isElementSelection(mark, from);
             if (!inner && !ctx.forOperator && ctx.state.getMode().isVisual() && mark != null
-                    && (!mark.equals(from) || ctx.state.isElementSelection(mark, from))) {
+                    && (!mark.equals(from) || extending)) {
                 final Structure other = structure(buffer, mark);
                 if (other != null) {
                     final int start = Math.min(c, other.caret());
                     final int end = Math.max(c, other.caret()) + 1;
-                    final int a = firstEndAfter(children, start);
-                    final int b = firstStartAfter(children, end - 1) - 1;
+                    final Level holding = holding(s, start, end - 1);
+                    final List<Element> elements = holding.children();
+                    final int a = firstEndAfter(elements, start);
+                    final int b = firstStartAfter(elements, end - 1) - 1;
                     if (a <= b) {
+                        level = holding;
+                        children = elements;
                         first = a;
-                        last = clamp(b + ctx.count, children.size());
+                        // A selection ae made grows by [count] elements; any
+                        // other first takes whole the elements it touches.
+                        last = clamp(b + (long) ctx.count - (extending ? 0 : 1), children.size());
                     }
                 }
+            }
+            if (first < 0) {
+                first = here.index >= 0 ? here.index : firstStartAfter(children, c);
+                // On the blanks after the last element there is none to
+                // take, as vim-sexp's: it refuses.
+                if (first == children.size())
+                    return null;
+                last = clamp(first + (long) ctx.count - 1, children.size());
             }
             for (int i = first; i <= last; i++)
                 if (!children.get(i).complete())
                     return null;
-            return inner ? span(s, children, first, last) : outer(s, here.level, children, first, last);
+            return inner ? span(s, children, first, last) : outer(s, level, children, first, last);
         });
     }
 
@@ -412,19 +422,24 @@ final class VimStructure {
         return n;
     }
 
-    private static VimRange formRange(MotionContext ctx, Structure s, Level level, boolean inner) {
+    /** A form's span; aF's with its reader prefixes, so {@code daF} leaves no quote to take the next datum. */
+    private static VimRange formRange(MotionContext ctx, Structure s, Level level, boolean inner, boolean prefixes) {
         final Element form = level.form();
         if (!form.complete())
             return null;
         if (!inner)
-            return range(s, form.open(), form.end());
+            return range(s, prefixes ? form.start() : form.open(), form.end());
         final List<Element> children = level.children();
         if (children.isEmpty())
             return ctx.forOperator ? range(s, form.innerStart(), form.innerStart()) : null;
         return span(s, children, 0, children.size() - 1);
     }
 
-    /** The element at the caret, or the next one; at the top level, if and iF take it whole. */
+    /**
+     * The element at the caret, or the next one, or on the blanks after the
+     * last that one, as vim-sexp's == takes it; at the top level, if and iF
+     * take it whole.
+     */
     private static VimRange current(Structure s, Located here) {
         final List<Element> children = here.children;
         int i = here.index >= 0 ? here.index : firstStartAfter(children, s.caret());
@@ -530,8 +545,20 @@ final class VimStructure {
         }
     }
 
-    private static int clamp(int index, int size) {
-        return Math.max(0, Math.min(size - 1, index));
+    /** An index clamped to a list's, in long so that a huge count cannot overflow first. */
+    private static int clamp(long index, int size) {
+        return (int) Math.max(0, Math.min(size - 1, index));
+    }
+
+    /** The innermost level whose inside holds offsets a to b, the top level at worst. */
+    private static Level holding(Structure s, int a, int b) {
+        final List<Level> levels = s.levels();
+        for (Level level : levels) {
+            final Element form = level.form();
+            if (form == null || form.innerStart() <= a && b < form.innerEnd())
+                return level;
+        }
+        return levels.get(levels.size() - 1);
     }
 
     /** The first child starting after offset, or size. */

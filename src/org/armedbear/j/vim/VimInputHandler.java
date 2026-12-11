@@ -259,18 +259,17 @@ public final class VimInputHandler implements InputHandler {
             state.noteInsertStart(editor);
             if (quotingNext) {
                 // A character, or what leads up to one, waits for its key typed
-                // event; any other key ends the quote and goes on as itself, as
-                // after CTRL-V.
+                // event; any other key ends the quote and is dropped, as after
+                // CTRL-V and j's own Alt Q.
                 if (!isNamedKey(keyCode) && !isChorded(modifiers)
                         || EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
                     return Result.DEFER;
                 quotingNext = false;
                 // Tab is a character too, as after vim's CTRL-V: a tab, not
                 // j's Tab command.
-                if (keyCode == KeyEvent.VK_TAB && modifiers == 0) {
+                if (keyCode == KeyEvent.VK_TAB && modifiers == 0)
                     typeLiteralText(editor, "\t");
-                    return Result.CONSUMED;
-                }
+                return Result.CONSUMED;
             }
             // The rest of a binding, as the register after CTRL-R. A
             // character waits for its key typed event, an AltGr one too.
@@ -1731,7 +1730,10 @@ public final class VimInputHandler implements InputHandler {
             return;
 
         if (operator != null) {
-            applyOperator(editor, operator, deleteRule(operator, range), count, countGiven, null);
+            // vim-sexp's objects select in Visual mode, where d never turns
+            // a characterwise span linewise.
+            applyOperator(editor, operator, command.getBoolean("charwise") ? range : deleteRule(operator, range),
+                    count, countGiven, null);
             return;
         }
         // From V or CTRL-V a characterwise object makes the selection
@@ -1761,6 +1763,9 @@ public final class VimInputHandler implements InputHandler {
             last.prev();
         editor.setDot(last);
         state.setVisualFormEnd(null);
+        // The span is the selection now: a $ before it no longer stands for
+        // the line's end, which would take the newline too.
+        state.clearDesiredColumn();
         editor.moveCaretToDotCol();
         // A linewise object -- ip, or a block alone on its lines -- selects
         // whole lines, which is visual line mode rather than a selection that
