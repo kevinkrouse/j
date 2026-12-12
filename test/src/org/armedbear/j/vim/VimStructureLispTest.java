@@ -43,6 +43,20 @@ public class VimStructureLispTest extends VimStructureExamples {
     }
 
     @Test
+    public void aeKeepsTheNewlineEndingASurvivingComment() {
+        vim("(a ; note\n b)").cursor(1, 1).keys("dae");
+        is("(a ; note\n)");
+        vim("(a ; note  \n b)").cursor(1, 1).keys("dae");
+        is("(a ; note  \n)");
+    }
+
+    @Test
+    public void aeDeletingACommentDoesNotMergeAtoms() {
+        vim("(foo; note\n bar)").cursor(0, 5).keys("dae");
+        is("(foo bar)");
+    }
+
+    @Test
     public void withoutAReaderTheKeysAreCoreOnes() {
         h = EditorHarness.create().mode(PlainTextMode.getMode()).vim().value("(a (b c) d)");
         h.cursor(0, 1).keys("WW");

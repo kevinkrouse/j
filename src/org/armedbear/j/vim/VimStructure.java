@@ -311,9 +311,15 @@ final class VimStructure {
             final Element literal = s.literal();
             if (literal != null && literal.kind() == ElementKind.COMMENT) {
                 int end = literal.end();
-                if (!inner)
-                    while (s.space().test(end))
-                        ++end;
+                if (!inner) {
+                    int after = end;
+                    while (s.space().test(after))
+                        ++after;
+                    if (after == end || !beside(s, literal.start() - 1) || !beside(s, after))
+                        end = after;
+                    else
+                        end = after - 1; // Leave a separator between the surviving tokens.
+                }
                 return range(s, literal.start(), end);
             }
             final Located here = locate(s);
@@ -357,8 +363,24 @@ final class VimStructure {
             for (int i = first; i <= last; i++)
                 if (!children.get(i).complete())
                     return null;
-            return inner ? span(s, children, first, last) : outer(s, level, children, first, last);
+            return inner ? span(s, children, first, last) : outer(buffer, s, level, children, first, last);
         });
+    }
+
+    private static boolean beside(Structure s, int offset) {
+        if (offset < 0 || s.space().test(offset))
+            return false;
+        final Position p = s.position().apply(offset);
+        return p != null && p.getOffset() < p.getLine().length();
+    }
+
+    private static int keepLineComment(Buffer buffer, Structure s, int lead, int start) {
+        final Structure before = structure(buffer, s.position().apply(lead - 1));
+        final Element comment = before == null ? null : before.literal();
+        if (comment == null || comment.kind() != ElementKind.COMMENT || comment.end() >= start)
+            return lead;
+        final Position head = s.position().apply(comment.start());
+        return head.getLine().charAt(head.getOffset()) == ';' ? comment.end() + 1 : lead;
     }
 
     /**
@@ -367,7 +389,7 @@ final class VimStructure {
      * the element before and on to the closer. At the top level lines are
      * never joined: only blanks on the element's own line go with it.
      */
-    private static VimRange outer(Structure s, Level level, List<Element> children, int first, int last) {
+    private static VimRange outer(Buffer buffer, Structure s, Level level, List<Element> children, int first, int last) {
         final Element a = children.get(first);
         final Element b = children.get(last);
         final boolean previous = first > 0;
@@ -384,7 +406,7 @@ final class VimStructure {
             while (trail < after && s.space().test(trail))
                 ++trail;
             if (!next || !previous)
-                start = lead;
+                start = lead < start && lead > before ? keepLineComment(buffer, s, lead, start) : lead;
             end = trail;
             return range(s, start, end);
         }

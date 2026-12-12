@@ -340,7 +340,7 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
 
     private Change wrapPlan(Reader reader, boolean selected, boolean caretAfterCloser,
             boolean headSpace, boolean insert, int start, int end, char opener, char closer) {
-        if (start >= end || reader.isDiscarded(start) || reader.isDiscarded(end - 1))
+        if (start >= end || reader.cutsDiscardedDatum(start, end))
             return null;
         String source = reader.source();
         Lexeme first = lexemeAt(reader, start), last = lexemeAt(reader, end - 1);
@@ -443,8 +443,16 @@ public abstract class DelimitedSexpEditing implements StructuralEditing {
         Reader revised = parse(candidate);
         int left = start - scopeStart, right = left + change.text().length();
         return !revised.hasError(0, candidate.length())
+                && (before != after || role(before) != Role.COMMENT || !source.startsWith("#|", before.start())
+                        || keepsComment(before, lexemeAt(revised, left - 1), scopeStart, change.text().length() - (end - start)))
                 && keepsBoundary(before, start, lexemeAt(revised, left - 1), left, true)
                 && keepsBoundary(after, end, lexemeAt(revised, right), right, false);
+    }
+
+    // A partial edit can close a nested block comment early and still parse as valid code.
+    private static boolean keepsComment(Lexeme original, Lexeme revised, int scopeStart, int delta) {
+        return role(revised) == Role.COMMENT && revised.complete()
+                && revised.start() == original.start() - scopeStart && revised.end() == original.end() - scopeStart + delta;
     }
 
     private static boolean keepsBoundary(Lexeme original, int oldEdge, Lexeme revised, int newEdge, boolean left) {

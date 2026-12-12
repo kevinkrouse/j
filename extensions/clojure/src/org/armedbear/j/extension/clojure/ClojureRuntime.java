@@ -547,7 +547,8 @@ public final class ClojureRuntime implements AutoCloseable {
                 output.append(event.text());
                 break;
             case VALUE:
-                output.append(event.text() + "\n");
+                if (!event.isDiscarded())
+                    output.append(event.text() + "\n");
                 break;
             case ERROR:
                 output.append("ERROR: " + event.text() + "\n");

@@ -72,6 +72,14 @@ public class SchemeVimIndentTest extends VimIndentExamples {
         is("`(c\n  d)");
     }
 
+    @Test
+    public void aDiscardSkipsTheEntirePrefixedDatumIncludingTrivia() {
+        vim("(foo #;' (gone) x\ny)").keys("ggVG=");
+        is("(foo #;' (gone) x\n                y)");
+        vim("(foo #;' #| note |# (gone) x\ny)").keys("ggVG=");
+        is("(foo #;' #| note |# (gone) x\n                           y)");
+    }
+
     // ------------------------------------- strings and block comments
 
     @Test

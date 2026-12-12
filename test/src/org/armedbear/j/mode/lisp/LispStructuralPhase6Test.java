@@ -15,6 +15,21 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** The Phase 6 wrap arguments, drags, cursor insertion and expandSelection, in Lisp. */
 final class LispStructuralPhase6Test {
+    @Test
+    void wrappingNestedCommentTextCannotExposeCode() throws Exception {
+        String source = "(f #| #| a |# LIVE #| b |# |# y)";
+        int begin = source.indexOf("#| a") + 1, end = source.indexOf("b |#") + 3;
+        EditorHarness h = EditorHarness.create(source).mode(LispMode.getMode()).cursor(0, end);
+        try {
+            h.editor().setMark(0, begin);
+            h.editor().execute("wrapParens", "form");
+            h.assertText(source + "\n");
+            assertEquals(source.substring(begin, end), Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
     private static EditorHarness lisp(String marked) {
         int at = marked.indexOf('^');
         String source = marked.replace("^", "");

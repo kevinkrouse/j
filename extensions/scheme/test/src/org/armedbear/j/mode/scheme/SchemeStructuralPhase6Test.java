@@ -71,8 +71,37 @@ final class SchemeStructuralPhase6Test {
         }
     }
 
+    @Test
+    void canWrapASelectionStartingWithACompleteDiscard() throws Exception {
+        EditorHarness h = scheme("(a #;x b^ c)");
+        try {
+            h.editor().setMark(0, 3);
+            h.editor().executeCommand("wrapParens");
+            h.assertText("(a (#;x b) c)\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void wrappingNestedCommentTextCannotExposeCode() throws Exception {
+        String source = "(f #| #| a |# LIVE #| b |# |# y)";
+        int begin = source.indexOf("#| a") + 1, end = source.indexOf("b |#") + 3;
+        EditorHarness h = EditorHarness.create(source).mode(SchemeMode.getMode()).cursor(0, end);
+        try {
+            h.editor().setMark(0, begin);
+            h.editor().execute("wrapParens", "form");
+            h.assertText(source + "\n");
+            assertEquals(source.substring(begin, end), Region.ofSelection(h.editor()).toString());
+        } finally {
+            h.close();
+        }
+    }
+
     @ParameterizedTest
-    @CsvSource(value = {"dragSexpForward → (x ^#;a b c)", "dragSexpForward → (x) ^(y)"},
+    @CsvSource(value = {"dragSexpForward → (x ^#;a b c)", "dragSexpForward → (x) ^(y)",
+            "raiseSexp → (a ^#;x b c)", "wrapParens insert → (a ^#;x b c)",
+            "raiseSexp → (a #;^x b c)", "wrapParens insert → (a #;^x b c)"},
             delimiter = '→', quoteCharacter = '%')
     void phaseSixRefusalsLeaveTextAndCaretAlone(String command, String marked) throws Exception {
         EditorHarness h = scheme(marked);

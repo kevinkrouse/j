@@ -232,6 +232,7 @@ public final class ClojureSourceCommands {
             editor.status(label + ": save it first; shadow-cljs loads ClojureScript from the file on disk");
             return;
         }
+        var selection = t.session().cljsSelection();
         enqueue(editor, t, setup, label, null, null, false, t.session().ready(), session -> {
             if (!onCapturedRoute(editor, label, source, true))
                 return null;
@@ -239,7 +240,7 @@ public final class ClojureSourceCommands {
                 editor.status("Server does not advertise load-file; cannot load " + source.filename());
                 return null;
             }
-            return report(editor, t, session.loadFileCljs(source.source(), source.path(), source.filename()), label,
+            return report(editor, t, session.loadFileCljs(selection, source.source(), source.path(), source.filename()), label,
                     source, true, false);
         });
     }
@@ -739,6 +740,7 @@ public final class ClojureSourceCommands {
             return;
         NreplSession session = t.session();
         boolean cljs = cljsRoute(source.buffer(), source.path());
+        var selection = cljs ? session.cljsSelection() : null;
         // Never bootstrap an ns or evaluate the selection on a server without an inspector.
         if (inspecting && (cljs || !session.supportsInspection())) {
             editor.status(cljs ? "Inspect Region requires JVM Clojure source"
@@ -772,11 +774,9 @@ public final class ClojureSourceCommands {
             var eval = new NreplSession.Evaluation(source.source(), namespace, source.path(), source.line(), source.column());
             if (inspecting)
                 return inspect(editor, t, source.buffer(), eval);
-            var request = cljs ? session.evalCljs(eval) : session.evalInteractiveSource(eval);
-            if (request.sessionId() != null) {
+            var request = cljs ? session.evalCljs(selection, eval) : session.evalInteractiveSource(eval);
+            if (request.sessionId() != null)
                 flashEvaluatedRegion(editor, source);
-                ClojureInlineResults.retract(source.buffer());
-            }
             return report(editor, t, request, label, source, cljs, true);
         });
     }
@@ -948,7 +948,11 @@ public final class ClojureSourceCommands {
         String prefix = "[" + request.dialect().label() + "] " + label;
         editor.status(prefix + " ...");
         trackInput(target, request);
-        Due due = source == null ? null : due(source, cljs, request);
+        Due due = source == null || request.sessionId() == null ? null : due(source, cljs, request);
+        if (inline && due != null) {
+            LATEST_INLINE.put(source.buffer(), due);
+            ClojureInlineResults.retract(source.buffer());
+        }
         request.result().whenComplete((reply, failure) -> SwingUtilities.invokeLater(() -> {
             if (due != null) {
                 Map<NreplSession.Request, Due> buffered = DUE.get(source.buffer());
@@ -967,7 +971,8 @@ public final class ClojureSourceCommands {
                     && reply.data().containsKey(NreplSession.CLJS_NO_VALUE))
                 message += "; if the namespace is not loaded, use cljLoadFile first";
             editor.status(message);
-            if (inline && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null
+            if (inline && due != null && LATEST_INLINE.get(source.buffer()) == due
+                    && failure == null && !reply.interrupted() && !reply.error() && reply.value() != null
                     && cljsRoute(source.buffer(), source.path()) == cljs)
                 ClojureInlineResults.publish(source, oneLine(reply.value()));
         }));
@@ -993,6 +998,9 @@ public final class ClojureSourceCommands {
 
     // Source evaluations and loads still due, by buffer. EDT only.
     private static final Map<Buffer, Map<NreplSession.Request, Due>> DUE = new WeakHashMap<>();
+
+    // The latest dispatched eval owns the inline result even after its request completes. EDT only.
+    private static final Map<Buffer, Due> LATEST_INLINE = new WeakHashMap<>();
 
     /** Register before the EDT can deliver need-input; a retired request only clears its own prompt. */
     private static void trackInput(Target target, NreplSession.Request request) {

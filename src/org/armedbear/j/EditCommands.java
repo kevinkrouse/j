@@ -883,10 +883,6 @@ public final class EditCommands {
                 insertQuoted(editor, '\t');
                 return true;
             }
-            // The typed event that follows says which character it is.
-            if (event.getKeyCode() != KeyEvent.VK_ESCAPE && c != KeyEvent.CHAR_UNDEFINED
-                    && !Character.isISOControl(c) && (modifiers & ~SHIFT_MASK) == 0)
-                return false;
             if (waitsForCharacter(event.getKeyCode(), c, modifiers))
                 return false;
             editor.setQuotedInsert(false);
@@ -902,13 +898,33 @@ public final class EditCommands {
     }
 
     /**
-     * Whether a key press only leads up to a character, which its key typed event
-     * will carry: AltGr (Ctrl with Alt on Windows), a dead key, Compose or Caps Lock.
+     * Whether a press can lead to a typed character. Some platforms supply
+     * CHAR_UNDEFINED for a printable key, leaving its character to KEY_TYPED.
      */
     public static boolean waitsForCharacter(int keyCode, char c, int modifiers) {
         if (keyCode == KeyEvent.VK_ALT_GRAPH || keyCode == KeyEvent.VK_CAPS_LOCK || keyCode == KeyEvent.VK_COMPOSE
                 || keyCode >= KeyEvent.VK_DEAD_GRAVE && keyCode <= KeyEvent.VK_DEAD_SEMIVOICED_SOUND)
             return true;
+        if ((modifiers & ~SHIFT_MASK) == 0) {
+            if (keyCode == KeyEvent.VK_ESCAPE || keyCode == KeyEvent.VK_TAB)
+                return false;
+            if (c != KeyEvent.CHAR_UNDEFINED)
+                return !Character.isISOControl(c);
+            return keyCode >= KeyEvent.VK_0 && keyCode <= KeyEvent.VK_9
+                    || keyCode >= KeyEvent.VK_A && keyCode <= KeyEvent.VK_Z
+                    || keyCode >= KeyEvent.VK_NUMPAD0 && keyCode <= KeyEvent.VK_DIVIDE
+                    || keyCode >= KeyEvent.VK_AMPERSAND && keyCode <= KeyEvent.VK_QUOTEDBL
+                    || keyCode >= KeyEvent.VK_AT && keyCode <= KeyEvent.VK_UNDERSCORE
+                    || keyCode >= 0x01000000 // extended character key codes
+                    || switch (keyCode) {
+                        case KeyEvent.VK_SPACE, KeyEvent.VK_COMMA, KeyEvent.VK_MINUS, KeyEvent.VK_PERIOD,
+                                KeyEvent.VK_SLASH, KeyEvent.VK_SEMICOLON, KeyEvent.VK_EQUALS,
+                                KeyEvent.VK_OPEN_BRACKET, KeyEvent.VK_BACK_SLASH, KeyEvent.VK_CLOSE_BRACKET,
+                                KeyEvent.VK_BACK_QUOTE, KeyEvent.VK_QUOTE, KeyEvent.VK_LESS, KeyEvent.VK_GREATER,
+                                KeyEvent.VK_BRACELEFT, KeyEvent.VK_BRACERIGHT -> true;
+                        default -> false;
+                    };
+        }
         return (modifiers & CTRL_MASK) != 0 && (modifiers & ALT_MASK) != 0
                 && c != KeyEvent.CHAR_UNDEFINED && !Character.isISOControl(c);
     }

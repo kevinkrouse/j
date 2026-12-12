@@ -282,6 +282,21 @@ final class ClojureStructuralPhase6Test {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource(value = {
+        "(f ^{:k |1} (g) b) → (f ^{:k ( 1)} (g) b)",
+        "(f |^{:k 1} (g) b) → (f ( ^{:k 1} (g)) b)"
+    }, delimiter = '→')
+    void elementWrapUsesTheMetadataValueOrTheWholePrefixChain(String marked, String expected) throws Exception {
+        EditorHarness h = openAt(marked.replace("|", ""), marked.indexOf('|'), false);
+        try {
+            h.editor().execute("wrapParens", "insert");
+            h.assertText(expected + "\n");
+        } finally {
+            h.close();
+        }
+    }
+
     @Test
     void aFormWrapFromACommentWrapsItsCollection() throws Exception {
         EditorHarness h = open("(defn f []\n  ;; ^note\n  (g))", false);

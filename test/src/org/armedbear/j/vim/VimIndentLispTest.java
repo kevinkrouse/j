@@ -83,6 +83,21 @@ public class VimIndentLispTest extends VimIndentExamples {
     }
 
     @Test
+    public void cleanupDoesNotTreatASymbolBracketAsADelimiter() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        vim("(list 'foo[  bar)").keys("ggVG=");
+        is("(list 'foo[  bar)");
+    }
+
+    @Test
+    public void cleanupPreservesTheNewlineQuotedByABackslash() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        vim("(list abc\\\n)").keys("ggVG=");
+        assertTrue(h.value().startsWith("(list abc\\\n"), h.value());
+        assertTrue(h.value().endsWith(")"), h.value());
+    }
+
+    @Test
     public void aBarSymbolIsLiteral() {
         prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
         vim("(f '|a  )|)").keys("==");

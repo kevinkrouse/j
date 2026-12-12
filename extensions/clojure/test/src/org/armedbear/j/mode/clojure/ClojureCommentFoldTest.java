@@ -4,6 +4,8 @@ package org.armedbear.j.mode.clojure;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.concurrent.TimeUnit;
+import javax.swing.SwingUtilities;
 import org.armedbear.j.Editor;
 import org.armedbear.j.EditorHarness;
 import org.armedbear.j.FoldCommands;
@@ -59,10 +61,22 @@ class ClojureCommentFoldTest {
         return sb.toString();
     }
 
+    private void awaitMarker(int n) throws Exception {
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        final boolean[] marked = {false};
+        while (!marked[0]) {
+            SwingUtilities.invokeAndWait(() -> marked[0] = h.editor().getDisplay().isFoldStart(line(n)));
+            if (marked[0])
+                return;
+            assertTrue(System.nanoTime() < deadline, "no fold marker on line " + n);
+            Thread.sleep(5);
+        }
+    }
+
     @Test
-    void theGutterMarksACommentHeadAndItsFoldHidesTheBodyUntilUnfolded() {
+    void theGutterMarksACommentHeadAndItsFoldHidesTheBodyUntilUnfolded() throws Exception {
         on(SOURCE);
-        assertTrue(h.editor().getDisplay().isFoldStart(line(5)), "(comment heads a fold");
+        awaitMarker(5);
         assertArrayEquals(new Line[] { line(6), line(7) },
                 h.buffer().getMode().getFoldBelow(h.buffer(), line(5)), "the body through its closer");
         // Other forms keep their indentation folds.
@@ -83,6 +97,17 @@ class ClojureCommentFoldTest {
     }
 
     @Test
+    void theGutterRefoldsACommentWhoseHeadIsOnTheNextLine() {
+        on("(\ncomment\n:body)\n(def x 1)").cursor(3, 0);
+        FoldCommands.foldOnOpen(h.editor());
+        assertEquals("(+|(def x 1)", visible());
+        FoldCommands.toggleFoldAt(h.editor(), line(0));
+        assertEquals("(|comment|:body)|(def x 1)", visible());
+        FoldCommands.toggleFoldAt(h.editor(), line(0));
+        assertEquals("(+|(def x 1)", visible());
+    }
+
+    @Test
     void aFileOpensWithItsCommentFormsFoldedButNotOneTheCaretIsIn() {
         on(SOURCE);
         FoldCommands.foldOnOpen(h.editor());
@@ -95,12 +120,27 @@ class ClojureCommentFoldTest {
     }
 
     @Test
-    void thePreferenceOffLeavesCommentFormsOpen() {
+    void thePreferenceOffLeavesCommentFormsOpen() throws Exception {
         Editor.preferences().setProperty(ClojureMode.FOLD_COMMENT_FORMS, "false");
         on(SOURCE);
         FoldCommands.foldOnOpen(h.editor());
         assertFalse(h.buffer().getMode().isFolded(line(5)));
-        assertTrue(h.editor().getDisplay().isFoldStart(line(5)), "still foldable by hand");
+        awaitMarker(5);
+    }
+
+    @Test
+    void aColdGutterQueryPublishesASplitHeadAfterTheReaderCanRun() throws Exception {
+        on("(def x 1)");
+        // The worker cannot read while this thread holds the write lock. The gutter
+        // must return without doing the reader work itself, then invalidate that miss.
+        h.buffer().withWriteLock(() -> {
+            h.buffer().setText("(\ncomment\n:body)\n(def x 1)");
+            h.cursor(3, 0);
+            assertFalse(h.editor().getDisplay().isFoldStart(line(0)));
+        });
+        awaitMarker(0);
+        FoldCommands.toggleFoldAt(h.editor(), line(0));
+        assertEquals("(+|(def x 1)", visible());
     }
 
     @Test

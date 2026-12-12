@@ -294,6 +294,52 @@ final class ClojureQuotedInsertTest {
     }
 
     @Test
+    void quotedShiftedKeyWaitsForItsTypedCharacter() {
+        for (boolean vim : new boolean[] {false, true}) {
+            EditorHarness h = vim ? vim("", 0) : simple("", 0);
+            try {
+                h.keys(vim ? "i<A-q>" : "<A-q>");
+                pressed(h, KeyEvent.VK_9, KeyEvent.CHAR_UNDEFINED, InputEvent.SHIFT_DOWN_MASK);
+                typed(h, '(', InputEvent.SHIFT_DOWN_MASK);
+                h.assertText("(\n");
+            } finally {
+                h.close();
+            }
+        }
+    }
+
+    @Test
+    void aNonCharacterKeyCancelsTheVimQuote() {
+        EditorHarness h = vim("", 0);
+        try {
+            h.keys("i<A-q>");
+            pressed(h, KeyEvent.VK_PAUSE, KeyEvent.CHAR_UNDEFINED, 0);
+            h.keys("(");
+            h.assertText("()\n");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void jMacroReplaysAQuotedVimInsertOnceWithoutPairing() throws Exception {
+        EditorHarness h = vim("", 0);
+        try {
+            withFreshMacro(() -> {
+                h.keys("i");
+                h.editor().executeCommand("startMacro");
+                h.keys("a<A-q>(b");
+                h.editor().executeCommand("endMacro");
+                h.assertText("a(b\n");
+                h.editor().executeCommand("playbackMacro");
+                h.assertText("a(ba(b\n");
+            });
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
     void aCommandAClickOrAnotherBufferEndsTheQuote() {
         final String text = "(foo (bar baz)\n(foo (bar baz)";
         EditorHarness h = simple(text, 9);

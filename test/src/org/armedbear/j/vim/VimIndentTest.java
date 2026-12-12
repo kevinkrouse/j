@@ -125,6 +125,22 @@ public class VimIndentTest {
     }
 
     @Test
+    public void cleanupStopsAtAJavaUnicodeEscape() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        final String literal = "String s = \\uu0022(   data   )\\u0022;";
+        java("class A {\nint[] a = {  1  };\n" + literal + "\n}").keys("ggVG=");
+        is("class A {\n    int[] a = {1};\n    " + literal + "\n}");
+    }
+
+    @Test
+    public void cleanupLeavesCarriedUnicodeContextAloneEvenWhenIndentStartsBelowIt() {
+        prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
+        final String text = "class A {\n\\u002f\\u002a\n(   comment   )\n*/\n}";
+        java(text).cursor(2, 0).keys("==");
+        assertTrue(h.value().contains("(   comment   )"), h.value());
+    }
+
+    @Test
     public void bracesAreDelimitersButKeepTheirLines() {
         prefer(Property.INDENT_REMOVES_EXTRA_WHITESPACE);
         java("class A {\nint[] a = {  1,  2  };\nvoid f() {\nint x;\n}\n}").keys("=G");

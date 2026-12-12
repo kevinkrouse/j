@@ -36,6 +36,7 @@ final class IndentCleanup {
     /** The mode's bracket pairs; quotes, which open and close alike, are not brackets. */
     private final PairTable pairs;
     private final List<Position> follow;
+    private final Line uncertainFrom;
     /** Each line's contexts from the formatter in one pass, or null where it cannot say in bulk. */
     private final Map<Line, LexicalContext[]> contexts = new HashMap<>();
 
@@ -54,12 +55,38 @@ final class IndentCleanup {
             .comparingInt((Span s) -> s.startLine.lineNumber())
             .thenComparingInt(Span::startOffset);
 
-    IndentCleanup(Editor editor, List<Position> follow) {
+    IndentCleanup(Editor editor, List<Position> follow, Line last) {
         this.editor = editor;
         this.buffer = editor.getBuffer();
         this.mode = buffer.getMode();
-        this.pairs = mode.getPairTable();
+        this.pairs = PairTable.forPairs(mode.getReaderPairs());
         this.follow = follow;
+        this.uncertainFrom = mode.translatesUnicodeEscapes() ? firstUnicodeEscape(last) : null;
+    }
+
+    private Line firstUnicodeEscape(Line last) {
+        for (Line line = buffer.getFirstLine(); line != null; line = line.next()) {
+            final String text = line.getText();
+            for (int i = text.indexOf("\\u"); i >= 0; i = text.indexOf("\\u", i + 2)) {
+                if (escaped(text, i))
+                    continue;
+                int digit = i + 2;
+                while (digit < text.length() && text.charAt(digit) == 'u')
+                    ++digit;
+                if (digit + 4 <= text.length() && java.util.HexFormat.isHexDigit(text.charAt(digit))
+                        && java.util.HexFormat.isHexDigit(text.charAt(digit + 1))
+                        && java.util.HexFormat.isHexDigit(text.charAt(digit + 2))
+                        && java.util.HexFormat.isHexDigit(text.charAt(digit + 3)))
+                    return line;
+            }
+            if (line == last)
+                break;
+        }
+        return null;
+    }
+
+    private boolean hasReliableContexts(Line first) {
+        return uncertainFrom == null || first.lineNumber() < uncertainFrom.lineNumber();
     }
 
     // ------------------------------------------------------------ whitespace
@@ -72,12 +99,14 @@ final class IndentCleanup {
         contexts.clear();
         if (buffer.needsRenumbering())
             buffer.renumber();
+        if (!hasReliableContexts(first))
+            return last;
         final boolean joins = mode.getStructuralEditing().supports(StructuralEditing.Operation.CONTAINING_FORM);
         final int top = first.lineNumber();
         final int bottom = last.lineNumber();
         final List<Span> spans = new ArrayList<>();
         final List<Line> blanks = new ArrayList<>();
-        for (Line line = first; line != null && line.lineNumber() <= bottom; line = line.next()) {
+        for (Line line = first; line != null && line != uncertainFrom && line.lineNumber() <= bottom; line = line.next()) {
             trailing(line, spans);
             insideBrackets(line, top, bottom, joins, spans);
             if (line.isBlank() && context(line, 0) == LexicalContext.NEUTRAL) {
@@ -166,7 +195,7 @@ final class IndentCleanup {
                 continue;
             }
             final String text = previous.getText();
-            if (context(previous, text.length()) == LexicalContext.NEUTRAL)
+            if (!escaped(text, text.length()) && context(previous, text.length()) == LexicalContext.NEUTRAL)
                 spans.add(new Span(previous, codeEnd(text, text.length()), line, closer));
             return;
         }
@@ -252,9 +281,13 @@ final class IndentCleanup {
      * counts for neither side. Full-line comments neither move nor count.
      */
     void alignComments(Line first, Line last) {
+        if (uncertainFrom != null && buffer.needsRenumbering())
+            buffer.renumber();
+        if (!hasReliableContexts(first))
+            return;
         contexts.clear();
         final List<Line> block = new ArrayList<>();
-        for (Line line = first; line != null; line = line.next()) {
+        for (Line line = first; line != null && line != uncertainFrom; line = line.next()) {
             if (line.isBlank()) {
                 alignBlock(block);
                 block.clear();

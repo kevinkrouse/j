@@ -64,16 +64,28 @@ class RealShadowCljsTest {
                 String cljs = session.cljsSessionId().orElseThrow();
                 assertNotEquals(userId, cljs);
                 String file = project.resolve("src/demo/main.cljs").toString();
-                Request sum = session.evalCljs(new Evaluation("(+ 40 2)", "demo.main", file, 1, 0));
+                Request sum = evalCljs(session, new Evaluation("(+ 40 2)", "demo.main", file, 1, 0));
                 assertEquals("42", value(sum));
                 assertEquals(cljs, sum.sessionId(), "CLJS source goes to the CLJS session");
                 assertEquals("\"[object global]\"",
-                        value(session.evalCljs(new Evaluation("(str js/global)", "demo.main", file, 1, 0))));
-                assertEquals("2", value(session.evalCljs(new Evaluation("(js* \"1+1\")", "demo.main", file, 1, 0))));
-                Reply thrown = await(session.evalCljs(new Evaluation("(throw (js/Error. \"boom\"))", "demo.main",
+                        value(evalCljs(session, new Evaluation("(str js/global)", "demo.main", file, 1, 0))));
+                assertEquals("2", value(evalCljs(session, new Evaluation("(js* \"1+1\")", "demo.main", file, 1, 0))));
+                Reply thrown = await(evalCljs(session, new Evaluation("(throw (js/Error. \"boom\"))", "demo.main",
                         file, 1, 0)).result());
                 assertTrue(thrown.error());
                 assertEquals("boom", thrown.exception());
+
+                Request keyword = evalCljs(session, new Evaluation("(identity :cljs/quit)", "demo.main", file, 1, 0));
+                assertEquals(":cljs/quit", value(keyword));
+                assertEquals("app", session.cljsBuild().orElseThrow());
+
+                Reply malformed = await(evalCljs(session, new Evaluation("41 (", "demo.main", file, 1, 0)).result());
+                assertTrue(malformed.error(), () -> "reader error reported as success: " + malformed);
+                Reply compile = await(evalCljs(session,
+                        new Evaluation("(if true 1 2 3)", "demo.main", file, 1, 0)).result());
+                assertTrue(compile.error(), () -> "compiler error reported as success: " + compile);
+                assertNull(compile.value());
+                assertTrue(compile.exception().contains("Too many arguments to if"), compile.exception());
 
                 // The JVM user session never received CLJS: it still runs Clojure, and refuses .cljs source.
                 assertTrue(value(session.eval(Role.USER, new Evaluation("(clojure-version)"))).startsWith("\"1."));
@@ -82,14 +94,19 @@ class RealShadowCljsTest {
                 assertTrue(refused.getCause().getMessage().contains("CLJS session"), refused.getCause().getMessage());
 
                 // A result still due when the build is selected again is discarded.
-                Request slow = session.evalCljs(new Evaluation(
+                Request slow = evalCljs(session, new Evaluation(
                         "(let [end (+ (js/Date.now) 1500)] (while (< (js/Date.now) end)) :done)", "demo.main", file, 1, 0));
                 assertEquals("app", await(session.selectCljsBuild("app")));
                 ExecutionException stale = assertThrows(ExecutionException.class, () -> await(slow.result()));
                 assertTrue(stale.getCause().getMessage().contains("discarded"), stale.getCause().getMessage());
-                Request after = session.evalCljs(new Evaluation("(+ 1 2)", "demo.main", file, 1, 0));
+                Request after = evalCljs(session, new Evaluation("(+ 1 2)", "demo.main", file, 1, 0));
                 assertEquals("3", value(after));
                 assertNotEquals(cljs, after.sessionId(), "the new selection has its own session");
+
+                await(evalCljs(session, new Evaluation(":cljs/quit", "demo.main", file, 1, 0)).result());
+                assertTrue(session.cljsBuild().isEmpty(), "quit must clear the selected build");
+                assertThrows(ExecutionException.class, () ->
+                        await(evalCljs(session, new Evaluation("(+ 1 2)", "demo.main", file, 1, 0)).result()));
             }
         } finally {
             stop(node);
@@ -139,6 +156,10 @@ class RealShadowCljsTest {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
         }
+    }
+
+    private static Request evalCljs(NreplSession session, Evaluation evaluation) {
+        return session.evalCljs(session.cljsSelection(), evaluation);
     }
 
     private static String value(Request request) throws Exception {

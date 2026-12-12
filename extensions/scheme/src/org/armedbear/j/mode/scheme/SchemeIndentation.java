@@ -332,6 +332,7 @@ final class SchemeIndentation {
                 for (int k = 0; k < prefix; k++)
                     if (!next())
                         return false;
+                skipSpace();
                 ch = get();
             }
             if (ch == ')' || ch == ']' || atEnd())

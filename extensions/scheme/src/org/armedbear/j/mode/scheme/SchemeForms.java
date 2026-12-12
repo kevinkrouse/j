@@ -121,8 +121,10 @@ final class SchemeForms implements Reader {
 
     @Override
     public boolean isDiscarded(int offset) {
+        // The span includes the discard marker's own start: a caret on the # of #;
+        // sits on the discard, not on the datum after it.
         for (Span span : discarded)
-            if (span.start() < offset && offset < span.end())
+            if (span.start() <= offset && offset < span.end())
                 return true;
         return false;
     }

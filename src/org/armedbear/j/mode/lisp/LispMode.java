@@ -140,6 +140,12 @@ public class LispMode extends AbstractMode implements Mode {
         return "()[]\"\"";
     }
 
+    /** The reader reads {@code [} and {@code ]} as symbol constituents, not list delimiters. */
+    @Override
+    public String getReaderPairs() {
+        return "()";
+    }
+
     @Override
     protected void setKeyMapDefaults(KeyMap km) {
         km.mapKey(KeyEvent.VK_TAB, 0, "tab");

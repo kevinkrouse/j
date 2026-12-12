@@ -95,9 +95,6 @@ final class DelimitedSexpTransform {
      * form as the element. A discarded datum is no element: one under the caret refuses.
      */
     private static Change dragElement(Reader reader, int at, boolean forward) {
-        // The caret on the discard itself: the discarded span covers the prefix's end.
-        if (reader.isDiscarded(at + 1))
-            return null;
         Context context = collection(reader, at, false);
         if (context != null && !context.form().complete())
             return null;

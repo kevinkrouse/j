@@ -33,6 +33,7 @@ import org.armedbear.j.JEvent;
 import org.armedbear.j.KeyMap;
 import org.armedbear.j.Line;
 import org.armedbear.j.Log;
+import org.armedbear.j.Macro;
 import org.armedbear.j.Position;
 import org.armedbear.j.SearchMatcher;
 import org.armedbear.j.util.Keys;
@@ -261,21 +262,19 @@ public final class VimInputHandler implements InputHandler {
                 // A character, or what leads up to one, waits for its key typed
                 // event; any other key ends the quote and is dropped, as after
                 // CTRL-V and j's own Alt Q.
-                if (!isNamedKey(keyCode) && !isChorded(modifiers)
-                        || EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
+                if (EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
                     return Result.DEFER;
                 quotingNext = false;
                 // Tab is a character too, as after vim's CTRL-V: a tab, not
                 // j's Tab command.
                 if (keyCode == KeyEvent.VK_TAB && modifiers == 0)
-                    typeLiteralText(editor, "\t");
+                    typeQuotedCharacter(editor, '\t');
                 return Result.CONSUMED;
             }
             // The rest of a binding, as the register after CTRL-R. A
             // character waits for its key typed event, an AltGr one too.
             if (!insertBindingKeys.isEmpty()) {
-                if (!isNamedKey(keyCode) && !isChorded(modifiers)
-                        || EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
+                if (EditCommands.waitsForCharacter(keyCode, event.getKeyChar(), modifiers))
                     return Result.DEFER;
                 final String key = KeyNotation.name(keyCode, event.getKeyChar(), modifiers);
                 if (runInsertBinding(editor, key))
@@ -506,7 +505,7 @@ public final class VimInputHandler implements InputHandler {
                 quotingNext = false;
                 final char quoted = event.getKeyChar();
                 if (quoted != KeyEvent.CHAR_UNDEFINED && !Character.isISOControl(quoted))
-                    typeLiteralText(editor, String.valueOf(quoted));
+                    typeQuotedCharacter(editor, quoted);
                 return Result.CONSUMED;
             }
             if (!insertBindingKeys.isEmpty() && runInsertBinding(editor, KeyNotation.name(0, event.getKeyChar(), 0)))
@@ -1086,6 +1085,12 @@ public final class VimInputHandler implements InputHandler {
      */
     void typeText(Editor editor, String text) {
         typeChars(editor, text, !replaying, false);
+    }
+
+    private void typeQuotedCharacter(Editor editor, char c) {
+        if (!replaying && Editor.isRecordingMacro())
+            Macro.recordLiteral(editor, c);
+        typeLiteralText(editor, String.valueOf(c));
     }
 
     /**

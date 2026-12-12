@@ -187,7 +187,7 @@ public final class Macro {
     /** A character quotedInsert put in as itself, so playback skips pairing too. */
     private record Literal(char c) {}
 
-    static synchronized void recordLiteral(Editor editor, char c) {
+    public static synchronized void recordLiteral(Editor editor, char c) {
         if (macro == null || macro.getEditor() != editor)
             return;
         // As for a force deletion: the Alt-X prompt or binding that armed the quote

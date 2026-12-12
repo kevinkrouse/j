@@ -14,9 +14,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 /** Per-session dialect classification, overrides, invalidation, the JVM sessions' CLJS gate and the CLJS route. */
@@ -453,6 +455,10 @@ public class NreplSessionDialectTest {
         }
     }
 
+    private static Request evalCljs(NreplSession session, Evaluation evaluation) {
+        return session.evalCljs(session.cljsSelection(), evaluation);
+    }
+
     /** Selects build :app, answering shadow's confirmation as shadow-cljs 3.6 does; returns its session's ID. */
     private static String selectApp(FakeNreplServer server, NreplSession session) throws Exception {
         CompletionStage<String> selected = session.selectCljsBuild(":app");
@@ -480,7 +486,7 @@ public class NreplSessionDialectTest {
                 assertEquals(Optional.of("app"), session.cljsBuild());
                 assertEquals(Optional.of(cljs), session.cljsSessionId());
                 events.clear();
-                Request eval = session.evalCljs(new Evaluation("(+ 40 2)", "app.shared", "src/app/shared.cljc", 3, 0));
+                Request eval = evalCljs(session, new Evaluation("(+ 40 2)", "app.shared", "src/app/shared.cljc", 3, 0));
                 assertEquals(Dialect.CLJS, eval.dialect());
                 assertEquals(cljs, eval.sessionId());
                 Map<String, Object> seen = server.next("eval");
@@ -499,7 +505,7 @@ public class NreplSessionDialectTest {
                 session.declareSessionDialect(Role.USER, Dialect.CLJ);
                 IOException refused = failed(session.evalSource(Role.USER, source("(f)", "src/app/ui.cljs")).result());
                 assertTrue(refused.getMessage().contains("CLJS session"), refused.getMessage());
-                Request load = session.loadFileCljs("(ns app.ui)", "/p/src/app/ui.cljs", "ui.cljs");
+                Request load = session.loadFileCljs(session.cljsSelection(), "(ns app.ui)", "/p/src/app/ui.cljs", "ui.cljs");
                 Map<String, Object> loaded = server.next("load-file");
                 assertEquals(cljs, loaded.get("session"));
                 assertEquals("/p/src/app/ui.cljs", loaded.get("file-path"));
@@ -523,7 +529,7 @@ public class NreplSessionDialectTest {
                         "[line 1, col 4] Unexpected EOF\nwhile reading input\n", "[line 1, col 4] Unexpected EOF",
                         "------ ERROR ------\n\nSyntax error compiling form\n------\n", "Syntax error compiling form",
                         "Timeout while waiting for result.\n", "Timeout while waiting for result.").entrySet()) {
-                    Request request = session.evalCljs(new Evaluation("(f)"));
+                    Request request = evalCljs(session, new Evaluation("(f)"));
                     var seen = server.next("eval");
                     server.send(FakeNreplServer.reply(seen, Map.of("err", example.getKey())));
                     server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
@@ -533,16 +539,84 @@ public class NreplSessionDialectTest {
                     assertNull(reply.value());
                 }
                 for (String value : List.of("nil", "42")) {
-                    Request request = session.evalCljs(new Evaluation(value));
+                    Request request = evalCljs(session, new Evaluation(value));
                     var seen = server.next("eval");
-                    server.send(FakeNreplServer.reply(seen, Map.of("err", "A warning on stderr\n", "value", value)));
+                    server.send(FakeNreplServer.reply(seen, Map.of("err", "A warning on stderr\n", "value", value,
+                            "printed-value", 1L)));
                     server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
                     Reply reply = result(request);
                     assertFalse(reply.error(), reply.exception());
                     assertEquals(value, reply.value());
                 }
+                Request region = evalCljs(session, new Evaluation("41 ("));
+                var seen = server.next("eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "41", "ns", "cljs.user")));
+                String diagnostic = "[line 1, col 5] Unexpected EOF while reading list.";
+                server.send(FakeNreplServer.reply(seen, Map.of("err", diagnostic)));
+                server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                Reply reply = result(region);
+                assertTrue(reply.error());
+                assertEquals(diagnostic, reply.exception());
+
+                Request compile = evalCljs(session, new Evaluation("(if true 1 2 3)"));
+                seen = server.next("eval");
+                String compilerError = "Too many arguments to if";
+                server.send(FakeNreplServer.reply(seen, Map.of("err", "------ REPL Error while processing --------\n"
+                        + "(if true 1 2 3)\nError in phase :compile-syntax-check\n" + compilerError + "\n")));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "printed-value", 1L, "ns", "cljs.user")));
+                server.send(FakeNreplServer.reply(seen, Map.of("status", List.of("done"))));
+                Reply compiled = result(compile);
+                assertTrue(compiled.error());
+                assertEquals(compilerError, compiled.exception());
+                assertNull(compiled.value());
             }
             finally { shutdown(session); }
+        }
+    }
+
+    @Test
+    void discardSuppressesBothQueuedAndNotYetPublishedValues() throws Exception {
+        try (FakeNreplServer server = new FakeNreplServer()) {
+            server.operations = operations("shadow-remote-init");
+            ArrayBlockingQueue<Event> events = new ArrayBlockingQueue<>(100);
+            CountDownLatch inNamespace = new CountDownLatch(1);
+            CountDownLatch resume = new CountDownLatch(1);
+            NreplSession session = ready(NreplSession.connect(server.endpoint(), Duration.ofSeconds(5),
+                    RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE, new NreplJournal(), event -> {
+                        if (event.kind() == Kind.NAMESPACE && event.text().equals("pause.here")) {
+                            inNamespace.countDown();
+                            try {
+                                resume.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                            }
+                        }
+                        events.add(event);
+                    }));
+            try {
+                selectApp(server, session);
+                var repl = new ClojureReplBuffer("discard-race");
+                Request request = evalCljs(session, new Evaluation("1 2 3"));
+                var seen = server.next("eval");
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "FIRST-VALUE")));
+                Event first = event(events, e -> e.kind() == Kind.VALUE);
+                SwingUtilities.invokeAndWait(() -> repl.handleEvent(first));
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "QUEUED-VALUE")));
+                Event queued = event(events, e -> e.kind() == Kind.VALUE);
+                server.send(FakeNreplServer.reply(seen, Map.of("value", "LATE-VALUE", "ns", "pause.here",
+                        "status", List.of("done"))));
+                assertTrue(inNamespace.await(5, TimeUnit.SECONDS), "value response never reached publication");
+                assertTrue(request.discard());
+                resume.countDown();
+                result(request);
+                SwingUtilities.invokeAndWait(() -> repl.handleEvent(queued));
+                assertTrue(repl.getText().lines().anyMatch("FIRST-VALUE"::equals));
+                assertFalse(repl.getText().lines().anyMatch("QUEUED-VALUE"::equals));
+                assertFalse(events.stream().anyMatch(e -> e.kind() == Kind.VALUE));
+            } finally {
+                resume.countDown();
+                shutdown(session);
+            }
         }
     }
 
@@ -555,7 +629,7 @@ public class NreplSessionDialectTest {
             try {
                 selectApp(server, session);
                 // shadow-cljs reports a runtime exception as a value, never as an nREPL error.
-                Request thrown = session.evalCljs(new Evaluation("(throw (js/Error. \"boom\"))"));
+                Request thrown = evalCljs(session, new Evaluation("(throw (js/Error. \"boom\"))"));
                 Map<String, Object> seen = server.next("eval");
                 server.send(FakeNreplServer.reply(seen, Map.of("err", "\nExecution error (Error) at (<cljs repl>:1).\nboom\n")));
                 server.send(FakeNreplServer.reply(seen, Map.of("value", ":repl/exception!", "ns", "cljs.user")));
@@ -564,7 +638,7 @@ public class NreplSessionDialectTest {
                 assertTrue(exception.error());
                 assertEquals("boom", exception.exception());
                 assertNull(exception.value());
-                Request unanswered = session.evalCljs(new Evaluation("(+ 1 1)"));
+                Request unanswered = evalCljs(session, new Evaluation("(+ 1 1)"));
                 seen = server.next("eval");
                 server.send(FakeNreplServer.reply(seen, Map.of("err", "No available JS runtime.\n"
                         + "See https://shadow-cljs.github.io/docs/UsersGuide.html#repl-troubleshooting")));
@@ -572,15 +646,23 @@ public class NreplSessionDialectTest {
                 Reply noRuntime = result(unanswered);
                 assertTrue(noRuntime.error());
                 assertTrue(noRuntime.exception().contains("No available JS runtime"), noRuntime.exception());
+                Request keyword = evalCljs(session, new Evaluation("(identity :cljs/quit)"));
+                answer(server, keyword, ":cljs/quit");
+                assertEquals(":cljs/quit", result(keyword).value());
+                assertEquals(Optional.of("app"), session.cljsBuild());
+
                 // The build's worker exited: shadow-cljs put the session back in JVM Clojure.
-                Request exited = session.evalCljs(new Evaluation("(+ 1 1)"));
+                Request exited = evalCljs(session, new Evaluation("(+ 1 1)"));
                 seen = server.next("eval");
                 server.send(FakeNreplServer.reply(seen, Map.of("err",
                         "The worker for this REPL has exited. You are now in CLJ again.\n")));
                 server.send(FakeNreplServer.reply(seen, Map.of("value", "nil", "ns", "shadow.user", "status", List.of("done"))));
-                result(exited);
+                Reply exit = result(exited);
+                assertTrue(exit.error());
+                assertNull(exit.value());
+                assertTrue(exit.exception().contains("cljSelectCljsBuild"), exit.exception());
                 assertEquals(Optional.empty(), session.cljsBuild());
-                IOException refused = failed(session.evalCljs(new Evaluation("(+ 1 1)")).result());
+                IOException refused = failed(evalCljs(session, new Evaluation("(+ 1 1)")).result());
                 assertTrue(refused.getMessage().contains("cljSelectCljsBuild"), refused.getMessage());
                 Request marker = session.eval(Role.USER, new Evaluation(":marker"));
                 assertEquals(":marker", answer(server, marker, ":marker").get("code"), "the refusal sent nothing");
@@ -597,7 +679,7 @@ public class NreplSessionDialectTest {
             NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.SHADOW_PORT_FILE, events));
             try {
                 String old = selectApp(server, session);
-                Request inFlight = session.evalCljs(new Evaluation("(slow)"));
+                Request inFlight = evalCljs(session, new Evaluation("(slow)"));
                 Map<String, Object> seen = server.next("eval");
                 assertEquals(old, seen.get("session"));
                 String fresh = selectApp(server, session);
@@ -607,7 +689,7 @@ public class NreplSessionDialectTest {
                 IOException stale = failed(inFlight.result());
                 assertTrue(stale.getMessage().contains("discarded"), stale.getMessage());
                 assertTrue(events.stream().noneMatch(e -> e.kind() == Kind.VALUE), "a stale value never reaches the REPL");
-                Request next = session.evalCljs(new Evaluation("(fast)"));
+                Request next = evalCljs(session, new Evaluation("(fast)"));
                 assertEquals(fresh, answer(server, next, "2").get("session"));
             }
             finally { shutdown(session); }
@@ -632,7 +714,7 @@ public class NreplSessionDialectTest {
                 String idle = selectApp(server, session);
                 String busy = selectApp(server, session);
                 awaitClosed(server, idle);
-                Request inFlight = session.evalCljs(new Evaluation("(slow)"));
+                Request inFlight = evalCljs(session, new Evaluation("(slow)"));
                 Map<String, Object> seen = server.next("eval");
                 assertEquals(busy, seen.get("session"));
                 String current = selectApp(server, session);
@@ -643,7 +725,7 @@ public class NreplSessionDialectTest {
                 failed(inFlight.result());
                 awaitClosed(server, busy);
                 assertFalse(server.closedSessions().contains(current), "the selected session stays open");
-                assertEquals(current, answer(server, session.evalCljs(new Evaluation("(fast)")), "2").get("session"));
+                assertEquals(current, answer(server, evalCljs(session, new Evaluation("(fast)")), "2").get("session"));
             }
             finally { shutdown(session); }
         }
@@ -655,7 +737,7 @@ public class NreplSessionDialectTest {
             NreplSession session = ready(connect(server, RuntimeProfile.AUTO, EndpointSource.GENERIC,
                     new ArrayBlockingQueue<>(100)));
             try {
-                IOException none = failed(session.evalCljs(new Evaluation("1")).result());
+                IOException none = failed(evalCljs(session, new Evaluation("1")).result());
                 assertTrue(none.getMessage().contains("cljSelectCljsBuild"), none.getMessage());
                 IOException generic = failed(session.selectCljsBuild("app"));
                 assertTrue(generic.getMessage().contains("not shadow-cljs's"), generic.getMessage());
@@ -680,7 +762,7 @@ public class NreplSessionDialectTest {
                 IOException watch = failed(selected);
                 assertTrue(watch.getMessage().endsWith(": watch for build not running"), watch.getMessage());
                 assertEquals(Optional.empty(), session.cljsBuild());
-                IOException refused = failed(session.evalCljs(new Evaluation("1")).result());
+                IOException refused = failed(evalCljs(session, new Evaluation("1")).result());
                 assertTrue(refused.getMessage().contains("cljSelectCljsBuild"), refused.getMessage());
             }
             finally { shutdown(session); }

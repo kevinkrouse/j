@@ -431,7 +431,8 @@ public final class ClojureReplBuffer extends CommandInterpreterBuffer {
                 transcriptWrite(event.text());
                 break;
             case VALUE:
-                transcriptWrite(event.text(), true);
+                if (!event.isDiscarded())
+                    transcriptWrite(event.text(), true);
                 break;
             case ERROR:
                 transcriptWrite("ERROR: " + event.text() + "\n");

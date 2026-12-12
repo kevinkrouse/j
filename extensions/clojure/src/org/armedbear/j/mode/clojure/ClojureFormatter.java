@@ -25,6 +25,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.armedbear.j.Buffer;
 import org.armedbear.j.FormatTable;
 import org.armedbear.j.Formatter;
@@ -51,6 +52,8 @@ public final class ClojureFormatter extends Formatter {
     private final Object parseLock = new Object();
     private final Object ownership = new Object();
     private volatile Map<Line, LineData> lines = Map.of();
+    volatile ClojureFolds.CommentBodies commentBodies;
+    final AtomicBoolean readingCommentBodies = new AtomicBoolean();
     private volatile boolean disposed;
     private volatile ClojureIndexProvider provider;
     private volatile ClojureIndentation.Cost lastIndentationCost;
@@ -113,6 +116,7 @@ public final class ClojureFormatter extends Formatter {
             owned = provider;
             provider = null;
             lines = Map.of();
+            commentBodies = null;
         }
         if (owned != null)
             owned.close();

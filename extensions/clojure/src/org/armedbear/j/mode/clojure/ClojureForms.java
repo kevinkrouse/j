@@ -185,12 +185,17 @@ final class ClojureForms {
     }
 
     ClojureForm containingCollection(int offset) {
+        return containingCollection(offset, false);
+    }
+
+    // Element wraps use the descriptor's own children once the caret has crossed its opener.
+    ClojureForm containingCollection(int offset, boolean includeMetadataDescriptors) {
         // EOF lies inside every unclosed form, whose end is the input length.
         int probe = offset == index.length() && offset > 0 ? offset - 1 : offset;
         for (ClojureForm form = index.formAt(probe); form != null; form = form.parent())
             if (form.open() != null && form.open().start() < offset
                     && (offset < form.end() || form.close() == null)
-                    && !form.isDiscarded() && !form.isMetadataDescriptor())
+                    && !form.isDiscarded() && (includeMetadataDescriptors || !form.isMetadataDescriptor()))
                 return form;
         return index.root();
     }

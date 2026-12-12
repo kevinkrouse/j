@@ -495,6 +495,15 @@ public interface Mode extends Folds {
         return PairTable.forPairs(getPairs());
     }
 
+    /**
+     * The bracket pairs the reader reads, which the indent cleanup works
+     * by. Electric pairs may pair a character the reader reads as part of
+     * a symbol; a mode overrides when the two differ.
+     */
+    default String getReaderPairs() {
+        return getPairs();
+    }
+
     /** Left boundary for an opener. By default only symmetric pairs are inhibited after a word or themselves. */
     default boolean canPairAfter(Buffer buffer, Position dot, char opener) {
         if (dot.getOffset() <= 0 || dot.getOffset() > dot.getLine().length() || getPairTable().closerFor(opener) != opener)
@@ -576,6 +585,16 @@ public interface Mode extends Folds {
      * indentAlignsComments apply only where this holds.
      */
     default boolean lexicalContextsCoverLiterals() {
+        return false;
+    }
+
+    /**
+     * Whether the language translates backslash-u escapes into characters
+     * before tokenizing, so a valid escape makes that line's and every
+     * later line's lexical contexts uncertain to a formatter that reads
+     * the escapes as text. The indent cleanup stops at the first such line.
+     */
+    default boolean translatesUnicodeEscapes() {
         return false;
     }
 

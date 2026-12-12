@@ -144,6 +144,13 @@ public class JavaMode extends AbstractMode implements Mode {
         return getClass() == JavaMode.class;
     }
 
+    // Java translates backslash-u escapes before tokenizing (JLS 3.3), so
+    // the contexts are uncertain from the first valid escape down.
+    @Override
+    public boolean translatesUnicodeEscapes() {
+        return getClass() == JavaMode.class;
+    }
+
     @Override
     public SyntaxIterator getSyntaxIterator(Position pos) {
         return new JavaSyntaxIterator(pos);

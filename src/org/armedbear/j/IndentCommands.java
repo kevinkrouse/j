@@ -213,7 +213,7 @@ public final class IndentCommands {
             CompoundEdit compoundEdit = editor.beginCompoundEdit();
             try {
                 editor.addUndo(SimpleEdit.MOVE);
-                final IndentCleanup cleanup = clean || align ? new IndentCleanup(editor, follow) : null;
+                final IndentCleanup cleanup = clean || align ? new IndentCleanup(editor, follow, last) : null;
                 if (clean)
                     end[0] = cleanup.removeExtraWhitespace(first, last);
                 if (buffer.needsParsing()) {

@@ -212,7 +212,7 @@ final class ClojureStructuralEditing implements StructuralEditing {
             return;
         }
         ClojureForms forms = source.index().logicalForms();
-        ClojureForm parent = forms.containingCollection(caret);
+        ClojureForm parent = forms.containingCollection(caret, !words.form());
         if (words.form()) {
             // The enclosing form itself is wrapped; the caret may sit on its opener or
             // on a reader prefix before it.

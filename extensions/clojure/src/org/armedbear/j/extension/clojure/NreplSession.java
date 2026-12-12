@@ -43,7 +43,17 @@ public final class NreplSession implements AutoCloseable {
     }
 
     public record Event(String connectionId, String sessionId, String requestId, Role role,
-            Kind kind, String text, boolean persistentNamespace) {}
+            Kind kind, String text, boolean persistentNamespace, BooleanSupplier discarded) {
+        public Event(String connectionId, String sessionId, String requestId, Role role,
+                Kind kind, String text, boolean persistentNamespace) {
+            this(connectionId, sessionId, requestId, role, kind, text, persistentNamespace, null);
+        }
+
+        /** Check when consuming the event: a value may have waited in a console queue. */
+        boolean isDiscarded() {
+            return discarded != null && discarded.getAsBoolean();
+        }
+    }
 
     public record Reply(Set<String> status, Map<String, Object> data, String value,
             String exception, boolean error, boolean interrupted) {
@@ -133,7 +143,9 @@ public final class NreplSession implements AutoCloseable {
         }
     }
 
-    private static final class Peer {
+    sealed interface CljsSelection permits Peer {}
+
+    private static final class Peer implements CljsSelection {
         final Role role;
         String id;
         String namespace;
@@ -204,9 +216,11 @@ public final class NreplSession implements AutoCloseable {
         String rendering;
         String inspectorPath;
         long generation = -1;
-        // The caller discarded the value; or the REPL already has it, too late for that. Guarded by the lock.
-        boolean discarded;
-        boolean valueShown;
+        // A discard suppresses both future values and ones already queued for a console.
+        volatile boolean discarded;
+        // CLJS route only: a failure diagnostic after the newest value, and shadow's worker-exit frame.
+        String lateFailure;
+        boolean workerExit;
 
         Pending(Role role, Operation operation, boolean explicitNamespace, boolean namespaceSetup, boolean keepStderr) {
             this.role = role;
@@ -717,8 +731,11 @@ public final class NreplSession implements AutoCloseable {
             "No CLJS build is selected for ClojureScript evaluation; choose one with cljSelectCljsBuild";
     private static final String CLJS_UNSELECTED = "The CLJS session is not selected for a build (still selecting, "
             + "or shadow-cljs left it); select one with cljSelectCljsBuild";
-    private static final String CLJS_REPLACED = "A newer CLJS build selection replaced this session; evaluate again";
     private static final String CLJS_DISCARDED = "The CLJS build selection changed; this result was discarded";
+    private static final String CLJS_SELECTION_CHANGED =
+            "The CLJS build selection changed since this was requested; evaluate again";
+    private static final String CLJS_WORKER_EXITED =
+            "The CLJS worker exited; select the build again with cljSelectCljsBuild";
     /** Reply flag: a CLJS reply that ran code ended with no value and its reason only in stderr. */
     static final String CLJS_NO_VALUE = "cljs-no-value";
 
@@ -809,16 +826,26 @@ public final class NreplSession implements AutoCloseable {
     }
 
     /**
-     * Why a CLJS reply that ran code ended with no value, from what shadow-cljs wrote to
-     * stderr: a reader error names its position, a compile failure opens a ------ ERROR
-     * block whose next line names where it failed, otherwise the last line is the reason.
+     * Recognizable shadow-cljs diagnostics. Ordinary stderr with a value is not an error.
      */
-    private static String cljsFailure(String stderr) {
+    private static String shadowDiagnostic(String stderr) {
         String[] lines = stderr.split("\n");
         for (int i = 0; i < lines.length; ++i) {
             String line = lines[i].strip();
-            if (line.startsWith("[line "))
+            if (line.startsWith("[line ") && line.contains(", col ") && line.contains("] ")
+                    || line.equals("Timeout while waiting for result."))
                 return line;
+            if (line.startsWith("------ REPL Error while processing ")) {
+                // This header precedes the input form, then the exception report.
+                for (int j = i + 1; j < lines.length; ++j) {
+                    final String detail = lines[j].strip();
+                    if (detail.startsWith("Error in phase ") && j + 1 < lines.length && !lines[j + 1].isBlank())
+                        return lines[j + 1].strip();
+                    if (detail.startsWith("Syntax error macroexpanding") || detail.startsWith("Encountered error when macroexpanding"))
+                        return detail;
+                }
+                return "ClojureScript compiler error";
+            }
             if (line.startsWith("------ ERROR")) {
                 for (int j = i + 1; j < lines.length; ++j)
                     if (!lines[j].isBlank())
@@ -826,7 +853,7 @@ public final class NreplSession implements AutoCloseable {
                 return line;
             }
         }
-        return lastLine(stderr);
+        return null;
     }
 
     private static String lastLine(Object text) {
@@ -854,29 +881,41 @@ public final class NreplSession implements AutoCloseable {
     }
 
     /**
+     * The CLJS session selected now, as an opaque token: capture at
+     * invocation and pass to {@link #evalCljs} or {@link #loadFileCljs} so a
+     * queued form reaches the build that was selected when it was requested.
+     * A newer selection replaces the token; null while no build is selected.
+     */
+    CljsSelection cljsSelection() {
+        synchronized (lock) {
+            return cljs != null && cljs.dialect == Dialect.CLJS ? cljs : null;
+        }
+    }
+
+    /**
      * An interactive evaluation on the selected CLJS session, never the
      * user's. It is refused without sending when no build is selected,
-     * shadow-cljs left the build, or a newer selection replaced the session;
-     * a reply arriving after a newer selection fails as stale.
+     * shadow-cljs left the build, a newer selection replaced the session, or
+     * the {@code selection} captured at invocation is not the current one; a
+     * reply arriving after a newer selection fails as stale.
      */
-    Request evalCljs(Evaluation evaluation) {
-        return sendCljs(Operation.EVAL, evalMessage(evaluation));
+    Request evalCljs(CljsSelection selection, Evaluation evaluation) {
+        return sendCljs(Operation.EVAL, evalMessage(evaluation), selection);
     }
 
     /** {@link #evalCljs} for a whole file; shadow-cljs loads it from {@code path} on disk. */
-    Request loadFileCljs(String source, String path, String name) {
-        return sendCljs(Operation.LOAD, loadMessage(source, path, name));
+    Request loadFileCljs(CljsSelection selection, String source, String path, String name) {
+        return sendCljs(Operation.LOAD, loadMessage(source, path, name), selection);
     }
 
-    private Request sendCljs(Operation operation, Map<String, Object> message) {
-        Peer target;
-        synchronized (lock) { target = cljs; }
-        if (target != null)
-            return send(Role.USER, operation, message, false, false, false, false, target, -1);
-        IOException refusal = new IOException(NO_CLJS_BUILD);
-        CompletableFuture<Reply> failed = new CompletableFuture<>();
-        failed.completeExceptionally(refusal);
-        return new Request(connection.rejected(refusal).id(), null, Dialect.CLJS, failed);
+    private Request sendCljs(Operation operation, Map<String, Object> message, CljsSelection selection) {
+        if (selection == null) {
+            IOException refusal = new IOException(NO_CLJS_BUILD);
+            CompletableFuture<Reply> failed = new CompletableFuture<>();
+            failed.completeExceptionally(refusal);
+            return new Request(connection.rejected(refusal).id(), null, Dialect.CLJS, failed);
+        }
+        return send(Role.USER, operation, message, false, false, false, false, (Peer) selection, -1);
     }
 
     public Request interrupt(Role role, String interruptId) {
@@ -1632,7 +1671,7 @@ public final class NreplSession implements AutoCloseable {
                     && (target != current || completionRoute() == null))
                 failure = new StaleCompletionRoute();
             else if (target != null && target.cljsRoute && target != cljs)
-                failure = new IOException(CLJS_REPLACED);
+                failure = new IOException(CLJS_SELECTION_CHANGED);
             else if (target != null && target != current && !target.cljsRoute)
                 failure = new IOException("nREPL session was retired");
             else if (peer.cljsRoute && operation.runsCode() && peer.dialect != Dialect.CLJS)
@@ -1720,10 +1759,8 @@ public final class NreplSession implements AutoCloseable {
         if (sessionId == null)
             return new Request(raw.id(), null, dispatched, item.result);
         return new Request(raw.id(), sessionId, dispatched, item.result, () -> {
-            synchronized (lock) {
-                item.discarded |= !item.valueShown;
-                return !item.valueShown;
-            }
+            item.discarded = true;
+            return true;
         });
     }
 
@@ -1919,8 +1956,7 @@ public final class NreplSession implements AutoCloseable {
             if (exception == null)
                 exception = rootException;
             String observed = null;
-            boolean persistent = false, needInput, dialectChanged = false, reclassified = false, stale = false,
-                    showValue;
+            boolean persistent = false, needInput, dialectChanged = false, reclassified = false;
             synchronized (lock) {
                 if (state == State.CLOSED)
                     return;
@@ -2012,28 +2048,48 @@ public final class NreplSession implements AutoCloseable {
                     persistent = !item.explicitNamespace && observe(peer, item, namespace) && !peer.cljsRoute;
                 }
                 if (peer.cljsRoute && item.operation.runsCode()) {
-                    stale = peer != cljs;
+                    if (fields.get("err") instanceof String err) {
+                        if (err.startsWith("The worker for this REPL has exited. You are now in CLJ again.")) {
+                            item.workerExit = true;
+                            peer.dialect = Dialect.UNKNOWN;
+                        } else if (err.startsWith("Exited CLJS session. You are now in CLJ again.")) {
+                            peer.dialect = Dialect.UNKNOWN;
+                        } else {
+                            String diagnostic = shadowDiagnostic(err);
+                            if (diagnostic != null)
+                                item.lateFailure = diagnostic;
+                        }
+                    }
                     // shadow-cljs answers a runtime exception with this value and its message in err.
-                    if (":repl/exception!".equals(value)) {
+                    if (item.workerExit) {
+                        // The worker did not run the form. The next value is shadow's synthetic nil.
+                        value = null;
+                        if (message.status().contains("done"))
+                            exception = CLJS_WORKER_EXITED;
+                    } else if (":repl/exception!".equals(value)) {
                         value = null;
                         exception = Objects.requireNonNullElse(lastLine(item.stderr), "ClojureScript exception");
                     } else if (exception == null && "nil".equals(value)
                             && item.stderr.indexOf("No available JS runtime") >= 0) {
                         value = null;
                         exception = "No available JS runtime; start the build's JavaScript runtime";
+                    } else if (item.lateFailure != null && "nil".equals(value)
+                            && Long.valueOf(1).equals(fields.get("printed-value"))) {
+                        // Shadow answers its compiler diagnostic with a preprinted nil, not an eval result.
+                        value = null;
+                        exception = item.lateFailure;
+                    } else if (value != null) {
+                        item.lateFailure = null;
                     }
-                    // A worker exit or :cljs/quit returns the session to JVM Clojure.
-                    if (":cljs/quit".equals(value) || item.stderr.indexOf("You are now in CLJ again") >= 0)
-                        peer.dialect = Dialect.UNKNOWN;
-                    // shadow answers a reader or compile failure, and an eval timeout, with no
-                    // value and no error status: the reason is only in stderr.
-                    if (message.status().contains("done") && value == null && item.value == null
-                            && exception == null && item.exception == null) {
-                        String reason = cljsFailure(item.stderr.toString());
-                        if (reason != null) {
-                            exception = reason;
+                    if (message.status().contains("done") && value == null
+                            && exception == null && item.exception == null && !item.interrupted
+                            && !message.status().contains("interrupted")) {
+                        if (item.lateFailure != null)
+                            exception = item.lateFailure;
+                        else if (item.value == null)
+                            exception = lastLine(item.stderr);
+                        if (exception != null && item.value == null)
                             item.control(CLJS_NO_VALUE, Boolean.TRUE);
-                        }
                     }
                 }
                 // An inspector's value is its whole rendering, never printed output; the newest wins.
@@ -2073,9 +2129,6 @@ public final class NreplSession implements AutoCloseable {
                     if (peer.submittedInput != null && message.requestId().equals(peer.submittedInput.inputTarget))
                         peer.submittedInput = null;
                 }
-                // Under the lock, so a discard either keeps the value from the REPL or learns it came too late.
-                showValue = value != null && !item.internal() && !item.inspector && !stale && !item.discarded;
-                item.valueShown |= showValue;
             }
             if (reclassified) {
                 notifyDialect(Role.USER);
@@ -2085,8 +2138,8 @@ public final class NreplSession implements AutoCloseable {
             if (observed != null)
                 emit(message, item.role, Kind.NAMESPACE, observed, persistent);
             if (!item.internal()) {
-                if (showValue)
-                    emit(message, item.role, Kind.VALUE, value, false);
+                if (value != null && !item.inspector)
+                    emitValue(message, item, value);
                 if (item.role == Role.USER && item.operation.runsCode() && !item.inspector
                         && message.status().contains("nrepl.middleware.print/truncated"))
                     emit(message, item.role, Kind.ERR, "[nREPL truncated the printed value]\n", false);
@@ -2137,6 +2190,18 @@ public final class NreplSession implements AutoCloseable {
         }
         if (listener != null)
             deliver(listener, new Event(message.connectionId(), message.sessionId(), message.requestId(), role, kind, text, persistent));
+    }
+
+    private void emitValue(NreplConnection.Message message, Pending item, String value) {
+        final Consumer<Event> listener;
+        synchronized (lock) {
+            if (state == State.CLOSED || item.discarded || item.peer.cljsRoute && item.peer != cljs)
+                return;
+            listener = events;
+        }
+        if (listener != null)
+            deliver(listener, new Event(message.connectionId(), message.sessionId(), message.requestId(), item.role,
+                    Kind.VALUE, value, false, () -> item.discarded));
     }
 
     private void notifyDialect(Role role) {

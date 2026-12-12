@@ -148,6 +148,26 @@ public class ClojureInlineResultsTest {
     }
 
     @Test
+    void aSupersededReplyCannotPublishBeforeOrAfterTheNewerReply(@TempDir Path directory) throws Exception {
+        try (Fixture f = new Fixture(directory)) {
+            var older = f.evalDefnAt(0);
+            var newer = f.evalDefnAt(2);
+            f.reply(older, "111");
+            assertEquals(List.of(), f.shown());
+            f.reply(newer, "222");
+            assertSame(f.buffer().getLine(2), f.shown().getFirst().line());
+
+            older = f.evalDefnAt(0);
+            newer = f.evalDefnAt(2);
+            f.reply(newer, "333");
+            f.reply(older, "444");
+            VirtualText shown = f.shown().getFirst();
+            assertSame(f.buffer().getLine(2), shown.line());
+            assertEquals(" => 333", VirtualText.text(shown.rows().getFirst()));
+        }
+    }
+
+    @Test
     void anEditClearsTheValue(@TempDir Path directory) throws Exception {
         try (Fixture f = new Fixture(directory)) {
             f.reply(f.evalDefnAt(0), "#'start-user/f");

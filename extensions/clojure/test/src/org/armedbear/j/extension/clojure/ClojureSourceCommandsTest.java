@@ -663,6 +663,22 @@ public class ClojureSourceCommandsTest {
                     "status", List.of("done"))));
             f.awaitStatus("cljLoadFile first");
             assertTrue(f.status().contains("[cljs] shared.cljc:3: Timeout while waiting for result."), f.status());
+            // A region can produce a value before the dialect switches.
+            f.run(() -> {
+                f.editor().setDot(f.buffer().getLine(2), f.buffer().getLine(2).length());
+                f.editor().setMark(new Position(f.buffer().getFirstLine(), 0));
+                ClojureSourceCommands.evalRegion();
+            });
+            Map<String, Object> region = server.next("eval");
+            server.send(FakeNreplServer.reply(region, Map.of("value", "FIRSTVALUE")));
+            var console = f.runtime.replConsole(f.key).orElseThrow();
+            await(() -> console.getText().lines().anyMatch("FIRSTVALUE"::equals), "the first region value");
+            f.run(() -> ClojureSourceCommands.setBufferDialect("clj"));
+            done(server, region, "DISCARDME");
+            f.awaitStatus("result discarded; shared.cljc now evaluates as clj");
+            assertFalse(console.getText().lines().anyMatch("DISCARDME"::equals));
+
+            f.run(() -> ClojureSourceCommands.setBufferDialect("cljs"));
             // Switching the buffer back to clj while a CLJS result is due discards that result.
             evalDefnAt(f, 2);
             Map<String, Object> late = server.next("eval");
@@ -683,6 +699,38 @@ public class ClojureSourceCommandsTest {
             assertEquals(FakeNreplServer.USER, jvm.get("session"));
             done(server, jvm, "#'app.shared/f");
             f.awaitStatus("[clj] shared.cljc:3 => #'app.shared/f");
+        }
+    }
+
+    @Test
+    void queuedCljsEvalAndLoadCannotRunOnAReplacementBuild(@TempDir Path directory) throws Exception {
+        FakeNreplServer server = new FakeNreplServer();
+        var ops = new HashSet<>(server.operations);
+        ops.add("shadow-remote-init");
+        server.operations = Set.copyOf(ops);
+        try (Fixture f = new Fixture(directory, "src/shared.cljc", APP_SOURCE, null, server)) {
+            var app = f.session.selectCljsBuild("app");
+            done(server, server.next("eval"), "[:selected :app]");
+            app.toCompletableFuture().get(5, TimeUnit.SECONDS);
+
+            evalDefnAt(f, 2);
+            var gate = tooling(server, NS);
+            f.run(() -> {
+                ClojureSourceCommands.setBufferDialect("cljs");
+                ClojureSourceCommands.evalDefn();
+                ClojureSourceCommands.loadFile();
+            });
+            var other = f.session.selectCljsBuild("other");
+            var select = server.next("eval");
+            assertEquals("(shadow.cljs.devtools.api/nrepl-select :other)", select.get("code"));
+            done(server, select, "[:selected :other]");
+            other.toCompletableFuture().get(5, TimeUnit.SECONDS);
+            done(server, gate, "nil");
+
+            f.awaitStatus("Load shared.cljc: The CLJS build selection changed");
+            // Neither queued operation reached the wire. Retiring the old clone is allowed.
+            for (Map<String, Object> sent; (sent = server.poll(10)) != null;)
+                assertFalse(Set.of("eval", "load-file").contains(sent.get("op")), sent.toString());
         }
     }
 
